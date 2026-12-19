@@ -6,6 +6,7 @@
 
 - 长期架构与 M1→M5 路线图：[doc/roadmap-m1-m5.md](doc/roadmap-m1-m5.md)
 - M1 执行计划：[doc/m1-execution-plan.md](doc/m1-execution-plan.md)
+- 调度与状态流转图（大字版）：[doc/diagrams/README.md](doc/diagrams/README.md)
 
 ## 快速启动（零 Docker）
 
