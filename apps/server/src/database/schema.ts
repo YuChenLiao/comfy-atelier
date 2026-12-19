@@ -1,4 +1,5 @@
 import {
+  bigserial,
   boolean,
   integer,
   jsonb,
@@ -22,6 +23,7 @@ export const conversations = pgTable('conversations', {
 
 export const messages = pgTable('messages', {
   id: uuid('id').defaultRandom().primaryKey(),
+  seq: bigserial('seq', { mode: 'number' }).notNull(),
   conversationId: uuid('conversation_id')
     .notNull()
     .references(() => conversations.id, { onDelete: 'cascade' }),

@@ -40,14 +40,18 @@ CREATE TABLE IF NOT EXISTS conversations (
 
 CREATE TABLE IF NOT EXISTS messages (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  seq bigserial NOT NULL,
   conversation_id uuid NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
   role text NOT NULL,
   parts jsonb NOT NULL DEFAULT '[]'::jsonb,
   token_usage jsonb,
   created_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS seq bigserial NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_messages_conversation_created
   ON messages (conversation_id, created_at ASC);
+CREATE INDEX IF NOT EXISTS idx_messages_conversation_seq
+  ON messages (conversation_id, seq ASC);
 
 CREATE TABLE IF NOT EXISTS generation_runs (
   prompt_id text PRIMARY KEY,

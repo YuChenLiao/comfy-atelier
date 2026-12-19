@@ -21,6 +21,7 @@ import { LlmRouterService } from '../llm/llm-router.service.js'
 import { SettingsService } from '../settings/settings.service.js'
 import { WorkbenchService } from '../workbench/workbench.service.js'
 import { ConversationTurnLock } from './conversation-turn-lock.service.js'
+import { buildCancelledToolResults } from './tool-batch.js'
 
 const MAX_TOOL_STEPS = 10
 
@@ -201,7 +202,7 @@ export class AgentLoopService {
         .select()
         .from(messages)
         .where(eq(messages.conversationId, conversationId))
-        .orderBy(asc(messages.createdAt))
+        .orderBy(asc(messages.seq))
       const history = sanitizeHistoryImages(
         historyRows.map(toMessageDto),
         filePath => this.workbench.isAuthorizedPath(filePath),
@@ -300,14 +301,14 @@ export class AgentLoopService {
           emit({ type: 'message_committed', message: aDto })
         }
 
-        if (signal.aborted) break
         if (pendingCalls.length === 0) {
-          completedNaturally = true
+          if (!signal.aborted) completedNaturally = true
           break
         }
 
-        // 执行本轮工具调用
+        // 执行本轮工具调用（即使流式阶段刚发生 abort，也必须为已落库的 tool_calls 补齐取消结果）
         const toolResultParts: MessagePart[] = []
+        const handledCallIds = new Set<string>()
         for (const call of pendingCalls) {
           if (signal.aborted) break
           emit({ type: 'tool_call_start', messageId: assistantId, callId: call.callId, name: call.name, args: call.args })
@@ -422,6 +423,7 @@ export class AgentLoopService {
             }
           }
 
+          handledCallIds.add(call.callId)
           toolResultParts.push({
             type: 'tool_result',
             callId: call.callId,
@@ -430,6 +432,10 @@ export class AgentLoopService {
             isError,
             ...(promptIds.length > 0 ? { promptIds } : {}),
           })
+        }
+
+        if (handledCallIds.size < pendingCalls.length) {
+          toolResultParts.push(...buildCancelledToolResults(pendingCalls, handledCallIds))
         }
 
         if (toolResultParts.length > 0) {
@@ -445,6 +451,8 @@ export class AgentLoopService {
           history.push(tDto)
           emit({ type: 'message_committed', message: tDto })
         }
+
+        if (signal.aborted) break
       }
 
       if (!signal.aborted && !completedNaturally) {

@@ -103,7 +103,7 @@ export class ConversationsController {
       .select()
       .from(messages)
       .where(eq(messages.conversationId, id))
-      .orderBy(asc(messages.createdAt))
+      .orderBy(asc(messages.seq))
 
     const runRows = await this.db
       .select()
