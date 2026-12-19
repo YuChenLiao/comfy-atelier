@@ -1,0 +1,75 @@
+import type {
+  ConversationDto,
+  CreateConversationInput,
+  GenerationRunDto,
+  LlmProviderId,
+  MessageDto,
+  ModelInfo,
+  PublicSettings,
+  RunStatusDto,
+  UpdateConversationInput,
+  UpdateSettingsInput,
+  WorkbenchStatusDto,
+} from '@atelier/shared'
+
+async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    ...init,
+    headers: {
+      ...(init?.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
+      ...(init?.headers ?? {}),
+    },
+  })
+  if (!res.ok) {
+    const text = await res.text().catch(() => '')
+    throw new Error(text || `HTTP ${res.status}`)
+  }
+  return (await res.json()) as T
+}
+
+export const api = {
+  getSettings: () => requestJson<PublicSettings>('/api/settings'),
+  updateSettings: (input: UpdateSettingsInput) =>
+    requestJson<PublicSettings>('/api/settings', { method: 'PUT', body: JSON.stringify(input) }),
+
+  listModels: (provider?: LlmProviderId) =>
+    requestJson<{ models: ModelInfo[] }>(provider ? `/api/models?provider=${provider}` : '/api/models'),
+
+  getWorkbenchStatus: () => requestJson<WorkbenchStatusDto>('/api/workbench/status'),
+
+  listConversations: () => requestJson<{ conversations: ConversationDto[] }>('/api/conversations'),
+  createConversation: (input: CreateConversationInput = {}) =>
+    requestJson<ConversationDto>('/api/conversations', { method: 'POST', body: JSON.stringify(input) }),
+  getConversation: (id: string) =>
+    requestJson<{ conversation: ConversationDto; messages: MessageDto[]; runs: GenerationRunDto[] }>(
+      `/api/conversations/${encodeURIComponent(id)}`,
+    ),
+  updateConversation: (id: string, input: UpdateConversationInput) =>
+    requestJson<ConversationDto>(`/api/conversations/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    }),
+  deleteConversation: (id: string) =>
+    requestJson<{ ok: boolean }>(`/api/conversations/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  getRunStatus: (promptId: string) =>
+    requestJson<RunStatusDto>(`/api/runs/${encodeURIComponent(promptId)}/status`),
+  toggleStar: (promptId: string, starred?: boolean) =>
+    requestJson<GenerationRunDto>(`/api/runs/${encodeURIComponent(promptId)}/star`, {
+      method: 'POST',
+      body: JSON.stringify(starred === undefined ? {} : { starred }),
+    }),
+
+  uploadMedia: async (file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return requestJson<{ path: string; name: string; mime: string; size: number }>('/api/media/upload', {
+      method: 'POST',
+      body: form,
+    })
+  },
+
+  mediaUrl: (filePath: string) => `/api/media/file?path=${encodeURIComponent(filePath)}`,
+  previewUrl: (promptId: string, seq?: number) =>
+    `/api/runs/${encodeURIComponent(promptId)}/preview${seq !== undefined ? `?seq=${seq}` : ''}`,
+}

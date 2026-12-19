@@ -1,0 +1,181 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { Global, Inject, Logger, Module } from '@nestjs/common'
+import type { OnModuleDestroy } from '@nestjs/common'
+import { PGlite } from '@electric-sql/pglite'
+import { pg_trgm } from '@electric-sql/pglite/contrib/pg_trgm'
+import { vector } from '@electric-sql/pglite-pgvector'
+import { drizzle as drizzlePglite } from 'drizzle-orm/pglite'
+import { drizzle as drizzlePg } from 'drizzle-orm/node-postgres'
+import type { PgliteDatabase } from 'drizzle-orm/pglite'
+import pg from 'pg'
+import * as schema from './schema.js'
+
+export const DRIZZLE = Symbol('DRIZZLE_DB')
+export const DB_META = Symbol('DB_META')
+
+// NodePgDatabase 与 PgliteDatabase 在 PG 查询面上运行时完全一致；
+// 统一收敛为单一 Drizzle PG 接口，避免 TS 联合类型丢失查询构建器重载。
+export type AtelierDb = PgliteDatabase<typeof schema>
+
+export interface DatabaseMeta {
+  driver: 'pglite' | 'postgres'
+  pgvector: boolean
+  pgTrgm: boolean
+  close: () => Promise<void>
+}
+
+const INIT_DDL = `
+CREATE TABLE IF NOT EXISTS conversations (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  title text NOT NULL DEFAULT '新画室对话',
+  provider text NOT NULL DEFAULT 'deepseek',
+  model text NOT NULL DEFAULT 'deepseek-chat',
+  toolset text NOT NULL DEFAULT 'lite',
+  context_epoch integer NOT NULL DEFAULT 0,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS messages (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  conversation_id uuid NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+  role text NOT NULL,
+  parts jsonb NOT NULL DEFAULT '[]'::jsonb,
+  token_usage jsonb,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_messages_conversation_created
+  ON messages (conversation_id, created_at ASC);
+
+CREATE TABLE IF NOT EXISTS generation_runs (
+  prompt_id text PRIMARY KEY,
+  conversation_id uuid NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+  message_id uuid,
+  tool_call_id text,
+  workflow_id text NOT NULL DEFAULT '',
+  workflow_hash text,
+  state text NOT NULL DEFAULT 'queued',
+  vars jsonb NOT NULL DEFAULT '{}'::jsonb,
+  artifacts jsonb NOT NULL DEFAULT '[]'::jsonb,
+  starred boolean NOT NULL DEFAULT false,
+  error jsonb,
+  submitted_at timestamptz NOT NULL DEFAULT now(),
+  finished_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS idx_runs_conversation_submitted
+  ON generation_runs (conversation_id, submitted_at DESC);
+
+CREATE TABLE IF NOT EXISTS app_settings (
+  key text PRIMARY KEY,
+  value jsonb NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+`
+
+function resolveRepoRoot(): string {
+  const here = path.dirname(fileURLToPath(import.meta.url))
+  return path.resolve(here, '..', '..', '..', '..')
+}
+
+async function initDatabase(): Promise<{ db: AtelierDb; meta: DatabaseMeta }> {
+  const logger = new Logger('DatabaseModule')
+  const databaseUrl = process.env.DATABASE_URL?.trim()
+
+  if (databaseUrl) {
+    const pool = new pg.Pool({ connectionString: databaseUrl })
+    let pgvector = false
+    let pgTrgm = false
+    try {
+      await pool.query('CREATE EXTENSION IF NOT EXISTS vector;')
+      pgvector = true
+    } catch (err) {
+      logger.warn(`pgvector 扩展未启用: ${err instanceof Error ? err.message : String(err)}`)
+    }
+    try {
+      await pool.query('CREATE EXTENSION IF NOT EXISTS pg_trgm;')
+      pgTrgm = true
+    } catch (err) {
+      logger.warn(`pg_trgm 扩展未启用: ${err instanceof Error ? err.message : String(err)}`)
+    }
+    await pool.query(INIT_DDL)
+    logger.log(`已连接外部 PostgreSQL（pgvector=${pgvector}, pg_trgm=${pgTrgm}）`)
+    return {
+      db: drizzlePg(pool, { schema }) as unknown as AtelierDb,
+      meta: {
+        driver: 'postgres',
+        pgvector,
+        pgTrgm,
+        close: async () => { await pool.end() },
+      },
+    }
+  }
+
+  const rawDir = process.env.PGLITE_DATA_DIR?.trim()
+  const dataDir = rawDir ? path.resolve(rawDir) : path.join(resolveRepoRoot(), 'data', 'pgdata')
+  fs.mkdirSync(dataDir, { recursive: true })
+
+  const client = new PGlite({
+    dataDir,
+    extensions: { vector, pg_trgm },
+  })
+  await client.waitReady
+
+  let pgvector = false
+  let pgTrgm = false
+  try {
+    await client.exec('CREATE EXTENSION IF NOT EXISTS vector;')
+    pgvector = true
+  } catch (err) {
+    logger.warn(`PGlite 启用 vector 扩展失败: ${err instanceof Error ? err.message : String(err)}`)
+  }
+  try {
+    await client.exec('CREATE EXTENSION IF NOT EXISTS pg_trgm;')
+    pgTrgm = true
+  } catch (err) {
+    logger.warn(`PGlite 启用 pg_trgm 扩展失败: ${err instanceof Error ? err.message : String(err)}`)
+  }
+  await client.exec(INIT_DDL)
+  logger.log(`已启动内嵌 PGlite (PostgreSQL WASM)：${dataDir}（pgvector=${pgvector}, pg_trgm=${pgTrgm}）`)
+
+  return {
+    db: drizzlePglite(client, { schema }),
+    meta: {
+      driver: 'pglite',
+      pgvector,
+      pgTrgm,
+      close: async () => { await client.close() },
+    },
+  }
+}
+
+const DB_BUNDLE = Symbol('DB_BUNDLE')
+
+@Global()
+@Module({
+  providers: [
+    {
+      provide: DB_BUNDLE,
+      useFactory: initDatabase,
+    },
+    {
+      provide: DRIZZLE,
+      useFactory: (bundle: { db: AtelierDb }) => bundle.db,
+      inject: [DB_BUNDLE],
+    },
+    {
+      provide: DB_META,
+      useFactory: (bundle: { meta: DatabaseMeta }) => bundle.meta,
+      inject: [DB_BUNDLE],
+    },
+  ],
+  exports: [DRIZZLE, DB_META],
+})
+export class DatabaseModule implements OnModuleDestroy {
+  constructor(@Inject(DB_META) private readonly meta: DatabaseMeta) {}
+
+  async onModuleDestroy(): Promise<void> {
+    await this.meta.close()
+  }
+}

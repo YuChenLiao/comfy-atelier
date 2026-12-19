@@ -1,0 +1,109 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import crypto from 'node:crypto'
+import {
+  BadRequestException,
+  Controller,
+  ForbiddenException,
+  Get,
+  NotFoundException,
+  Param,
+  Post,
+  Query,
+  Res,
+  UploadedFile,
+  UseInterceptors,
+} from '@nestjs/common'
+import { FileInterceptor } from '@nestjs/platform-express'
+import type { Response } from 'express'
+import { memoryStorage } from 'multer'
+import type { RunStatusDto, WorkbenchStatusDto } from '@atelier/shared'
+import { WorkbenchService } from './workbench.service.js'
+
+const MIME_BY_EXT: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.bmp': 'image/bmp',
+  '.avif': 'image/avif',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.flac': 'audio/flac',
+  '.ogg': 'audio/ogg',
+}
+
+@Controller('api')
+export class MediaController {
+  constructor(private readonly workbench: WorkbenchService) {}
+
+  @Get('workbench/status')
+  async status(): Promise<WorkbenchStatusDto> {
+    return this.workbench.getStatus()
+  }
+
+  @Get('runs/:promptId/status')
+  async runStatus(@Param('promptId') promptId: string): Promise<RunStatusDto> {
+    const status = await this.workbench.getRunStatus(promptId)
+    if (!status) throw new NotFoundException(`找不到运行记录：${promptId}`)
+    return status
+  }
+
+  @Get('runs/:promptId/preview')
+  runPreview(@Param('promptId') promptId: string, @Res() res: Response): void {
+    const preview = this.workbench.getRunPreview(promptId)
+    if (!preview) {
+      res.status(204).end()
+      return
+    }
+    res.setHeader('Content-Type', preview.mime)
+    res.setHeader('Cache-Control', 'no-store')
+    if (preview.seq !== undefined) res.setHeader('X-Preview-Seq', String(preview.seq))
+    res.send(Buffer.from(preview.bytes))
+  }
+
+  @Get('media/file')
+  mediaFile(@Query('path') rawPath: string, @Res() res: Response): void {
+    if (!rawPath || rawPath.trim() === '') {
+      throw new BadRequestException('缺少 path 参数')
+    }
+    const resolved = path.resolve(rawPath)
+    if (!this.workbench.isAuthorizedPath(resolved)) {
+      throw new ForbiddenException('禁止访问未授权路径')
+    }
+    if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) {
+      throw new NotFoundException('文件不存在')
+    }
+    const ext = path.extname(resolved).toLowerCase()
+    res.setHeader('Content-Type', MIME_BY_EXT[ext] ?? 'application/octet-stream')
+    res.setHeader('Cache-Control', 'private, max-age=3600')
+    fs.createReadStream(resolved).pipe(res)
+  }
+
+  @Post('media/upload')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: memoryStorage(),
+      limits: { fileSize: 20 * 1024 * 1024 },
+    }),
+  )
+  uploadMedia(@UploadedFile() file?: Express.Multer.File): { path: string; name: string; mime: string; size: number } {
+    if (!file) throw new BadRequestException('请上传文件字段 file')
+    const ext = path.extname(file.originalname || '').toLowerCase() || '.png'
+    const safeExt = MIME_BY_EXT[ext] ? ext : '.png'
+    const filename = `atelier-${Date.now()}-${crypto.randomBytes(4).toString('hex')}${safeExt}`
+    const dir = this.workbench.uploadsDir
+    fs.mkdirSync(dir, { recursive: true })
+    const dest = path.join(dir, filename)
+    fs.writeFileSync(dest, file.buffer)
+    return {
+      path: dest,
+      name: file.originalname || filename,
+      mime: file.mimetype || MIME_BY_EXT[safeExt] || 'image/png',
+      size: file.size,
+    }
+  }
+}

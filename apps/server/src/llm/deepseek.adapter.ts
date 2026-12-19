@@ -1,0 +1,228 @@
+import crypto from 'node:crypto'
+import type { MessageDto, ModelInfo } from '@atelier/shared'
+import type { LlmAdapter, LlmStreamChunk, LlmTurnInput } from './llm.types.js'
+
+interface OpenAiMessage {
+  role: 'system' | 'user' | 'assistant' | 'tool'
+  content?: string | null
+  reasoning_content?: string
+  tool_calls?: Array<{
+    id: string
+    type: 'function'
+    function: { name: string; arguments: string }
+  }>
+  tool_call_id?: string
+}
+
+function buildDeepSeekMessages(systemPrompt: string, history: MessageDto[]): OpenAiMessage[] {
+  const out: OpenAiMessage[] = [{ role: 'system', content: systemPrompt }]
+
+  for (const msg of history) {
+    if (msg.role === 'user') {
+      const texts: string[] = []
+      const imgRefs: string[] = []
+      for (const p of msg.parts) {
+        if (p.type === 'text') texts.push(p.text)
+        else if (p.type === 'image') imgRefs.push(`[用户参考图本地路径: ${p.path}${p.name ? ` (${p.name})` : ''}]`)
+      }
+      out.push({
+        role: 'user',
+        content: [...texts, ...imgRefs].join('\n').trim() || '',
+      })
+      continue
+    }
+
+    if (msg.role === 'assistant') {
+      let content = ''
+      let reasoning = ''
+      const toolCalls: NonNullable<OpenAiMessage['tool_calls']> = []
+      for (const p of msg.parts) {
+        if (p.type === 'text') content += p.text
+        else if (p.type === 'reasoning') reasoning += p.text
+        else if (p.type === 'tool_call') {
+          toolCalls.push({
+            id: p.callId,
+            type: 'function',
+            function: { name: p.name, arguments: JSON.stringify(p.args ?? {}) },
+          })
+        }
+      }
+      const entry: OpenAiMessage = {
+        role: 'assistant',
+        content: content || (toolCalls.length > 0 ? '' : ''),
+      }
+      if (reasoning !== '') entry.reasoning_content = reasoning
+      if (toolCalls.length > 0) entry.tool_calls = toolCalls
+      out.push(entry)
+      continue
+    }
+
+    if (msg.role === 'tool') {
+      for (const p of msg.parts) {
+        if (p.type !== 'tool_result') continue
+        out.push({
+          role: 'tool',
+          tool_call_id: p.callId,
+          content: typeof p.result === 'string' ? p.result : JSON.stringify(p.result ?? {}),
+        })
+      }
+    }
+  }
+  return out
+}
+
+export class DeepSeekAdapter implements LlmAdapter {
+  readonly id = 'deepseek' as const
+
+  async listModels(apiKey: string, baseUrl = 'https://api.deepseek.com'): Promise<ModelInfo[]> {
+    const fallback: ModelInfo[] = [
+      { id: 'deepseek-chat', label: 'DeepSeek Chat', provider: 'deepseek' },
+      { id: 'deepseek-reasoner', label: 'DeepSeek Reasoner', provider: 'deepseek', supportsReasoning: true },
+    ]
+    if (!apiKey) return fallback
+    try {
+      const res = await fetch(`${baseUrl.replace(/\/+$/, '')}/models`, {
+        headers: { Authorization: `Bearer ${apiKey}` },
+        signal: AbortSignal.timeout(8_000),
+      })
+      if (!res.ok) return fallback
+      const json = (await res.json()) as { data?: Array<{ id?: string }> }
+      const ids = (json.data ?? []).map(d => d.id).filter((id): id is string => typeof id === 'string' && id !== '')
+      if (ids.length === 0) return fallback
+      return ids.map(id => ({
+        id,
+        label: id,
+        provider: 'deepseek' as const,
+        supportsReasoning: /reasoner|r1/i.test(id),
+      }))
+    } catch {
+      return fallback
+    }
+  }
+
+  async *streamTurn(input: LlmTurnInput): AsyncGenerator<LlmStreamChunk> {
+    if (!input.apiKey) throw new Error('尚未配置 DeepSeek API Key，请点击左下角设置图标填写。')
+    const baseUrl = (input.baseUrl ?? 'https://api.deepseek.com').replace(/\/+$/, '')
+
+    const body: Record<string, unknown> = {
+      model: input.model || 'deepseek-chat',
+      stream: true,
+      stream_options: { include_usage: true },
+      messages: buildDeepSeekMessages(input.systemPrompt, input.history),
+      ...(input.tools.length > 0
+        ? {
+            tools: input.tools.map(t => ({
+              type: 'function',
+              function: {
+                name: t.name,
+                description: t.description,
+                parameters: t.parameters,
+              },
+            })),
+          }
+        : {}),
+    }
+
+    const res = await fetch(`${baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${input.apiKey}`,
+      },
+      body: JSON.stringify(body),
+      signal: input.signal,
+    })
+
+    if (!res.ok || !res.body) {
+      const errText = await res.text().catch(() => '')
+      throw new Error(`DeepSeek API 请求失败 (HTTP ${res.status}): ${errText.slice(0, 400)}`)
+    }
+
+    const reader = res.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+    const toolAcc = new Map<number, { id: string; name: string; args: string }>()
+
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      const lines = buffer.split(/\r?\n/)
+      buffer = lines.pop() ?? ''
+
+      for (const line of lines) {
+        const trimmed = line.trim()
+        if (!trimmed.startsWith('data:')) continue
+        const data = trimmed.slice(5).trim()
+        if (data === '' || data === '[DONE]') continue
+        let parsed: {
+          choices?: Array<{
+            delta?: {
+              content?: string | null
+              reasoning_content?: string | null
+              tool_calls?: Array<{
+                index?: number
+                id?: string
+                function?: { name?: string; arguments?: string }
+              }>
+            }
+          }>
+          usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number }
+        }
+        try {
+          parsed = JSON.parse(data)
+        } catch {
+          continue
+        }
+
+        if (parsed.usage) {
+          yield {
+            type: 'usage',
+            promptTokens: parsed.usage.prompt_tokens,
+            completionTokens: parsed.usage.completion_tokens,
+            totalTokens: parsed.usage.total_tokens,
+          }
+        }
+
+        const delta = parsed.choices?.[0]?.delta
+        if (!delta) continue
+        if (typeof delta.reasoning_content === 'string' && delta.reasoning_content !== '') {
+          yield { type: 'reasoning_delta', delta: delta.reasoning_content }
+        }
+        if (typeof delta.content === 'string' && delta.content !== '') {
+          yield { type: 'text_delta', delta: delta.content }
+        }
+        if (Array.isArray(delta.tool_calls)) {
+          for (const tc of delta.tool_calls) {
+            const idx = tc.index ?? 0
+            let acc = toolAcc.get(idx)
+            if (!acc) {
+              acc = { id: tc.id || `call_${crypto.randomUUID().slice(0, 8)}`, name: '', args: '' }
+              toolAcc.set(idx, acc)
+            } else if (tc.id) {
+              acc.id = tc.id
+            }
+            if (tc.function?.name) acc.name += tc.function.name
+            if (tc.function?.arguments) acc.args += tc.function.arguments
+          }
+        }
+      }
+    }
+
+    for (const acc of [...toolAcc.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => v)) {
+      if (!acc.name) continue
+      let args: Record<string, unknown> = {}
+      if (acc.args.trim() !== '') {
+        try {
+          const parsed = JSON.parse(acc.args)
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            args = parsed as Record<string, unknown>
+          }
+        } catch {
+          args = {}
+        }
+      }
+      yield { type: 'tool_call', callId: acc.id, name: acc.name, args }
+    }
+  }
+}

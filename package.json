@@ -1,0 +1,22 @@
+{
+  "name": "comfy-atelier",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "concurrently -n server,web -c cyan,magenta \"pnpm --filter @atelier/server dev\" \"pnpm --filter @atelier/web dev\"",
+    "dev:server": "pnpm --filter @atelier/server dev",
+    "dev:web": "pnpm --filter @atelier/web dev",
+    "build": "pnpm --filter @atelier/shared build && pnpm --filter @atelier/server build && pnpm --filter @atelier/web build",
+    "typecheck": "pnpm -r typecheck",
+    "db:up": "docker compose up -d postgres",
+    "db:down": "docker compose down"
+  },
+  "devDependencies": {
+    "concurrently": "^10.1.0",
+    "typescript": "^5.9.3"
+  }
+}

@@ -1,0 +1,45 @@
+import type { AtelierSseEvent, ChatRequestInput } from '@atelier/shared'
+
+export async function streamChatTurn(
+  conversationId: string,
+  input: ChatRequestInput,
+  onEvent: (event: AtelierSseEvent) => void,
+  signal: AbortSignal,
+): Promise<void> {
+  const res = await fetch(`/api/conversations/${encodeURIComponent(conversationId)}/chat`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+    signal,
+  })
+  if (!res.ok || !res.body) {
+    const text = await res.text().catch(() => '')
+    throw new Error(text || `流式请求失败 (HTTP ${res.status})`)
+  }
+
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+
+  while (true) {
+    const { value, done } = await reader.read()
+    if (done) break
+    buffer += decoder.decode(value, { stream: true })
+    const chunks = buffer.split('\n\n')
+    buffer = chunks.pop() ?? ''
+
+    for (const chunk of chunks) {
+      const lines = chunk.split(/\r?\n/)
+      for (const line of lines) {
+        if (!line.startsWith('data:')) continue
+        const raw = line.slice(5).trim()
+        if (!raw) continue
+        try {
+          onEvent(JSON.parse(raw) as AtelierSseEvent)
+        } catch {
+          // ignore malformed SSE frame
+        }
+      }
+    }
+  }
+}

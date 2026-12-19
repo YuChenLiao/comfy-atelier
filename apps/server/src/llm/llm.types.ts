@@ -1,0 +1,44 @@
+import type { LlmProviderId, MessageDto, ModelInfo } from '@atelier/shared'
+
+export interface LlmToolDef {
+  name: string
+  description: string
+  parameters: Record<string, unknown>
+}
+
+export type LlmStreamChunk =
+  | { type: 'reasoning_delta'; delta: string }
+  | { type: 'text_delta'; delta: string }
+  | {
+      type: 'tool_call'
+      callId: string
+      name: string
+      args: Record<string, unknown>
+      thoughtSignature?: string
+    }
+  | {
+      type: 'reasoning_signature'
+      thoughtSignature: string
+    }
+  | {
+      type: 'usage'
+      promptTokens?: number
+      completionTokens?: number
+      totalTokens?: number
+    }
+
+export interface LlmTurnInput {
+  model: string
+  systemPrompt: string
+  history: MessageDto[]
+  tools: LlmToolDef[]
+  signal: AbortSignal
+  apiKey: string
+  baseUrl?: string
+}
+
+export interface LlmAdapter {
+  readonly id: LlmProviderId
+  streamTurn(input: LlmTurnInput): AsyncGenerator<LlmStreamChunk>
+  listModels(apiKey: string, baseUrl?: string): Promise<ModelInfo[]>
+}

@@ -1,0 +1,9 @@
+packages:
+  - "packages/*"
+  - "apps/*"
+allowBuilds:
+  esbuild: true
+  protobufjs: false
+minimumReleaseAgeExclude:
+  - '@google/genai@3.12.0'
+  - agent-comfyui-workbench-core@0.11.2

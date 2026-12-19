@@ -1,0 +1,8 @@
+node_modules
+dist
+data/pgdata
+.env
+.env.local
+*.log
+.DS_Store
+Thumbs.db

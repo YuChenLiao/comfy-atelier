@@ -1,0 +1,19 @@
+import { Module } from '@nestjs/common'
+import { AgentModule } from './agent/agent.module.js'
+import { ChatModule } from './chat/chat.module.js'
+import { DatabaseModule } from './database/database.module.js'
+import { LlmModule } from './llm/llm.module.js'
+import { SettingsModule } from './settings/settings.module.js'
+import { WorkbenchModule } from './workbench/workbench.module.js'
+
+@Module({
+  imports: [
+    DatabaseModule,
+    SettingsModule,
+    WorkbenchModule,
+    LlmModule,
+    AgentModule,
+    ChatModule,
+  ],
+})
+export class AppModule {}

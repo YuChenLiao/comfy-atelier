@@ -1,0 +1,74 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", "PingFang SC", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
+  --color-canvas: #0b0c0f;
+  --color-surface: #12141a;
+  --color-elevated: #181b23;
+  --color-line: rgba(255, 255, 255, 0.075);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  background-color: var(--color-canvas);
+  color: #f4f4f5;
+  font-family: var(--font-sans);
+}
+
+/* 细腻滚动条 */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.24);
+}
+
+.atelier-markdown p {
+  margin: 0.45rem 0;
+  line-height: 1.65;
+}
+.atelier-markdown p:first-child {
+  margin-top: 0;
+}
+.atelier-markdown p:last-child {
+  margin-bottom: 0;
+}
+.atelier-markdown ul,
+.atelier-markdown ol {
+  margin: 0.45rem 0;
+  padding-left: 1.25rem;
+}
+.atelier-markdown li {
+  margin: 0.2rem 0;
+}
+.atelier-markdown code {
+  background: rgba(255, 255, 255, 0.08);
+  padding: 0.1rem 0.35rem;
+  border-radius: 0.3rem;
+  font-size: 0.85em;
+  color: #fcd34d;
+}
+.atelier-markdown pre {
+  background: #0d0f14;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 0.6rem;
+  padding: 0.75rem 0.9rem;
+  overflow-x: auto;
+  margin: 0.55rem 0;
+}
+.atelier-markdown pre code {
+  background: transparent;
+  padding: 0;
+  color: #e4e4e7;
+}

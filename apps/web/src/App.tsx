@@ -1,0 +1,284 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type {
+  ConversationDto,
+  GenerationRunDto,
+  LlmProviderId,
+  MessageDto,
+  ModelInfo,
+  PublicSettings,
+  RunArtifact,
+  RunStatusDto,
+  ToolsetMode,
+  WorkbenchStatusDto,
+} from '@atelier/shared'
+import { api } from './api/client.js'
+import { streamChatTurn } from './api/sse.js'
+import { ArtifactLightbox } from './components/ArtifactLightbox.js'
+import { ChatTimeline } from './components/ChatTimeline.js'
+import { Composer } from './components/Composer.js'
+import type { AttachedImage } from './components/Composer.js'
+import { SettingsModal } from './components/SettingsModal.js'
+import { Sidebar } from './components/Sidebar.js'
+import { TopStatusBar } from './components/TopStatusBar.js'
+
+export function App() {
+  const [settings, setSettings] = useState<PublicSettings | null>(null)
+  const [workbench, setWorkbench] = useState<WorkbenchStatusDto | null>(null)
+  const [models, setModels] = useState<ModelInfo[]>([])
+  const [conversations, setConversations] = useState<ConversationDto[]>([])
+  const [activeId, setActiveId] = useState<string | null>(null)
+  const [messages, setMessages] = useState<MessageDto[]>([])
+  const [runsByPromptId, setRunsByPromptId] = useState<Map<string, GenerationRunDto>>(new Map())
+
+  const [provider, setProvider] = useState<LlmProviderId>('deepseek')
+  const [model, setModel] = useState('deepseek-chat')
+  const [toolset, setToolset] = useState<ToolsetMode>('lite')
+
+  const [isStreaming, setIsStreaming] = useState(false)
+  const [streamingText, setStreamingText] = useState('')
+  const [streamingReasoning, setStreamingReasoning] = useState('')
+  const [activeToolCalls, setActiveToolCalls] = useState<Array<{ callId: string; name: string; progress?: { value: number; max: number } }>>([])
+  const [errorBanner, setErrorBanner] = useState('')
+
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [lightbox, setLightbox] = useState<{ artifact: RunArtifact; run: RunStatusDto } | null>(null)
+  const abortRef = useRef<AbortController | null>(null)
+
+  const refreshModels = useCallback(async () => {
+    const res = await api.listModels().catch(() => ({ models: [] }))
+    setModels(res.models)
+  }, [])
+
+  useEffect(() => {
+    void (async () => {
+      const [cfg, convList, wb] = await Promise.all([
+        api.getSettings(),
+        api.listConversations(),
+        api.getWorkbenchStatus().catch(() => null),
+      ])
+      setSettings(cfg)
+      setProvider(cfg.defaultProvider)
+      setModel(cfg.defaultModel)
+      setToolset(cfg.defaultToolset)
+      setConversations(convList.conversations)
+      setWorkbench(wb)
+      if (convList.conversations.length > 0) {
+        setActiveId(convList.conversations[0]!.id)
+      }
+      await refreshModels()
+    })()
+  }, [refreshModels])
+
+  useEffect(() => {
+    if (!activeId) {
+      setMessages([])
+      setRunsByPromptId(new Map())
+      return
+    }
+    void (async () => {
+      const detail = await api.getConversation(activeId)
+      setMessages(detail.messages)
+      setProvider(detail.conversation.provider)
+      setModel(detail.conversation.model)
+      setToolset(detail.conversation.toolset)
+      setRunsByPromptId(new Map(detail.runs.map(r => [r.promptId, r])))
+    })()
+  }, [activeId])
+
+  const createConversation = async (): Promise<ConversationDto> => {
+    const conv = await api.createConversation({ provider, model, toolset })
+    setConversations(prev => [conv, ...prev])
+    setActiveId(conv.id)
+    return conv
+  }
+
+  const deleteConversation = async (id: string): Promise<void> => {
+    await api.deleteConversation(id)
+    setConversations(prev => {
+      const next = prev.filter(c => c.id !== id)
+      if (activeId === id) setActiveId(next[0]?.id ?? null)
+      return next
+    })
+  }
+
+  const sendMessage = async (text: string, images: AttachedImage[]): Promise<void> => {
+    setErrorBanner('')
+    let targetId = activeId
+    if (!targetId) {
+      const created = await createConversation()
+      targetId = created.id
+    }
+
+    const ac = new AbortController()
+    abortRef.current = ac
+    setIsStreaming(true)
+    setStreamingText('')
+    setStreamingReasoning('')
+    setActiveToolCalls([])
+
+    try {
+      await streamChatTurn(
+        targetId,
+        { text, images, provider, model, toolset },
+        ev => {
+          switch (ev.type) {
+            case 'turn_start':
+              setMessages(prev => [...prev, ev.userMessage])
+              break
+            case 'reasoning_delta':
+              setStreamingReasoning(prev => prev + ev.delta)
+              break
+            case 'text_delta':
+              setStreamingText(prev => prev + ev.delta)
+              break
+            case 'tool_call_start':
+              setActiveToolCalls(prev => [...prev, { callId: ev.callId, name: ev.name }])
+              break
+            case 'tool_progress':
+              setActiveToolCalls(prev =>
+                prev.map(tc => (tc.callId === ev.callId ? { ...tc, progress: ev.progress } : tc)),
+              )
+              break
+            case 'tool_call_end':
+              setActiveToolCalls(prev => prev.filter(tc => tc.callId !== ev.callId))
+              break
+            case 'run_registered':
+              setRunsByPromptId(prev => {
+                const next = new Map(prev)
+                next.set(ev.run.promptId, ev.run)
+                return next
+              })
+              break
+            case 'message_committed':
+              setMessages(prev => [...prev, ev.message])
+              if (ev.message.role === 'assistant') {
+                setStreamingText('')
+                setStreamingReasoning('')
+              }
+              break
+            case 'conversation_updated':
+              if (ev.title) {
+                setConversations(prev =>
+                  prev.map(c => (c.id === ev.conversationId ? { ...c, title: ev.title! } : c)),
+                )
+              }
+              break
+            case 'turn_error':
+              setErrorBanner(ev.message)
+              break
+            case 'turn_end':
+              break
+          }
+        },
+        ac.signal,
+      )
+    } catch (err) {
+      if (!ac.signal.aborted) {
+        setErrorBanner(err instanceof Error ? err.message : String(err))
+      }
+    } finally {
+      abortRef.current = null
+      setIsStreaming(false)
+      setStreamingText('')
+      setStreamingReasoning('')
+      setActiveToolCalls([])
+      void api.getWorkbenchStatus().then(setWorkbench).catch(() => {})
+    }
+  }
+
+  const handleStarToggle = async (promptId: string, starred: boolean): Promise<void> => {
+    const updated = await api.toggleStar(promptId, starred)
+    setRunsByPromptId(prev => {
+      const next = new Map(prev)
+      next.set(promptId, updated)
+      return next
+    })
+    setLightbox(prev => (prev && prev.run.promptId === promptId ? { ...prev, run: { ...prev.run, starred } } : prev))
+  }
+
+  const handleRerun = (artifact: RunArtifact): void => {
+    void sendMessage(`请基于这张图换一个随机 seed 重跑一张变体：${artifact.path}`, [])
+  }
+
+  return (
+    <div className="flex h-screen w-screen overflow-hidden bg-[#0b0c0f]">
+      <Sidebar
+        conversations={conversations}
+        activeId={activeId}
+        settings={settings}
+        onSelect={setActiveId}
+        onCreate={() => void createConversation()}
+        onDelete={id => void deleteConversation(id)}
+        onOpenSettings={() => setSettingsOpen(true)}
+      />
+
+      <main className="flex min-w-0 flex-1 flex-col">
+        <TopStatusBar
+          workbench={workbench}
+          settings={settings}
+          provider={provider}
+          model={model}
+          toolset={toolset}
+          models={models}
+          onProviderChange={p => {
+            setProvider(p)
+            const first = models.find(m => m.provider === p)
+            if (first) setModel(first.id)
+            else setModel(p === 'gemini' ? 'gemini-carbon' : 'deepseek-chat')
+          }}
+          onModelChange={setModel}
+          onToolsetChange={setToolset}
+        />
+
+        {errorBanner && (
+          <div className="border-b border-rose-500/25 bg-rose-500/10 px-4 py-2 text-xs text-rose-200">
+            {errorBanner}
+          </div>
+        )}
+
+        <ChatTimeline
+          messages={messages}
+          runsByPromptId={runsByPromptId}
+          streamingText={streamingText}
+          streamingReasoning={streamingReasoning}
+          activeToolCalls={activeToolCalls}
+          isStreaming={isStreaming}
+          onOpenLightbox={(artifact, run) => setLightbox({ artifact, run })}
+          onRerun={handleRerun}
+          onStarToggle={(pid, s) => void handleStarToggle(pid, s)}
+          onSuggestionClick={text => void sendMessage(text, [])}
+        />
+
+        <Composer
+          isStreaming={isStreaming}
+          onSend={(text, images) => void sendMessage(text, images)}
+          onStop={() => abortRef.current?.abort()}
+        />
+      </main>
+
+      {settingsOpen && settings && (
+        <SettingsModal
+          settings={settings}
+          onClose={() => setSettingsOpen(false)}
+          onSaved={next => {
+            setSettings(next)
+            setProvider(next.defaultProvider)
+            setModel(next.defaultModel)
+            setToolset(next.defaultToolset)
+            void refreshModels()
+          }}
+        />
+      )}
+
+      {lightbox && (
+        <ArtifactLightbox
+          artifact={lightbox.artifact}
+          run={lightbox.run}
+          onClose={() => setLightbox(null)}
+          onStarToggle={(pid, s) => void handleStarToggle(pid, s)}
+          onRerun={handleRerun}
+        />
+      )}
+    </div>
+  )
+}

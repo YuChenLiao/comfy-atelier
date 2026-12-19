@@ -1,0 +1,189 @@
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import { GoogleGenAI } from '@google/genai'
+import type { Content, Part } from '@google/genai'
+import type { MessageDto, ModelInfo } from '@atelier/shared'
+import type { LlmAdapter, LlmStreamChunk, LlmTurnInput } from './llm.types.js'
+
+function buildGeminiContents(history: MessageDto[]): Content[] {
+  const contents: Content[] = []
+
+  for (const msg of history) {
+    if (msg.role === 'user') {
+      const parts: Part[] = []
+      for (const p of msg.parts) {
+        if (p.type === 'text') {
+          parts.push({ text: p.text })
+        } else if (p.type === 'image') {
+          parts.push({ text: `[用户参考图本地路径: ${p.path}${p.name ? ` (${p.name})` : ''}]` })
+          try {
+            if (fs.existsSync(p.path)) {
+              const stat = fs.statSync(p.path)
+              if (stat.size > 0 && stat.size <= 4 * 1024 * 1024) {
+                parts.push({
+                  inlineData: {
+                    mimeType: p.mime || 'image/png',
+                    data: fs.readFileSync(p.path).toString('base64'),
+                  },
+                })
+              }
+            }
+          } catch {
+            // 读图失败仍保留文本路径
+          }
+        }
+      }
+      if (parts.length > 0) contents.push({ role: 'user', parts })
+      continue
+    }
+
+    if (msg.role === 'assistant') {
+      const parts: Part[] = []
+      for (const p of msg.parts) {
+        if (p.type === 'reasoning') {
+          parts.push({
+            text: p.text,
+            thought: true,
+            ...(p.thoughtSignature ? { thoughtSignature: p.thoughtSignature } : {}),
+          } as Part)
+        } else if (p.type === 'text' && p.text !== '') {
+          parts.push({ text: p.text })
+        } else if (p.type === 'tool_call') {
+          parts.push({
+            functionCall: {
+              id: p.callId,
+              name: p.name,
+              args: p.args ?? {},
+            },
+            ...(p.thoughtSignature ? { thoughtSignature: p.thoughtSignature } : {}),
+          } as Part)
+        }
+      }
+      if (parts.length > 0) contents.push({ role: 'model', parts })
+      continue
+    }
+
+    if (msg.role === 'tool') {
+      const parts: Part[] = []
+      for (const p of msg.parts) {
+        if (p.type !== 'tool_result') continue
+        const responseObj = p.result !== null && typeof p.result === 'object' && !Array.isArray(p.result)
+          ? (p.result as Record<string, unknown>)
+          : { value: p.result }
+        parts.push({
+          functionResponse: {
+            id: p.callId,
+            name: p.name,
+            response: responseObj,
+          },
+        } as Part)
+      }
+      if (parts.length > 0) contents.push({ role: 'user', parts })
+    }
+  }
+
+  return contents
+}
+
+export class GeminiAdapter implements LlmAdapter {
+  readonly id = 'gemini' as const
+
+  async listModels(apiKey: string): Promise<ModelInfo[]> {
+    const fallback: ModelInfo[] = [
+      { id: 'gemini-carbon', label: 'Gemini Carbon', provider: 'gemini', supportsVision: true, supportsReasoning: true },
+      { id: 'gemini-helium', label: 'Gemini Helium', provider: 'gemini', supportsVision: true, supportsReasoning: true },
+      { id: 'gemini-3.7-flash', label: 'Gemini 3.7 Flash', provider: 'gemini', supportsVision: true },
+    ]
+    if (!apiKey) return fallback
+    try {
+      const ai = new GoogleGenAI({ apiKey })
+      const pager = await ai.models.list()
+      const items: ModelInfo[] = []
+      for await (const m of pager) {
+        const rawName = typeof m.name === 'string' ? m.name.replace(/^models\//, '') : ''
+        if (!rawName || /embedding|imagen|veo|tts|audio-only/i.test(rawName)) continue
+        const actions = (m as { supportedActions?: string[] }).supportedActions
+        if (Array.isArray(actions) && actions.length > 0 && !actions.includes('generateContent')) continue
+        items.push({
+          id: rawName,
+          label: (typeof m.displayName === 'string' && m.displayName !== '' ? m.displayName : rawName),
+          provider: 'gemini',
+          supportsVision: true,
+          supportsReasoning: /carbon|helium|neon|pro|thinking/i.test(rawName),
+        })
+        if (items.length >= 40) break
+      }
+      return items.length > 0 ? items : fallback
+    } catch {
+      return fallback
+    }
+  }
+
+  async *streamTurn(input: LlmTurnInput): AsyncGenerator<LlmStreamChunk> {
+    if (!input.apiKey) throw new Error('尚未配置 Gemini API Key，请点击左下角设置图标填写。')
+    const ai = new GoogleGenAI({ apiKey: input.apiKey })
+    const contents = buildGeminiContents(input.history)
+
+    const config: Record<string, unknown> = {
+      systemInstruction: input.systemPrompt,
+      abortSignal: input.signal,
+    }
+    if (input.tools.length > 0) {
+      config.tools = [
+        {
+          functionDeclarations: input.tools.map(t => ({
+            name: t.name,
+            description: t.description,
+            parametersJsonSchema: t.parameters,
+          })),
+        },
+      ]
+    }
+
+    const stream = await ai.models.generateContentStream({
+      model: input.model || 'gemini-carbon',
+      contents,
+      config,
+    })
+
+    for await (const chunk of stream) {
+      if (input.signal.aborted) break
+
+      if (chunk.usageMetadata) {
+        yield {
+          type: 'usage',
+          promptTokens: chunk.usageMetadata.promptTokenCount,
+          completionTokens: chunk.usageMetadata.candidatesTokenCount,
+          totalTokens: chunk.usageMetadata.totalTokenCount,
+        }
+      }
+
+      const parts = chunk.candidates?.[0]?.content?.parts
+      if (!Array.isArray(parts)) continue
+      for (const rawPart of parts) {
+        const part = rawPart as Part & { thought?: boolean; thoughtSignature?: string }
+        if (part.thought === true && typeof part.text === 'string' && part.text !== '') {
+          yield { type: 'reasoning_delta', delta: part.text }
+          if (part.thoughtSignature) {
+            yield { type: 'reasoning_signature', thoughtSignature: part.thoughtSignature }
+          }
+          continue
+        }
+        if (part.functionCall && typeof part.functionCall.name === 'string') {
+          const fc = part.functionCall as { id?: string; name: string; args?: Record<string, unknown> }
+          yield {
+            type: 'tool_call',
+            callId: fc.id || `call_${crypto.randomUUID().slice(0, 8)}`,
+            name: fc.name,
+            args: fc.args && typeof fc.args === 'object' ? fc.args : {},
+            ...(part.thoughtSignature ? { thoughtSignature: part.thoughtSignature } : {}),
+          }
+          continue
+        }
+        if (typeof part.text === 'string' && part.text !== '') {
+          yield { type: 'text_delta', delta: part.text }
+        }
+      }
+    }
+  }
+}
