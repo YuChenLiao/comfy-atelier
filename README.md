@@ -17,6 +17,7 @@ pnpm dev
 
 - 前端画室：`http://127.0.0.1:5173`
 - 后端 API：`http://127.0.0.1:3300`
+- 默认仅绑定本机回环地址，并拒绝不在 `ATELIER_ALLOWED_ORIGINS` 内的浏览器来源
 - 默认数据库：内嵌 **PGlite**（真 PostgreSQL WASM + `pgvector` + `pg_trgm`，落盘于 `./data/pgdata`）
 - 首次启动后点击左下角 **「模型与环境设置」** 填入 DeepSeek 或 Gemini API Key（也可复制 `.env.example` 为 `.env` 配置）。
 
@@ -33,3 +34,4 @@ pnpm db:up
 - `pnpm dev`：同时启动 `server`（热重载）与 `web`（Vite HMR）
 - `pnpm build`：依次构建 `shared`、`server` 与 `web`
 - `pnpm typecheck`：全仓 TypeScript 严格类型校验
+- `pnpm test`：运行服务端安全回归测试与前端配置测试

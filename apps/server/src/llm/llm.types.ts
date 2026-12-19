@@ -41,4 +41,5 @@ export interface LlmAdapter {
   readonly id: LlmProviderId
   streamTurn(input: LlmTurnInput): AsyncGenerator<LlmStreamChunk>
   listModels(apiKey: string, baseUrl?: string): Promise<ModelInfo[]>
+  discoverModels(apiKey: string, baseUrl?: string): Promise<{ ok: boolean; models: ModelInfo[]; error?: string }>
 }

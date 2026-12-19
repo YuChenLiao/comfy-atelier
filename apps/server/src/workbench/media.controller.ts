@@ -6,6 +6,7 @@ import {
   Controller,
   ForbiddenException,
   Get,
+  Inject,
   NotFoundException,
   Param,
   Post,
@@ -18,6 +19,7 @@ import { FileInterceptor } from '@nestjs/platform-express'
 import type { Response } from 'express'
 import { memoryStorage } from 'multer'
 import type { RunStatusDto, WorkbenchStatusDto } from '@atelier/shared'
+import { detectImageType } from './image-upload.js'
 import { WorkbenchService } from './workbench.service.js'
 
 const MIME_BY_EXT: Record<string, string> = {
@@ -38,7 +40,7 @@ const MIME_BY_EXT: Record<string, string> = {
 
 @Controller('api')
 export class MediaController {
-  constructor(private readonly workbench: WorkbenchService) {}
+  constructor(@Inject(WorkbenchService) private readonly workbench: WorkbenchService) {}
 
   @Get('workbench/status')
   async status(): Promise<WorkbenchStatusDto> {
@@ -90,20 +92,30 @@ export class MediaController {
       limits: { fileSize: 20 * 1024 * 1024 },
     }),
   )
-  uploadMedia(@UploadedFile() file?: Express.Multer.File): { path: string; name: string; mime: string; size: number } {
+  uploadMedia(@UploadedFile() file?: Express.Multer.File): {
+    id: string
+    path: string
+    name: string
+    mime: string
+    size: number
+  } {
     if (!file) throw new BadRequestException('请上传文件字段 file')
-    const ext = path.extname(file.originalname || '').toLowerCase() || '.png'
-    const safeExt = MIME_BY_EXT[ext] ? ext : '.png'
-    const filename = `atelier-${Date.now()}-${crypto.randomBytes(4).toString('hex')}${safeExt}`
+    const detected = detectImageType(file.buffer)
+    if (!detected) {
+      throw new BadRequestException('仅支持有效的 PNG、JPEG、WebP、GIF、BMP 或 AVIF 图片')
+    }
+    const filename = `atelier-${Date.now()}-${crypto.randomBytes(4).toString('hex')}${detected.ext}`
     const dir = this.workbench.uploadsDir
     fs.mkdirSync(dir, { recursive: true })
     const dest = path.join(dir, filename)
     fs.writeFileSync(dest, file.buffer)
-    return {
+    const originalName = path.basename(file.originalname || filename).slice(0, 200)
+    const upload = this.workbench.registerUpload({
       path: dest,
-      name: file.originalname || filename,
-      mime: file.mimetype || MIME_BY_EXT[safeExt] || 'image/png',
+      name: originalName || filename,
+      mime: detected.mime,
       size: file.size,
-    }
+    })
+    return upload
   }
 }

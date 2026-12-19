@@ -1,12 +1,15 @@
 import type {
   ConversationDto,
   CreateConversationInput,
+  DiscoverModelsInput,
+  DiscoverModelsResult,
   GenerationRunDto,
   LlmProviderId,
   MessageDto,
   ModelInfo,
   PublicSettings,
   RunStatusDto,
+  UploadedMediaDto,
   UpdateConversationInput,
   UpdateSettingsInput,
   WorkbenchStatusDto,
@@ -34,6 +37,8 @@ export const api = {
 
   listModels: (provider?: LlmProviderId) =>
     requestJson<{ models: ModelInfo[] }>(provider ? `/api/models?provider=${provider}` : '/api/models'),
+  discoverModels: (input: DiscoverModelsInput) =>
+    requestJson<DiscoverModelsResult>('/api/models/discover', { method: 'POST', body: JSON.stringify(input) }),
 
   getWorkbenchStatus: () => requestJson<WorkbenchStatusDto>('/api/workbench/status'),
 
@@ -63,7 +68,7 @@ export const api = {
   uploadMedia: async (file: File) => {
     const form = new FormData()
     form.append('file', file)
-    return requestJson<{ path: string; name: string; mime: string; size: number }>('/api/media/upload', {
+    return requestJson<UploadedMediaDto>('/api/media/upload', {
       method: 'POST',
       body: form,
     })

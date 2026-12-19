@@ -57,7 +57,7 @@ function toRunDto(row: typeof generationRuns.$inferSelect): GenerationRunDto {
 export class ConversationsController {
   constructor(
     @Inject(DRIZZLE) private readonly db: AtelierDb,
-    private readonly settings: SettingsService,
+    @Inject(SettingsService) private readonly settings: SettingsService,
   ) {}
 
   @Get('conversations')

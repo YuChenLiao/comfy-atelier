@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common'
+import { BadRequestException, Inject, Injectable } from '@nestjs/common'
 import type {
   LlmProviderId,
   ProviderStatus,
@@ -9,6 +9,7 @@ import type {
 import { DB_META, DRIZZLE } from '../database/database.module.js'
 import type { AtelierDb, DatabaseMeta } from '../database/database.module.js'
 import { appSettings } from '../database/schema.js'
+import { normalizeBaseUrl } from '../llm/llm-target.js'
 
 export interface ResolvedRuntimeSettings {
   defaultProvider: LlmProviderId
@@ -17,6 +18,7 @@ export interface ResolvedRuntimeSettings {
   deepseekApiKey: string
   deepseekBaseUrl: string
   geminiApiKey: string
+  geminiBaseUrl: string
 }
 
 function maskKey(key: string): string {
@@ -59,6 +61,21 @@ export class SettingsService {
     const envGmKey = process.env.GEMINI_API_KEY?.trim() ?? ''
     const dbDsKey = str('deepseekApiKey')
     const dbGmKey = str('geminiApiKey')
+    const envDsUrl = (process.env.DEEPSEEK_BASE_URL?.trim() || 'https://api.deepseek.com').replace(/\/+$/, '')
+    const envGmUrl = (process.env.GEMINI_BASE_URL?.trim() || 'https://generativelanguage.googleapis.com').replace(/\/+$/, '')
+    const dbDsUrl = str('deepseekBaseUrl') || envDsUrl
+    const dbGmUrl = str('geminiBaseUrl') || envGmUrl
+
+    // A saved DB credential is paired with the DB Base URL written in the same
+    // update. An environment credential belongs only to the environment
+    // endpoint, never to a previously saved DB URL that could have been
+    // planted while no key existed.
+    const useDbDs = dbDsKey !== ''
+    const useDbGm = dbGmKey !== ''
+    const deepseekApiKey = useDbDs ? dbDsKey : envDsKey
+    const geminiApiKey = useDbGm ? dbGmKey : envGmKey
+    const deepseekBaseUrl = useDbDs ? dbDsUrl : envDsKey !== '' ? envDsUrl : dbDsUrl
+    const geminiBaseUrl = useDbGm ? dbGmUrl : envGmKey !== '' ? envGmUrl : dbGmUrl
 
     const rawProvider = str('defaultProvider') || process.env.DEFAULT_PROVIDER?.trim() || ''
     const defaultProvider: LlmProviderId = rawProvider === 'gemini'
@@ -80,9 +97,10 @@ export class SettingsService {
       defaultProvider,
       defaultModel,
       defaultToolset,
-      deepseekApiKey: dbDsKey || envDsKey,
-      deepseekBaseUrl: (str('deepseekBaseUrl') || process.env.DEEPSEEK_BASE_URL?.trim() || 'https://api.deepseek.com').replace(/\/+$/, ''),
-      geminiApiKey: dbGmKey || envGmKey,
+      deepseekApiKey,
+      deepseekBaseUrl,
+      geminiApiKey,
+      geminiBaseUrl,
     }
   }
 
@@ -109,6 +127,7 @@ export class SettingsService {
       id: 'gemini',
       hasApiKey: resolved.geminiApiKey !== '',
       apiKeyHint: maskKey(resolved.geminiApiKey),
+      baseUrl: resolved.geminiBaseUrl,
       source: dbGmKey ? 'db' : envGmKey ? 'env' : 'none',
     }
 
@@ -129,6 +148,49 @@ export class SettingsService {
   }
 
   async update(input: UpdateSettingsInput): Promise<PublicSettings> {
+    const current = await this.resolve()
+    const normalizedUrls: Partial<Record<'deepseekBaseUrl' | 'geminiBaseUrl', string>> = {}
+    const urlChecks = [
+      {
+        label: 'DeepSeek',
+        urlKey: 'deepseekBaseUrl' as const,
+        keyKey: 'deepseekApiKey' as const,
+        currentUrl: current.deepseekBaseUrl,
+        currentKey: current.deepseekApiKey,
+      },
+      {
+        label: 'Gemini',
+        urlKey: 'geminiBaseUrl' as const,
+        keyKey: 'geminiApiKey' as const,
+        currentUrl: current.geminiBaseUrl,
+        currentKey: current.geminiApiKey,
+      },
+    ]
+    for (const check of urlChecks) {
+      const rawUrl = input[check.urlKey]
+      const hasNewKey = typeof input[check.keyKey] === 'string' && input[check.keyKey]!.trim() !== ''
+      if (hasNewKey && (typeof rawUrl !== 'string' || rawUrl.trim() === '')) {
+        throw new BadRequestException(`${check.label} 保存 API Key 时必须同时提交 Base URL`)
+      }
+      if (typeof rawUrl !== 'string' || rawUrl.trim() === '') continue
+      let normalized: string
+      try {
+        normalized = normalizeBaseUrl(rawUrl)
+      } catch (err) {
+        throw new BadRequestException(err instanceof Error ? err.message : String(err))
+      }
+      normalizedUrls[check.urlKey] = normalized
+      let currentNormalized = ''
+      try {
+        currentNormalized = normalizeBaseUrl(check.currentUrl)
+      } catch {
+        currentNormalized = ''
+      }
+      if (currentNormalized !== normalized && check.currentKey !== '' && !hasNewKey) {
+        throw new BadRequestException(`${check.label} 更换 Base URL 时必须同时填写新的 API Key`)
+      }
+    }
+
     if (input.defaultProvider === 'deepseek' || input.defaultProvider === 'gemini') {
       await this.upsert('defaultProvider', input.defaultProvider)
     }
@@ -142,11 +204,14 @@ export class SettingsService {
     if (typeof input.deepseekApiKey === 'string' && input.deepseekApiKey.trim() !== '') {
       await this.upsert('deepseekApiKey', input.deepseekApiKey.trim())
     }
-    if (typeof input.deepseekBaseUrl === 'string' && input.deepseekBaseUrl.trim() !== '') {
-      await this.upsert('deepseekBaseUrl', input.deepseekBaseUrl.trim().replace(/\/+$/, ''))
+    if (normalizedUrls.deepseekBaseUrl !== undefined) {
+      await this.upsert('deepseekBaseUrl', normalizedUrls.deepseekBaseUrl)
     }
     if (typeof input.geminiApiKey === 'string' && input.geminiApiKey.trim() !== '') {
       await this.upsert('geminiApiKey', input.geminiApiKey.trim())
+    }
+    if (normalizedUrls.geminiBaseUrl !== undefined) {
+      await this.upsert('geminiBaseUrl', normalizedUrls.geminiBaseUrl)
     }
     return this.getPublic()
   }

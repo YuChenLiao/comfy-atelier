@@ -86,8 +86,17 @@ export interface UpdateConversationInput {
 
 export interface ChatRequestInput {
   text: string
-  images?: Array<{ path: string; name?: string; mime?: string }>
+  /** Opaque ids issued by POST /api/media/upload; never filesystem paths. */
+  images?: Array<{ uploadId: string }>
   provider?: LlmProviderId
   model?: string
   toolset?: ToolsetMode
+}
+
+export interface UploadedMediaDto {
+  id: string
+  path: string
+  name: string
+  mime: string
+  size: number
 }

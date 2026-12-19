@@ -3,6 +3,7 @@ import { ArrowUp, ImagePlus, Square, X } from 'lucide-react'
 import { api } from '../api/client.js'
 
 export interface AttachedImage {
+  uploadId: string
   path: string
   name: string
   mime: string
@@ -28,7 +29,10 @@ export function Composer({ disabled, isStreaming, onSend, onStop }: ComposerProp
       for (const file of Array.from(files)) {
         if (!file.type.startsWith('image/')) continue
         const uploaded = await api.uploadMedia(file)
-        setImages(prev => [...prev, { path: uploaded.path, name: uploaded.name, mime: uploaded.mime }])
+        setImages(prev => [
+          ...prev,
+          { uploadId: uploaded.id, path: uploaded.path, name: uploaded.name, mime: uploaded.mime },
+        ])
       }
     } finally {
       setUploading(false)

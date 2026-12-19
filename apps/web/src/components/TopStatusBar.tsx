@@ -66,8 +66,8 @@ export function TopStatusBar({
           onChange={e => onProviderChange(e.target.value as LlmProviderId)}
           className="rounded-md border border-white/[0.1] bg-[#151820] px-2 py-1 text-xs text-zinc-200 outline-none focus:border-amber-400/50"
         >
-          <option value="deepseek">DeepSeek</option>
-          <option value="gemini">Gemini</option>
+          <option value="deepseek">OpenAI 兼容</option>
+          <option value="gemini">Gemini 原生</option>
         </select>
 
         <select

@@ -39,6 +39,19 @@ export interface UpdateSettingsInput {
   deepseekApiKey?: string
   deepseekBaseUrl?: string
   geminiApiKey?: string
+  geminiBaseUrl?: string
+}
+
+export interface DiscoverModelsInput {
+  provider: LlmProviderId
+  baseUrl?: string
+  apiKey?: string
+}
+
+export interface DiscoverModelsResult {
+  ok: boolean
+  models: ModelInfo[]
+  error?: string
 }
 
 export interface RunArtifact {

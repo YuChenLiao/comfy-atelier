@@ -6,6 +6,7 @@ import type {
   AtelierSseEvent,
   ChatRequestInput,
   GenerationRunDto,
+  ImageRefPart,
   LlmProviderId,
   MessageDto,
   MessagePart,
@@ -79,15 +80,27 @@ function deriveTitle(text: string): string {
   return cps.length <= 24 ? clean : `${cps.slice(0, 24).join('')}…`
 }
 
+function sanitizeHistoryImages(history: MessageDto[], isAuthorized: (filePath: string) => boolean): MessageDto[] {
+  return history.map(message => ({
+    ...message,
+    parts: message.parts.map((part): MessagePart => {
+      if (part.type === 'image' && !isAuthorized(part.path)) {
+        return { type: 'text', text: '[参考图不可用：未通过本机文件授权，已省略]' }
+      }
+      return part
+    }),
+  }))
+}
+
 @Injectable()
 export class AgentLoopService {
   private readonly logger = new Logger('AgentLoopService')
 
   constructor(
     @Inject(DRIZZLE) private readonly db: AtelierDb,
-    private readonly llm: LlmRouterService,
-    private readonly settings: SettingsService,
-    private readonly workbench: WorkbenchService,
+    @Inject(LlmRouterService) private readonly llm: LlmRouterService,
+    @Inject(SettingsService) private readonly settings: SettingsService,
+    @Inject(WorkbenchService) private readonly workbench: WorkbenchService,
   ) {}
 
   async runTurn(
@@ -111,6 +124,27 @@ export class AgentLoopService {
     const model: string = input.model?.trim() || conv.model || cfg.defaultModel
     const toolset: ToolsetMode = input.toolset ?? conv.toolset ?? cfg.defaultToolset
 
+    // Resolve opaque upload ids before mutating the conversation. A caller
+    // cannot reference a filesystem path directly.
+    const resolvedImages: ImageRefPart[] = []
+    if (input.images !== undefined) {
+      if (!Array.isArray(input.images)) {
+        emit({ type: 'turn_error', message: '参考图参数格式无效，请重新上传。', code: 'invalid_upload' })
+        emit({ type: 'turn_end', conversationId })
+        return
+      }
+      for (const image of input.images) {
+        const uploadId = image && typeof image === 'object' ? (image as { uploadId?: unknown }).uploadId : undefined
+        const upload = typeof uploadId === 'string' ? this.workbench.resolveUpload(uploadId) : undefined
+        if (!upload) {
+          emit({ type: 'turn_error', message: '参考图上传凭证无效或已过期，请重新上传。', code: 'invalid_upload' })
+          emit({ type: 'turn_end', conversationId })
+          return
+        }
+        resolvedImages.push({ type: 'image', path: upload.path, name: upload.name, mime: upload.mime })
+      }
+    }
+
     // 同步会话选型变更
     const shouldAutoTitle = conv.title === '新画室对话' && input.text.trim() !== ''
     const nextTitle = shouldAutoTitle ? deriveTitle(input.text) : conv.title
@@ -131,9 +165,7 @@ export class AgentLoopService {
     // 1. 落库用户消息
     const userParts: MessagePart[] = []
     if (input.text.trim() !== '') userParts.push({ type: 'text', text: input.text.trim() })
-    for (const img of input.images ?? []) {
-      userParts.push({ type: 'image', path: img.path, name: img.name, mime: img.mime })
-    }
+    for (const image of resolvedImages) userParts.push(image)
     const [userRow] = await this.db
       .insert(messages)
       .values({ conversationId, role: 'user', parts: userParts })
@@ -149,7 +181,10 @@ export class AgentLoopService {
       .from(messages)
       .where(eq(messages.conversationId, conversationId))
       .orderBy(asc(messages.createdAt))
-    const history: MessageDto[] = historyRows.map(toMessageDto)
+    const history = sanitizeHistoryImages(
+      historyRows.map(toMessageDto),
+      filePath => this.workbench.isAuthorizedPath(filePath),
+    )
 
     const tools = this.workbench.getTools(toolset)
     const toolMap = new Map(tools.map(t => [t.name, t]))

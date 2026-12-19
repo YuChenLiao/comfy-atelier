@@ -85,18 +85,24 @@ function buildGeminiContents(history: MessageDto[]): Content[] {
   return contents
 }
 
+function normalizeGeminiBaseUrl(raw?: string): string | undefined {
+  const clean = raw?.trim().replace(/\/+$/, '')
+  if (!clean || clean === 'https://generativelanguage.googleapis.com') return undefined
+  return clean
+}
+
 export class GeminiAdapter implements LlmAdapter {
   readonly id = 'gemini' as const
 
-  async listModels(apiKey: string): Promise<ModelInfo[]> {
-    const fallback: ModelInfo[] = [
-      { id: 'gemini-carbon', label: 'Gemini Carbon', provider: 'gemini', supportsVision: true, supportsReasoning: true },
-      { id: 'gemini-helium', label: 'Gemini Helium', provider: 'gemini', supportsVision: true, supportsReasoning: true },
-      { id: 'gemini-3.7-flash', label: 'Gemini 3.7 Flash', provider: 'gemini', supportsVision: true },
-    ]
-    if (!apiKey) return fallback
+  async discoverModels(apiKey: string, baseUrl?: string): Promise<{ ok: boolean; models: ModelInfo[]; error?: string }> {
+    const cleanKey = apiKey.trim()
+    if (!cleanKey) return { ok: false, models: [], error: '请先填写 API Key' }
+    const customBase = normalizeGeminiBaseUrl(baseUrl)
     try {
-      const ai = new GoogleGenAI({ apiKey })
+      const ai = new GoogleGenAI({
+        apiKey: cleanKey,
+        ...(customBase ? { httpOptions: { baseUrl: customBase } } : {}),
+      })
       const pager = await ai.models.list()
       const items: ModelInfo[] = []
       for await (const m of pager) {
@@ -106,22 +112,38 @@ export class GeminiAdapter implements LlmAdapter {
         if (Array.isArray(actions) && actions.length > 0 && !actions.includes('generateContent')) continue
         items.push({
           id: rawName,
-          label: (typeof m.displayName === 'string' && m.displayName !== '' ? m.displayName : rawName),
+          label: typeof m.displayName === 'string' && m.displayName !== '' ? m.displayName : rawName,
           provider: 'gemini',
           supportsVision: true,
           supportsReasoning: /carbon|helium|neon|pro|thinking/i.test(rawName),
         })
-        if (items.length >= 40) break
+        if (items.length >= 60) break
       }
-      return items.length > 0 ? items : fallback
-    } catch {
-      return fallback
+      if (items.length === 0) return { ok: false, models: [], error: '接口未返回任何可用生成模型' }
+      return { ok: true, models: items }
+    } catch (err) {
+      return { ok: false, models: [], error: err instanceof Error ? err.message : String(err) }
     }
+  }
+
+  async listModels(apiKey: string, baseUrl?: string): Promise<ModelInfo[]> {
+    const fallback: ModelInfo[] = [
+      { id: 'gemini-carbon', label: 'Gemini Carbon', provider: 'gemini', supportsVision: true, supportsReasoning: true },
+      { id: 'gemini-helium', label: 'Gemini Helium', provider: 'gemini', supportsVision: true, supportsReasoning: true },
+      { id: 'gemini-3.7-flash', label: 'Gemini 3.7 Flash', provider: 'gemini', supportsVision: true },
+    ]
+    if (!apiKey) return fallback
+    const res = await this.discoverModels(apiKey, baseUrl)
+    return res.ok && res.models.length > 0 ? res.models : fallback
   }
 
   async *streamTurn(input: LlmTurnInput): AsyncGenerator<LlmStreamChunk> {
     if (!input.apiKey) throw new Error('尚未配置 Gemini API Key，请点击左下角设置图标填写。')
-    const ai = new GoogleGenAI({ apiKey: input.apiKey })
+    const customBase = normalizeGeminiBaseUrl(input.baseUrl)
+    const ai = new GoogleGenAI({
+      apiKey: input.apiKey,
+      ...(customBase ? { httpOptions: { baseUrl: customBase } } : {}),
+    })
     const contents = buildGeminiContents(input.history)
 
     const config: Record<string, unknown> = {

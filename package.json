@@ -12,6 +12,7 @@
     "dev:web": "pnpm --filter @atelier/web dev",
     "build": "pnpm --filter @atelier/shared build && pnpm --filter @atelier/server build && pnpm --filter @atelier/web build",
     "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
     "db:up": "docker compose up -d postgres",
     "db:down": "docker compose down"
   },

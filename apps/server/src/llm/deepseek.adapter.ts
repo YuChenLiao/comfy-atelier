@@ -71,33 +71,63 @@ function buildDeepSeekMessages(systemPrompt: string, history: MessageDto[]): Ope
   return out
 }
 
+function normalizeOpenAiBaseUrl(raw?: string): string {
+  return (raw?.trim() || 'https://api.deepseek.com').replace(/\/+$/, '')
+}
+
 export class DeepSeekAdapter implements LlmAdapter {
   readonly id = 'deepseek' as const
 
+  async discoverModels(apiKey: string, baseUrl?: string): Promise<{ ok: boolean; models: ModelInfo[]; error?: string }> {
+    const cleanKey = apiKey.trim()
+    if (!cleanKey) return { ok: false, models: [], error: '请先填写 API Key' }
+    const base = normalizeOpenAiBaseUrl(baseUrl)
+    const candidates = base.endsWith('/v1')
+      ? [`${base}/models`]
+      : [`${base}/models`, `${base}/v1/models`]
+
+    let lastErr = ''
+    for (const url of candidates) {
+      try {
+        const res = await fetch(url, {
+          headers: { Authorization: `Bearer ${cleanKey}` },
+          signal: AbortSignal.timeout(10_000),
+        })
+        if (!res.ok) {
+          const text = await res.text().catch(() => '')
+          lastErr = `HTTP ${res.status}${text ? `: ${text.slice(0, 120)}` : ''}`
+          if (res.status === 404 && candidates.length > 1) continue
+          return { ok: false, models: [], error: lastErr }
+        }
+        const json = (await res.json()) as { data?: Array<{ id?: string }> }
+        const ids = (json.data ?? [])
+          .map(d => d.id)
+          .filter((id): id is string => typeof id === 'string' && id !== '')
+        if (ids.length === 0) return { ok: false, models: [], error: '接口未返回任何可用模型' }
+        return {
+          ok: true,
+          models: ids.map(id => ({
+            id,
+            label: id,
+            provider: 'deepseek' as const,
+            supportsReasoning: /reasoner|r1|thinking|o1|o3|o4/i.test(id),
+          })),
+        }
+      } catch (err) {
+        lastErr = err instanceof Error ? err.message : String(err)
+      }
+    }
+    return { ok: false, models: [], error: lastErr || '请求模型列表失败' }
+  }
+
   async listModels(apiKey: string, baseUrl = 'https://api.deepseek.com'): Promise<ModelInfo[]> {
     const fallback: ModelInfo[] = [
-      { id: 'deepseek-chat', label: 'DeepSeek Chat', provider: 'deepseek' },
-      { id: 'deepseek-reasoner', label: 'DeepSeek Reasoner', provider: 'deepseek', supportsReasoning: true },
+      { id: 'deepseek-chat', label: 'deepseek-chat', provider: 'deepseek' },
+      { id: 'deepseek-reasoner', label: 'deepseek-reasoner', provider: 'deepseek', supportsReasoning: true },
     ]
     if (!apiKey) return fallback
-    try {
-      const res = await fetch(`${baseUrl.replace(/\/+$/, '')}/models`, {
-        headers: { Authorization: `Bearer ${apiKey}` },
-        signal: AbortSignal.timeout(8_000),
-      })
-      if (!res.ok) return fallback
-      const json = (await res.json()) as { data?: Array<{ id?: string }> }
-      const ids = (json.data ?? []).map(d => d.id).filter((id): id is string => typeof id === 'string' && id !== '')
-      if (ids.length === 0) return fallback
-      return ids.map(id => ({
-        id,
-        label: id,
-        provider: 'deepseek' as const,
-        supportsReasoning: /reasoner|r1/i.test(id),
-      }))
-    } catch {
-      return fallback
-    }
+    const res = await this.discoverModels(apiKey, baseUrl)
+    return res.ok && res.models.length > 0 ? res.models : fallback
   }
 
   async *streamTurn(input: LlmTurnInput): AsyncGenerator<LlmStreamChunk> {

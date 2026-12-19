@@ -51,21 +51,25 @@ export function App() {
 
   useEffect(() => {
     void (async () => {
-      const [cfg, convList, wb] = await Promise.all([
-        api.getSettings(),
-        api.listConversations(),
-        api.getWorkbenchStatus().catch(() => null),
-      ])
-      setSettings(cfg)
-      setProvider(cfg.defaultProvider)
-      setModel(cfg.defaultModel)
-      setToolset(cfg.defaultToolset)
-      setConversations(convList.conversations)
-      setWorkbench(wb)
-      if (convList.conversations.length > 0) {
-        setActiveId(convList.conversations[0]!.id)
+      try {
+        const [cfg, convList, wb] = await Promise.all([
+          api.getSettings(),
+          api.listConversations(),
+          api.getWorkbenchStatus().catch(() => null),
+        ])
+        setSettings(cfg)
+        setProvider(cfg.defaultProvider)
+        setModel(cfg.defaultModel)
+        setToolset(cfg.defaultToolset)
+        setConversations(convList.conversations)
+        setWorkbench(wb)
+        if (convList.conversations.length > 0) {
+          setActiveId(convList.conversations[0]!.id)
+        }
+        await refreshModels()
+      } catch (err) {
+        setErrorBanner(`连接后端服务失败：${err instanceof Error ? err.message : String(err)}`)
       }
-      await refreshModels()
     })()
   }, [refreshModels])
 
@@ -119,7 +123,13 @@ export function App() {
     try {
       await streamChatTurn(
         targetId,
-        { text, images, provider, model, toolset },
+        {
+          text,
+          images: images.map(image => ({ uploadId: image.uploadId })),
+          provider,
+          model,
+          toolset,
+        },
         ev => {
           switch (ev.type) {
             case 'turn_start':

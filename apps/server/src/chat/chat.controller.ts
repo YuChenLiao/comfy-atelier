@@ -1,29 +1,31 @@
-import { Body, Controller, Param, Post, Req, Res } from '@nestjs/common'
-import type { Request, Response } from 'express'
+import { Body, Controller, Inject, Param, Post, Res } from '@nestjs/common'
+import type { Response } from 'express'
 import type { AtelierSseEvent, ChatRequestInput } from '@atelier/shared'
 import { AgentLoopService } from '../agent/agent-loop.service.js'
 
 @Controller('api/conversations')
 export class ChatController {
-  constructor(private readonly agent: AgentLoopService) {}
+  constructor(@Inject(AgentLoopService) private readonly agent: AgentLoopService) {}
 
   @Post(':id/chat')
   async chat(
     @Param('id') id: string,
     @Body() body: ChatRequestInput,
-    @Req() req: Request,
     @Res() res: Response,
   ): Promise<void> {
+    res.status(200)
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
     res.setHeader('Cache-Control', 'no-cache, no-transform')
     res.setHeader('Connection', 'keep-alive')
     res.flushHeaders()
 
     const abortController = new AbortController()
+    // Node 18+ 中 req.on('close') 会在 POST body 读完时立刻触发导致误取消；
+    // 必须监听 res.on('close') 并检查 !res.writableEnded 才能准确捕获客户端断线。
     const onClose = (): void => {
       if (!res.writableEnded) abortController.abort()
     }
-    req.on('close', onClose)
+    res.on('close', onClose)
 
     const emit = (event: AtelierSseEvent): void => {
       if (res.writableEnded) return
@@ -33,7 +35,7 @@ export class ChatController {
     try {
       await this.agent.runTurn(id, body, emit, abortController.signal)
     } finally {
-      req.off('close', onClose)
+      res.off('close', onClose)
       if (!res.writableEnded) res.end()
     }
   }
