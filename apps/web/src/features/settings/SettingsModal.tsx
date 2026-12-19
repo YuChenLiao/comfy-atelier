@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Check, Database, Loader2, RefreshCw, X } from 'lucide-react'
 import type { LlmProviderId, ModelInfo, PublicSettings, ToolsetMode } from '@atelier/shared'
-import { api } from '../api/client.js'
+import { api } from '../../api/client.js'
 
 interface SettingsModalProps {
   settings: PublicSettings
@@ -131,38 +131,38 @@ export function SettingsModal({ settings, onClose, onSaved }: SettingsModalProps
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm dark:bg-black/75" onClick={onClose}>
       <div
-        className="w-full max-w-lg rounded-2xl border border-white/[0.1] bg-[#12141a] p-5 shadow-2xl"
+        className="w-full max-w-lg rounded-2xl border border-[var(--at-border-strong)] bg-[var(--at-surface)] p-5 text-[var(--at-ink)] shadow-2xl"
         onClick={e => e.stopPropagation()}
       >
         <div className="mb-4 flex items-center justify-between">
           <div>
-            <h2 className="text-sm font-semibold text-zinc-100">模型与环境设置</h2>
-            <p className="mt-0.5 text-[11px] text-zinc-500">填写 Base URL 与 API Key 后自动拉取可用模型</p>
+            <h2 className="text-sm font-semibold text-[var(--at-ink)]">模型与环境设置</h2>
+            <p className="mt-0.5 text-[11px] text-[var(--at-ink-muted)]">填写 Base URL 与 API Key 后自动拉取可用模型</p>
           </div>
-          <button type="button" onClick={onClose} className="rounded-lg p-1 text-zinc-400 hover:bg-white/[0.08]">
+          <button type="button" onClick={onClose} className="rounded-lg p-1 text-[var(--at-ink-muted)] hover:bg-[var(--at-hover)] hover:text-[var(--at-ink)]">
             <X className="h-4 w-4" />
           </button>
         </div>
 
         {/* 数据库状态条（防折行） */}
-        <div className="mb-4 flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded-lg border border-white/[0.07] bg-white/[0.03] px-3 py-2 text-xs text-zinc-300">
+        <div className="mb-4 flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded-lg border border-[var(--at-border)] bg-[var(--at-elevated)] px-3 py-2 text-xs text-[var(--at-ink-secondary)]">
           <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-            <Database className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+            <Database className="h-3.5 w-3.5 shrink-0 text-[var(--at-accent)]" />
             {settings.database.driver === 'pglite' ? 'PGlite (PostgreSQL WASM)' : '外部 PostgreSQL'}
           </span>
-          <span className={`whitespace-nowrap ${settings.database.pgvector ? 'text-emerald-400' : 'text-zinc-500'}`}>
+          <span className={`whitespace-nowrap ${settings.database.pgvector ? 'text-emerald-600 dark:text-emerald-400' : 'text-[var(--at-ink-muted)]'}`}>
             · pgvector {settings.database.pgvector ? '已启用' : '未启用'}
           </span>
-          <span className={`whitespace-nowrap ${settings.database.pgTrgm ? 'text-emerald-400' : 'text-zinc-500'}`}>
+          <span className={`whitespace-nowrap ${settings.database.pgTrgm ? 'text-emerald-600 dark:text-emerald-400' : 'text-[var(--at-ink-muted)]'}`}>
             · pg_trgm {settings.database.pgTrgm ? '已启用' : '未启用'}
           </span>
         </div>
 
         {/* 快捷预设 */}
         <div className="mb-3 flex flex-wrap items-center gap-1.5">
-          <span className="mr-1 text-[11px] text-zinc-500">快捷填入：</span>
+          <span className="mr-1 text-[11px] text-[var(--at-ink-muted)]">快捷填入：</span>
           {PRESETS.map(p => {
             const active = provider === p.provider && activeUrl.replace(/\/+$/, '') === p.baseUrl
             return (
@@ -172,8 +172,8 @@ export function SettingsModal({ settings, onClose, onSaved }: SettingsModalProps
                 onClick={() => applyPreset(p)}
                 className={`rounded-md border px-2 py-0.5 text-[11px] transition ${
                   active
-                    ? 'border-amber-400/40 bg-amber-400/15 text-amber-200'
-                    : 'border-white/[0.09] bg-white/[0.03] text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-200'
+                    ? 'border-[var(--at-accent-border)] bg-[var(--at-accent-soft)] text-[var(--at-accent)]'
+                    : 'border-[var(--at-border)] bg-[var(--at-elevated)] text-[var(--at-ink-secondary)] hover:bg-[var(--at-hover)] hover:text-[var(--at-ink)]'
                 }`}
               >
                 {p.label}
@@ -186,14 +186,14 @@ export function SettingsModal({ settings, onClose, onSaved }: SettingsModalProps
           {/* 协议切换 */}
           <div className="grid grid-cols-2 gap-3">
             <label className="space-y-1">
-              <span className="text-zinc-400">接口协议</span>
+              <span className="text-[var(--at-ink-secondary)]">接口协议</span>
               <select
                 value={provider}
                 onChange={e => {
                   setProvider(e.target.value as LlmProviderId)
                   setFetchHint(null)
                 }}
-                className="w-full rounded-lg border border-white/[0.1] bg-[#181b23] px-2.5 py-2 text-zinc-100 outline-none focus:border-amber-400/50"
+                className="w-full rounded-lg border border-[var(--at-border-strong)] bg-[var(--at-elevated)] px-2.5 py-2 text-[var(--at-ink)] outline-none focus:border-[var(--at-accent)]"
               >
                 <option value="deepseek">OpenAI 兼容（DeepSeek / 中转）</option>
                 <option value="gemini">Gemini 原生接口</option>
@@ -201,11 +201,11 @@ export function SettingsModal({ settings, onClose, onSaved }: SettingsModalProps
             </label>
 
             <label className="space-y-1">
-              <span className="text-zinc-400">默认工具集档位</span>
+              <span className="text-[var(--at-ink-secondary)]">默认工具集档位</span>
               <select
                 value={defaultToolset}
                 onChange={e => setDefaultToolset(e.target.value as ToolsetMode)}
-                className="w-full rounded-lg border border-white/[0.1] bg-[#181b23] px-2.5 py-2 text-zinc-100 outline-none focus:border-amber-400/50"
+                className="w-full rounded-lg border border-[var(--at-border-strong)] bg-[var(--at-elevated)] px-2.5 py-2 text-[var(--at-ink)] outline-none focus:border-[var(--at-accent)]"
               >
                 <option value="lite">lite（5 核心工具）</option>
                 <option value="core">core（8 工程工具）</option>
@@ -216,7 +216,7 @@ export function SettingsModal({ settings, onClose, onSaved }: SettingsModalProps
 
           {/* Base URL */}
           <label className="block space-y-1">
-            <span className="text-zinc-400">Base URL</span>
+            <span className="text-[var(--at-ink-secondary)]">Base URL</span>
             <input
               value={activeUrl}
               onChange={e => {
@@ -228,15 +228,15 @@ export function SettingsModal({ settings, onClose, onSaved }: SettingsModalProps
                 }
               }}
               placeholder={provider === 'gemini' ? 'https://generativelanguage.googleapis.com' : 'https://api.deepseek.com'}
-              className="w-full rounded-lg border border-white/[0.1] bg-[#181b23] px-2.5 py-2 font-mono text-zinc-100 outline-none focus:border-amber-400/50"
+              className="w-full rounded-lg border border-[var(--at-border-strong)] bg-[var(--at-elevated)] px-2.5 py-2 font-mono text-[var(--at-ink)] outline-none focus:border-[var(--at-accent)]"
             />
           </label>
 
           {/* API Key */}
           <label className="block space-y-1">
-            <span className="flex items-center justify-between text-zinc-400">
+            <span className="flex items-center justify-between text-[var(--at-ink-secondary)]">
               <span>API Key</span>
-              <span className="font-mono text-[10px] text-zinc-500">
+              <span className="font-mono text-[10px] text-[var(--at-ink-muted)]">
                 {needsFreshKey
                   ? '地址已变更 · 需重新填写 Key'
                   : activeStatus.hasApiKey
@@ -249,17 +249,17 @@ export function SettingsModal({ settings, onClose, onSaved }: SettingsModalProps
               value={activeKeyDraft}
               onChange={e => setKeys(prev => ({ ...prev, [provider]: e.target.value }))}
               placeholder={provider === 'gemini' ? 'AIza...' : 'sk-...'}
-              className="w-full rounded-lg border border-white/[0.1] bg-[#181b23] px-2.5 py-2 font-mono text-zinc-100 outline-none focus:border-amber-400/50"
+              className="w-full rounded-lg border border-[var(--at-border-strong)] bg-[var(--at-elevated)] px-2.5 py-2 font-mono text-[var(--at-ink)] outline-none focus:border-[var(--at-accent)]"
             />
           </label>
 
           {/* 模型选择 + 自动拉取状态 */}
           <div className="space-y-1">
             <div className="flex items-center justify-between">
-              <span className="text-zinc-400">默认模型</span>
+              <span className="text-[var(--at-ink-secondary)]">默认模型</span>
               <div className="flex items-center gap-2">
                 {fetchHint && (
-                  <span className={`text-[11px] ${fetchHint.ok ? 'text-emerald-400' : 'text-amber-300'}`}>
+                  <span className={`text-[11px] ${fetchHint.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-300'}`}>
                     {fetchHint.text}
                   </span>
                 )}
@@ -267,7 +267,7 @@ export function SettingsModal({ settings, onClose, onSaved }: SettingsModalProps
                   type="button"
                   disabled={fetching || !hasUsableKey}
                   onClick={() => void runDiscover(provider, activeUrl, activeKeyDraft)}
-                  className="inline-flex items-center gap-1 rounded-md border border-white/[0.1] bg-white/[0.04] px-2 py-0.5 text-[11px] text-zinc-300 transition hover:bg-white/[0.09] disabled:opacity-40"
+                  className="inline-flex items-center gap-1 rounded-md border border-[var(--at-border-strong)] bg-[var(--at-elevated)] px-2 py-0.5 text-[11px] text-[var(--at-ink-secondary)] transition hover:border-[var(--at-accent-border)] hover:text-[var(--at-accent)] disabled:opacity-40"
                 >
                   {fetching ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
                   拉取模型
@@ -279,7 +279,7 @@ export function SettingsModal({ settings, onClose, onSaved }: SettingsModalProps
               <select
                 value={defaultModel}
                 onChange={e => setDefaultModel(e.target.value)}
-                className="w-full rounded-lg border border-white/[0.1] bg-[#181b23] px-2.5 py-2 font-mono text-zinc-100 outline-none focus:border-amber-400/50"
+                className="w-full rounded-lg border border-[var(--at-border-strong)] bg-[var(--at-elevated)] px-2.5 py-2 font-mono text-[var(--at-ink)] outline-none focus:border-[var(--at-accent)]"
               >
                 {!fetchedModels.some(m => m.id === defaultModel) && (
                   <option value={defaultModel}>{defaultModel}</option>
@@ -295,19 +295,19 @@ export function SettingsModal({ settings, onClose, onSaved }: SettingsModalProps
                 value={defaultModel}
                 onChange={e => setDefaultModel(e.target.value)}
                 placeholder={provider === 'gemini' ? 'gemini-carbon' : 'deepseek-chat'}
-                className="w-full rounded-lg border border-white/[0.1] bg-[#181b23] px-2.5 py-2 font-mono text-zinc-100 outline-none focus:border-amber-400/50"
+                className="w-full rounded-lg border border-[var(--at-border-strong)] bg-[var(--at-elevated)] px-2.5 py-2 font-mono text-[var(--at-ink)] outline-none focus:border-[var(--at-accent)]"
               />
             )}
           </div>
         </div>
 
-        {error && <div className="mt-3 rounded-lg bg-rose-500/15 px-3 py-2 text-xs text-rose-200">{error}</div>}
+        {error && <div className="mt-3 rounded-lg bg-rose-500/15 px-3 py-2 text-xs text-rose-700 dark:text-rose-200">{error}</div>}
 
         <div className="mt-5 flex justify-end gap-2">
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg border border-white/[0.1] px-3.5 py-2 text-xs text-zinc-300 hover:bg-white/[0.06]"
+            className="rounded-lg border border-[var(--at-border-strong)] px-3.5 py-2 text-xs text-[var(--at-ink-secondary)] hover:bg-[var(--at-hover)]"
           >
             取消
           </button>
@@ -315,7 +315,7 @@ export function SettingsModal({ settings, onClose, onSaved }: SettingsModalProps
             type="button"
             onClick={save}
             disabled={saving || needsFreshKey}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-amber-400 px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-amber-300 disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--at-accent)] px-4 py-2 text-xs font-semibold text-[var(--at-accent-fg)] transition hover:bg-[var(--at-accent-hover)] disabled:opacity-50"
           >
             <Check className="h-3.5 w-3.5" />
             {saving ? '保存中…' : '保存设置'}

@@ -1,0 +1,100 @@
+# AGENTS.md — Comfy Atelier 项目结构、边界与协作规范
+
+Comfy Atelier 是基于 `agent-comfyui-workbench-core` 构建的对话式多模态创作画室（图片、视频、音频等 ComfyUI 能力）。本文件定义仓库结构边界、工程规范与不可违背的红线；动手改代码前须先核对本文件。
+
+相关文档：
+- 长期演进路线图：[doc/roadmap-m1-m5.md](doc/roadmap-m1-m5.md)
+- M1 执行计划：[doc/m1-execution-plan.md](doc/m1-execution-plan.md)
+- 调度与状态流转图：[doc/diagrams/README.md](doc/diagrams/README.md)
+
+---
+
+## 一、核心编码哲学：可读性与可迭代性优先
+
+1. **禁止“只图当前最快”的短视实现**
+   - 写代码时不能只考虑“眼下最快跑通”，必须同时考虑**后续 M2–M5 迭代成本、状态边界清晰度与代码可读性**。
+   - 宁可多花 5 分钟把状态迁移、输入契约和错误边界写清楚，也绝不把临时 patch 塞进巨型函数里制造隐性耦合。
+2. **双向体积红线（防巨石，也防碎片）**
+   - **硬性上限**：单文件超过 500 行发出 ESLint `warn`，超过 800 行直接 `error`（由 `eslint.config.mjs` 强制门禁）。当单文件或单组件承担了两个以上独立变化原因时，按正交职责拆分。
+   - **禁止过度拆碎**：不为单次使用的辅助函数单独建 <30 行碎片文件；仅当前模块内部使用的私有 helper 直接留在同文件内，保证控制流上下滚动即可读通。
+3. **显式契约、单一真源**
+   - 前后端共享 DTO、SSE 事件、状态枚举**只允许定义在 `packages/shared`**，严禁前后端各自抄写类型。
+   - 不允许静默吞错或模糊降级；状态迁移必须显式定义允许/禁止规则并配齐自动化测试。
+
+---
+
+## 二、Monorepo 结构划分与硬边界
+
+```text
+comfy-atelier/
+├── packages/shared/           # 纯 TypeScript 共享契约（DTO、SSE 事件、消息与运行状态类型）
+├── apps/server/               # NestJS 12 + Drizzle + PGlite/PG + @cwb/core 后端
+│   └── src/
+│       ├── agent/             # AgentLoop、ConversationTurnLock、工具批次取消闭合
+│       ├── chat/              # ChatController（SSE）、ConversationsController、请求校验
+│       ├── database/          # Drizzle Schema、PGlite/PG 初始化与增量 DDL
+│       ├── llm/               # LlmRouter 与 DeepSeek/Gemini 适配器、安全 URL 校验
+│       ├── settings/          # 模型/密钥/环境配置管理（密钥与 Base URL 绑定）
+│       └── workbench/         # @cwb/core 挂载、RunSyncService、媒体网关与魔数上传校验
+└── apps/web/                  # React 19 + Vite 8 + Tailwind v4 前端
+    └── src/
+        ├── api/               # HTTP / SSE 客户端与错误类型（ApiError / StreamInterruptedError）
+        ├── app.css            # 日间（白底蓝调）/ 黑夜（黑底琥珀金）语义化 CSS 变量
+        ├── App.tsx            # 顶层会话编排壳（仅负责装配，不堆具体业务细节）
+        └── features/          # 按具体业务域划分的前端模块（高内聚、低耦合）
+            ├── layout/        # 界面壳：Sidebar、TopStatusBar、RightPanelSlot（预留 dsh 复用槽位）
+            ├── chat/          # 对话域：ChatTimeline、Composer（附件拖放、模型选择）
+            ├── runs/          # 生图任务域：GenerationRunCard、ArtifactLightbox、轮询状态机
+            └── settings/      # 配置域：SettingsModal（API 协议、Key、Base URL、高级环境项）
+```
+
+### 模块边界红线（由 `eslint.config.mjs` 强制校验）
+
+1. **包与前后端隔离**
+   - `packages/shared` 必须零框架依赖，禁止反向引用 `apps/server`、`apps/web`、React、NestJS 或 Drizzle。
+   - `apps/server` 与 `apps/web` 严格隔离，严禁直接互相 import。
+2. **前端业务域高内聚、低耦合**
+   - 前端组件一律按**具体负责的业务域**归类到 `apps/web/src/features/<domain>/` 下（新增工作流面板、素材库、画廊等业务时各建独立域目录，不要堆回平铺 `components/`）。
+   - **目录内部高内聚**：该业务域专用的子组件、纯状态机（如 `run-poll-policy.ts`）、单测放在同一目录内。
+   - **目录之间低耦合**：每个域通过 `index.ts` 暴露最小公共接口；**跨业务域引用只允许导入对方 `features/<domain>/index.js`**，禁止直连其他域的内部文件（ESLint `atelier/module-boundaries` 直接报错）。
+   - 样式颜色统一走 `app.css` 的 `--at-*` 语义变量（兼容日间/黑夜双主题），禁止在组件内硬编码单主题深色底色。
+
+---
+
+## 三、产品界面去噪边界
+
+1. **主界面只保留创作必需元素**
+   - 输入框内仅保留**附件图标**（支持图片、视频、音频多模态拖入/粘贴/选择）与**模型选择**、发送/停止按钮。
+   - 底层工程细节（API 兼容协议、工具集档位 `lite/core/full`、数据库连接状态 `pglite/pgvector` 等）**一律隐藏进「模型与环境设置」弹窗**，不暴露在主画布或侧栏。
+2. **右侧工作台槽位**
+   - 右侧 `RightPanelSlot` 为后续复用 `dsh-comfyui-workbench` 插件侧工作流、素材库、画廊面板的专用挂载区，保持可折叠与低耦合接入。
+
+---
+
+## 四、安全与调度状态机铁律
+
+1. **P0 本地安全边界（`apps/server/test/security.e2e.test.ts` 守护）**
+   - 服务端与 Vite 开发服务器仅绑定回环地址 `127.0.0.1`；启用 `Origin` / `Host` 白名单。
+   - 媒体网关 `/api/media/file` 仅放行 Atelier 自身的 `outputDir` 与 `uploadsDir`（解析 realpath，禁止路径穿越）。
+   - 附件上传严格通过字节魔数校验（`detectMediaType`），禁止信任客户端扩展名或 MIME；`/chat` 只接受服务端签发的 `uploadId`，绝不接受客户端传入的本地路径。
+   - 更换 Provider Base URL 时必须同时提交新 API Key，禁止把已保存密钥泄露到未绑定地址。
+2. **调度与状态流转契约**
+   - `/chat` 必须在打开 SSE 响应头前完成 `parseChatRequest` 校验；已接受的 SSE 回合恰好发送一次 `turn_end`。
+   - 同一会话由 `ConversationTurnLock` 串行化，活跃回合期间并发 `/chat` 返回 `turn_in_progress`、`DELETE` 返回 `409`。
+   - 取消聊天回合不取消已提交的 ComfyUI 任务，但必须为所有未执行的 `tool_call`（含流式阶段与工具循环中途 abort）补写 `cancelled` `tool_result`，且 `messages` 按单调 `seq` 排序。
+   - `generation_runs` 遵守 `canApplyRunState` 单调迁移，由 `RunSyncService` 后台每秒投影 + 启动对账收敛；`GET /api/runs/:promptId/status` 保持严格只读，`unknown` 停止前端自动轮询并提供 `POST /api/runs/:promptId/recheck` 手动核对。
+
+---
+
+## 五、开发与门禁命令
+
+```powershell
+pnpm hooks:install  # 首次克隆后启用 .githooks（pre-commit / pre-push）
+pnpm lint           # ESLint 模块边界与单文件体积门禁
+pnpm typecheck      # 全仓 TypeScript 严格检查
+pnpm test           # 服务端 E2E/单测 + 前端 Vitest/Node 单测
+pnpm build          # shared → server → web 生产构建
+pnpm check          # lint + typecheck + test + build（提交/推送前必过）
+```
+
+提交前保持 `.githooks/pre-commit`（`lint` + `typecheck`）全绿，推送前保持 `.githooks/pre-push`（`pnpm check`）全绿。

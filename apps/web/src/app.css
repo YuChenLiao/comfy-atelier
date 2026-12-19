@@ -1,11 +1,61 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 @theme {
   --font-sans: "Inter", "PingFang SC", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
-  --color-canvas: #0b0c0f;
-  --color-surface: #12141a;
-  --color-elevated: #181b23;
-  --color-line: rgba(255, 255, 255, 0.075);
+}
+
+:root {
+  --at-canvas: #ffffff;
+  --at-sidebar: #f8f9fb;
+  --at-surface: #ffffff;
+  --at-elevated: #f3f5f8;
+  --at-hover: rgba(15, 23, 42, 0.05);
+  --at-active: rgba(37, 99, 235, 0.08);
+  --at-border: rgba(15, 23, 42, 0.09);
+  --at-border-strong: rgba(15, 23, 42, 0.16);
+  --at-ink: #111827;
+  --at-ink-secondary: #4b5563;
+  --at-ink-muted: #6b7280;
+  --at-accent: #2563eb;
+  --at-accent-hover: #1d4ed8;
+  --at-accent-fg: #ffffff;
+  --at-accent-soft: rgba(37, 99, 235, 0.09);
+  --at-accent-border: rgba(37, 99, 235, 0.32);
+  --at-user-bg: #eff6ff;
+  --at-user-border: #bfdbfe;
+  --at-code-bg: #f3f4f6;
+  --at-code-fg: #1d4ed8;
+  --at-pre-bg: #f8fafc;
+  --at-scroll-thumb: rgba(15, 23, 42, 0.16);
+  --at-scroll-thumb-hover: rgba(15, 23, 42, 0.28);
+}
+
+.dark {
+  --at-canvas: #0b0c0f;
+  --at-sidebar: #0f1116;
+  --at-surface: #14171f;
+  --at-elevated: #181b23;
+  --at-hover: rgba(255, 255, 255, 0.05);
+  --at-active: rgba(255, 255, 255, 0.09);
+  --at-border: rgba(255, 255, 255, 0.08);
+  --at-border-strong: rgba(255, 255, 255, 0.15);
+  --at-ink: #f4f4f5;
+  --at-ink-secondary: #a1a1aa;
+  --at-ink-muted: #71717a;
+  --at-accent: #fbbf24;
+  --at-accent-hover: #fcd34d;
+  --at-accent-fg: #09090b;
+  --at-accent-soft: rgba(251, 191, 36, 0.14);
+  --at-accent-border: rgba(251, 191, 36, 0.36);
+  --at-user-bg: #1f2430;
+  --at-user-border: rgba(255, 255, 255, 0.09);
+  --at-code-bg: rgba(255, 255, 255, 0.08);
+  --at-code-fg: #fcd34d;
+  --at-pre-bg: #0d0f14;
+  --at-scroll-thumb: rgba(255, 255, 255, 0.14);
+  --at-scroll-thumb-hover: rgba(255, 255, 255, 0.24);
 }
 
 html,
@@ -13,9 +63,14 @@ body,
 #root {
   height: 100%;
   margin: 0;
-  background-color: var(--color-canvas);
-  color: #f4f4f5;
+  background-color: var(--at-canvas);
+  color: var(--at-ink);
   font-family: var(--font-sans);
+}
+
+::selection {
+  background: var(--at-accent-soft);
+  color: var(--at-accent);
 }
 
 /* 细腻滚动条 */
@@ -27,11 +82,11 @@ body,
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.14);
+  background: var(--at-scroll-thumb);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.24);
+  background: var(--at-scroll-thumb-hover);
 }
 
 .atelier-markdown p {
@@ -44,6 +99,11 @@ body,
 .atelier-markdown p:last-child {
   margin-bottom: 0;
 }
+.atelier-markdown a {
+  color: var(--at-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
 .atelier-markdown ul,
 .atelier-markdown ol {
   margin: 0.45rem 0;
@@ -53,15 +113,15 @@ body,
   margin: 0.2rem 0;
 }
 .atelier-markdown code {
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--at-code-bg);
   padding: 0.1rem 0.35rem;
   border-radius: 0.3rem;
   font-size: 0.85em;
-  color: #fcd34d;
+  color: var(--at-code-fg);
 }
 .atelier-markdown pre {
-  background: #0d0f14;
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--at-pre-bg);
+  border: 1px solid var(--at-border);
   border-radius: 0.6rem;
   padding: 0.75rem 0.9rem;
   overflow-x: auto;
@@ -70,5 +130,5 @@ body,
 .atelier-markdown pre code {
   background: transparent;
   padding: 0;
-  color: #e4e4e7;
+  color: var(--at-ink);
 }

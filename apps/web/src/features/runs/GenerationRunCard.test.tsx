@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GenerationRunDto, RunStatusDto } from '@atelier/shared'
-import { api, ApiError } from '../api/client.js'
+import { api, ApiError } from '../../api/client.js'
 import { GenerationRunCard } from './GenerationRunCard.js'
 
 beforeEach(() => {

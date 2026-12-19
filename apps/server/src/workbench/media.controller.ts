@@ -19,7 +19,7 @@ import { FileInterceptor } from '@nestjs/platform-express'
 import type { Response } from 'express'
 import { memoryStorage } from 'multer'
 import type { RunStatusDto, WorkbenchStatusDto } from '@atelier/shared'
-import { detectImageType } from './image-upload.js'
+import { detectMediaType } from './image-upload.js'
 import { RunSyncService } from './run-sync.service.js'
 import { WorkbenchService } from './workbench.service.js'
 
@@ -100,7 +100,7 @@ export class MediaController {
   @UseInterceptors(
     FileInterceptor('file', {
       storage: memoryStorage(),
-      limits: { fileSize: 20 * 1024 * 1024 },
+      limits: { fileSize: 100 * 1024 * 1024 },
     }),
   )
   uploadMedia(@UploadedFile() file?: Express.Multer.File): {
@@ -111,9 +111,9 @@ export class MediaController {
     size: number
   } {
     if (!file) throw new BadRequestException('请上传文件字段 file')
-    const detected = detectImageType(file.buffer)
+    const detected = detectMediaType(file.buffer)
     if (!detected) {
-      throw new BadRequestException('仅支持有效的 PNG、JPEG、WebP、GIF、BMP 或 AVIF 图片')
+      throw new BadRequestException('仅支持有效的图片、视频（MP4/WebM）或音频（WAV/MP3/FLAC/OGG）文件')
     }
     const filename = `atelier-${Date.now()}-${crypto.randomBytes(4).toString('hex')}${detected.ext}`
     const dir = this.workbench.uploadsDir

@@ -1,10 +1,11 @@
 import '@testing-library/jest-dom/vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { GenerationRunDto, RunArtifact, RunStatusDto } from '@atelier/shared'
+import { api } from '../../api/client.js'
 import { Composer } from './Composer.js'
-import { GenerationRunCard } from './GenerationRunCard.js'
-import { ArtifactLightbox } from './ArtifactLightbox.js'
+import { ArtifactLightbox, GenerationRunCard } from '../runs/index.js'
+import { RightPanelSlot } from '../layout/index.js'
 
 afterEach(() => {
   cleanup()
@@ -42,7 +43,7 @@ describe('Scheduling control disabled states', () => {
   it('disables Composer send button when disabled (e.g. loading conversation)', () => {
     const onSend = vi.fn()
     render(<Composer disabled isStreaming={false} onSend={onSend} onStop={vi.fn()} />)
-    const textarea = screen.getByPlaceholderText(/描述你想生成的画面/)
+    const textarea = screen.getByPlaceholderText(/描述你想创作的内容/)
     fireEvent.change(textarea, { target: { value: '画一只猫' } })
     const buttons = screen.getAllByRole('button')
     const sendBtn = buttons[buttons.length - 1]!
@@ -85,5 +86,54 @@ describe('Scheduling control disabled states', () => {
     expect(rerunBtn).toBeDisabled()
     fireEvent.click(rerunBtn)
     expect(onRerun).not.toHaveBeenCalled()
+  })
+
+  it('renders model selector inside Composer and supports drag-and-drop media upload', async () => {
+    const uploadSpy = vi.spyOn(api, 'uploadMedia').mockResolvedValue({
+      id: 'up-1',
+      path: '/uploads/drop.png',
+      name: 'drop.png',
+      mime: 'image/png',
+      size: 123,
+    })
+    const onModelSelect = vi.fn()
+    render(
+      <Composer
+        isStreaming={false}
+        onSend={vi.fn()}
+        onStop={vi.fn()}
+        model="deepseek-chat"
+        models={[
+          { id: 'deepseek-chat', label: 'deepseek-chat', provider: 'deepseek' },
+          { id: 'gemini-carbon', label: 'Gemini Carbon', provider: 'gemini' },
+        ]}
+        onModelSelect={onModelSelect}
+      />,
+    )
+
+    const modelSelect = screen.getByLabelText('模型选择')
+    fireEvent.change(modelSelect, { target: { value: 'gemini-carbon' } })
+    expect(onModelSelect).toHaveBeenCalledWith('gemini-carbon', 'gemini')
+
+    const file = new File([new Uint8Array([1, 2, 3])], 'drop.png', { type: 'image/png' })
+    const dropTarget = screen.getByPlaceholderText(/描述你想创作的内容/).closest('div')!
+    fireEvent.drop(dropTarget, {
+      dataTransfer: { files: [file], types: ['Files'] },
+    })
+
+    await waitFor(() => {
+      expect(uploadSpy).toHaveBeenCalledTimes(1)
+      expect(screen.getByAltText('drop.png')).toBeInTheDocument()
+    })
+  })
+
+  it('renders RightPanelSlot with reserved tabs and close button', () => {
+    const onClose = vi.fn()
+    render(<RightPanelSlot workbench={null} runsCount={2} onClose={onClose} />)
+    expect(screen.getByText('工作流管理槽位')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '画廊' }))
+    expect(screen.getByText('画廊与任务队列槽位')).toBeInTheDocument()
+    fireEvent.click(screen.getByTitle('收起右侧栏'))
+    expect(onClose).toHaveBeenCalledTimes(1)
   })
 })

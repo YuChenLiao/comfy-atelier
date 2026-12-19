@@ -1,0 +1,8 @@
+#!/bin/sh
+set -e
+
+echo "[pre-commit] 1/2 ESLint 模块边界与体积门禁检查..."
+pnpm lint
+
+echo "[pre-commit] 2/2 TypeScript 类型检查..."
+pnpm typecheck

@@ -11,13 +11,18 @@
     "dev:server": "pnpm --filter @atelier/server dev",
     "dev:web": "pnpm --filter @atelier/web dev",
     "build": "pnpm --filter @atelier/shared build && pnpm --filter @atelier/server build && pnpm --filter @atelier/web build",
+    "lint": "eslint packages/shared/src apps/server/src apps/web/src",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
+    "check": "pnpm lint && pnpm typecheck && pnpm test && pnpm build",
+    "hooks:install": "node scripts/setup-git-hooks.mjs",
     "db:up": "docker compose up -d postgres",
     "db:down": "docker compose down"
   },
   "devDependencies": {
     "concurrently": "^10.1.0",
-    "typescript": "^5.9.3"
+    "eslint": "^10.17.0",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.76.0"
   }
 }

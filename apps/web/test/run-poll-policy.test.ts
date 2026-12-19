@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { GenerationRunDto } from '@atelier/shared'
-import { nextPollDelayMs, RUN_POLL_STOP_STATES, shouldAutoPollInitial } from '../src/run-poll-policy.ts'
+import { nextPollDelayMs, RUN_POLL_STOP_STATES, shouldAutoPollInitial } from '../src/features/runs/run-poll-policy.ts'
 
 test('RUN_POLL_STOP_STATES includes unknown as well as terminal states', () => {
   assert.equal(RUN_POLL_STOP_STATES.has('done'), true)

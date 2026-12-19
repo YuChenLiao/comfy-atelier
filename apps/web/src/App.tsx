@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { Upload } from 'lucide-react'
 import type {
   ConversationDto,
   GenerationRunDto,
@@ -13,13 +14,28 @@ import type {
 } from '@atelier/shared'
 import { api } from './api/client.js'
 import { streamChatTurn } from './api/sse.js'
-import { ArtifactLightbox } from './components/ArtifactLightbox.js'
-import { ChatTimeline } from './components/ChatTimeline.js'
-import { Composer } from './components/Composer.js'
-import type { AttachedImage } from './components/Composer.js'
-import { SettingsModal } from './components/SettingsModal.js'
-import { Sidebar } from './components/Sidebar.js'
-import { TopStatusBar } from './components/TopStatusBar.js'
+import { ChatTimeline, Composer } from './features/chat/index.js'
+import type { AttachedMedia, ComposerHandle } from './features/chat/index.js'
+import { RightPanelSlot, Sidebar, TopStatusBar } from './features/layout/index.js'
+import type { AtelierTheme } from './features/layout/index.js'
+import { ArtifactLightbox } from './features/runs/index.js'
+import { SettingsModal } from './features/settings/index.js'
+
+function readInitialTheme(): AtelierTheme {
+  try {
+    return localStorage.getItem('atelier-theme') === 'dark' ? 'dark' : 'light'
+  } catch {
+    return 'light'
+  }
+}
+
+function readInitialRightPanel(): boolean {
+  try {
+    return localStorage.getItem('atelier-right-panel') !== 'closed'
+  } catch {
+    return true
+  }
+}
 
 export function App() {
   const [settings, setSettings] = useState<PublicSettings | null>(null)
@@ -43,7 +59,13 @@ export function App() {
 
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [lightbox, setLightbox] = useState<{ artifact: RunArtifact; run: RunStatusDto } | null>(null)
+  const [theme, setTheme] = useState<AtelierTheme>(readInitialTheme)
+  const [rightPanelOpen, setRightPanelOpen] = useState<boolean>(readInitialRightPanel)
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false)
+
   const abortRef = useRef<AbortController | null>(null)
+  const composerRef = useRef<ComposerHandle | null>(null)
+  const dragDepthRef = useRef(0)
   const activeIdRef = useRef<string | null>(null)
   const loadSeqRef = useRef(0)
   const skipNextLoadIdRef = useRef<string | null>(null)
@@ -54,6 +76,23 @@ export function App() {
   activeIdRef.current = activeId
   isBusyRef.current = isBusy
   isStreamingRef.current = isStreaming
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', theme === 'dark')
+    try {
+      localStorage.setItem('atelier-theme', theme)
+    } catch {
+      // ignore storage errors
+    }
+  }, [theme])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('atelier-right-panel', rightPanelOpen ? 'open' : 'closed')
+    } catch {
+      // ignore storage errors
+    }
+  }, [rightPanelOpen])
 
   const refreshModels = useCallback(async () => {
     const res = await api.listModels().catch(() => ({ models: [] }))
@@ -164,7 +203,7 @@ export function App() {
     }
   }
 
-  const sendMessage = async (text: string, images: AttachedImage[]): Promise<boolean> => {
+  const sendMessage = async (text: string, images: AttachedMedia[]): Promise<boolean> => {
     if (isBusyRef.current) return false
     setErrorBanner('')
     let targetId = activeIdRef.current
@@ -288,11 +327,10 @@ export function App() {
   }
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-[#0b0c0f]">
+    <div className="flex h-screen w-screen overflow-hidden bg-[var(--at-canvas)] text-[var(--at-ink)]">
       <Sidebar
         conversations={conversations}
         activeId={activeId}
-        settings={settings}
         disabled={isStreaming}
         onSelect={handleSelectConversation}
         onCreate={() => void createConversation(false)}
@@ -300,34 +338,52 @@ export function App() {
         onOpenSettings={() => setSettingsOpen(true)}
       />
 
-      <main className="flex min-w-0 flex-1 flex-col">
+      <main
+        className="relative flex min-w-0 flex-1 flex-col bg-[var(--at-canvas)]"
+        onDragEnter={e => {
+          if (!e.dataTransfer.types.includes('Files')) return
+          e.preventDefault()
+          dragDepthRef.current += 1
+          setIsDraggingFiles(true)
+        }}
+        onDragOver={e => {
+          if (!e.dataTransfer.types.includes('Files')) return
+          e.preventDefault()
+        }}
+        onDragLeave={e => {
+          if (!e.dataTransfer.types.includes('Files')) return
+          dragDepthRef.current = Math.max(0, dragDepthRef.current - 1)
+          if (dragDepthRef.current === 0) setIsDraggingFiles(false)
+        }}
+        onDrop={e => {
+          dragDepthRef.current = 0
+          setIsDraggingFiles(false)
+          if (e.dataTransfer.files.length > 0) {
+            e.preventDefault()
+            void composerRef.current?.addFiles(e.dataTransfer.files)
+          }
+        }}
+      >
+        {isDraggingFiles && (
+          <div className="pointer-events-none absolute inset-3 z-30 flex items-center justify-center rounded-2xl border-2 border-dashed border-[var(--at-accent)] bg-[var(--at-canvas)]/85 backdrop-blur-[2px]">
+            <div className="flex flex-col items-center gap-2 rounded-2xl border border-[var(--at-accent-border)] bg-[var(--at-accent-soft)] px-6 py-4 text-center">
+              <Upload className="h-6 w-6 text-[var(--at-accent)]" />
+              <div className="text-sm font-semibold text-[var(--at-accent)]">松开鼠标即可添加附件</div>
+              <div className="text-xs text-[var(--at-ink-secondary)]">支持直接拖入图片、视频或音频文件</div>
+            </div>
+          </div>
+        )}
+
         <TopStatusBar
           workbench={workbench}
-          settings={settings}
-          provider={provider}
-          model={model}
-          toolset={toolset}
-          models={models}
-          disabled={isBusy}
-          onProviderChange={p => {
-            if (isBusyRef.current) return
-            setProvider(p)
-            const first = models.find(m => m.provider === p)
-            if (first) setModel(first.id)
-            else setModel(p === 'gemini' ? 'gemini-carbon' : 'deepseek-chat')
-          }}
-          onModelChange={m => {
-            if (isBusyRef.current) return
-            setModel(m)
-          }}
-          onToolsetChange={t => {
-            if (isBusyRef.current) return
-            setToolset(t)
-          }}
+          theme={theme}
+          rightPanelOpen={rightPanelOpen}
+          onToggleTheme={() => setTheme(prev => (prev === 'dark' ? 'light' : 'dark'))}
+          onToggleRightPanel={() => setRightPanelOpen(prev => !prev)}
         />
 
         {errorBanner && (
-          <div className="border-b border-rose-500/25 bg-rose-500/10 px-4 py-2 text-xs text-rose-200">
+          <div className="border-b border-rose-500/25 bg-rose-500/10 px-4 py-2 text-xs text-rose-700 dark:text-rose-200">
             {errorBanner}
           </div>
         )}
@@ -350,12 +406,28 @@ export function App() {
         />
 
         <Composer
+          ref={composerRef}
           disabled={isBusy}
           isStreaming={isStreaming}
-          onSend={(text, images) => sendMessage(text, images)}
+          model={model}
+          models={models}
+          onModelSelect={(nextModel, nextProvider) => {
+            if (isBusyRef.current) return
+            setModel(nextModel)
+            if (nextProvider) setProvider(nextProvider)
+          }}
+          onSend={(text, attachments) => sendMessage(text, attachments)}
           onStop={() => abortRef.current?.abort()}
         />
       </main>
+
+      {rightPanelOpen && (
+        <RightPanelSlot
+          workbench={workbench}
+          runsCount={runsByPromptId.size}
+          onClose={() => setRightPanelOpen(false)}
+        />
+      )}
 
       {settingsOpen && settings && (
         <SettingsModal

@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 import { AlertCircle, CheckCircle2, Loader2, Maximize2, RefreshCw, Star } from 'lucide-react'
 import type { GenerationRunDto, RunArtifact, RunStatusDto } from '@atelier/shared'
-import { api, ApiError } from '../api/client.js'
-import { nextPollDelayMs, RUN_POLL_STOP_STATES, shouldAutoPollInitial } from '../run-poll-policy.js'
+import { api, ApiError } from '../../api/client.js'
+import { nextPollDelayMs, RUN_POLL_STOP_STATES, shouldAutoPollInitial } from './run-poll-policy.js'
 
 interface GenerationRunCardProps {
   promptId: string
@@ -91,7 +91,6 @@ export function GenerationRunCard({
       ac.abort()
       if (timer) clearTimeout(timer)
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [promptId, pollEpoch])
 
   const handleRecheck = async (): Promise<void> => {
@@ -125,21 +124,21 @@ export function GenerationRunCard({
   const artifacts = status.artifacts ?? []
 
   return (
-    <div className="my-2 overflow-hidden rounded-xl border border-white/[0.09] bg-[#14171f] shadow-lg">
+    <div className="my-2 overflow-hidden rounded-xl border border-[var(--at-border-strong)] bg-[var(--at-surface)] shadow-sm">
       {/* 头部状态条 */}
-      <div className="flex items-center justify-between border-b border-white/[0.06] px-3 py-2 text-[11px]">
-        <div className="flex items-center gap-2 text-zinc-300">
+      <div className="flex items-center justify-between border-b border-[var(--at-border)] bg-[var(--at-elevated)]/60 px-3 py-2 text-[11px]">
+        <div className="flex items-center gap-2 text-[var(--at-ink)]">
           {isActive ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-300" />
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--at-accent)]" />
           ) : status.state === 'done' && !isNotFound ? (
-            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 dark:text-emerald-400" />
           ) : (
-            <AlertCircle className="h-3.5 w-3.5 text-rose-400" />
+            <AlertCircle className="h-3.5 w-3.5 text-rose-500 dark:text-rose-400" />
           )}
           <span className="font-medium">
             {status.workflowId ? status.workflowId : 'ComfyUI 出图任务'}
           </span>
-          <span className="text-zinc-500">
+          <span className="text-[var(--at-ink-muted)]">
             {isNotFound && '记录不存在'}
             {!isNotFound && status.state === 'queued' && (status.queuePosition ? `排队第 ${status.queuePosition}` : '排队中…')}
             {!isNotFound && status.state === 'running' && (pct !== undefined ? `采样 ${pct}% (${status.progress?.value}/${status.progress?.max})` : '生成中…')}
@@ -150,14 +149,14 @@ export function GenerationRunCard({
           </span>
         </div>
 
-        <span className="font-mono text-[10px] text-zinc-600">{promptId.slice(0, 8)}</span>
+        <span className="font-mono text-[10px] text-[var(--at-ink-muted)]">{promptId.slice(0, 8)}</span>
       </div>
 
       {/* 采样进度条 */}
       {isActive && (
-        <div className="h-1 w-full bg-white/[0.05]">
+        <div className="h-1 w-full bg-[var(--at-elevated)]">
           <div
-            className="h-full bg-gradient-to-r from-amber-400 to-orange-400 transition-all duration-300"
+            className="h-full bg-[var(--at-accent)] transition-all duration-300"
             style={{ width: `${pct ?? 12}%` }}
           />
         </div>
@@ -230,23 +229,23 @@ export function GenerationRunCard({
             ))}
           </div>
         ) : isNotFound ? (
-          <div className="rounded-lg border border-rose-500/25 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+          <div className="rounded-lg border border-rose-500/25 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-200">
             {pollError || '运行记录不存在或已被清理'}
           </div>
         ) : status.state === 'unknown' ? (
-          <div className="flex items-center justify-between gap-3 rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-100">
+          <div className="flex items-center justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-800 dark:text-amber-100">
             <span>{pollError || status.error?.message || '任务状态待确认，可手动重新核对。'}</span>
             <button
               type="button"
               disabled={isRechecking}
               onClick={() => void handleRecheck()}
-              className="shrink-0 rounded-md border border-amber-400/40 bg-amber-400/15 px-2.5 py-1 text-[11px] font-medium text-amber-200 transition hover:bg-amber-400/25 disabled:cursor-not-allowed disabled:opacity-50"
+              className="shrink-0 rounded-md border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-medium text-amber-900 transition hover:bg-amber-500/25 disabled:cursor-not-allowed disabled:opacity-50 dark:text-amber-200"
             >
               {isRechecking ? '核对中…' : '重新核对'}
             </button>
           </div>
         ) : pollError ? (
-          <div className="flex items-center justify-between gap-3 rounded-lg border border-rose-500/25 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+          <div className="flex items-center justify-between gap-3 rounded-lg border border-rose-500/25 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-200">
             <span>{pollError}</span>
             <button
               type="button"
@@ -254,28 +253,28 @@ export function GenerationRunCard({
                 setPollError(null)
                 setPollEpoch(v => v + 1)
               }}
-              className="shrink-0 rounded-md border border-rose-400/40 bg-rose-400/15 px-2.5 py-1 text-[11px] font-medium text-rose-100 transition hover:bg-rose-400/25"
+              className="shrink-0 rounded-md border border-rose-500/40 bg-rose-500/15 px-2.5 py-1 text-[11px] font-medium text-rose-800 transition hover:bg-rose-500/25 dark:text-rose-100"
             >
               重试
             </button>
           </div>
         ) : isActive && status.previewSeq !== undefined ? (
-          <div className="relative max-w-sm overflow-hidden rounded-lg border border-amber-400/20 bg-black/60">
+          <div className="relative max-w-sm overflow-hidden rounded-lg border border-[var(--at-accent-border)] bg-black/5 dark:bg-black/60">
             <img
               src={api.previewUrl(promptId, status.previewSeq)}
               alt="实时潜空间预览"
               className="w-full object-contain opacity-95 transition-opacity"
             />
-            <span className="absolute left-2 top-2 rounded bg-black/65 px-1.5 py-0.5 text-[10px] text-amber-200 backdrop-blur">
+            <span className="absolute left-2 top-2 rounded bg-black/65 px-1.5 py-0.5 text-[10px] text-white backdrop-blur">
               实时潜空间预览
             </span>
           </div>
         ) : status.state === 'failed' ? (
-          <div className="rounded-lg border border-rose-500/25 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+          <div className="rounded-lg border border-rose-500/25 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-200">
             {status.error?.message || 'ComfyUI 执行失败'}
           </div>
         ) : (
-          <div className="flex h-28 items-center justify-center rounded-lg border border-dashed border-white/[0.08] bg-white/[0.02] text-xs text-zinc-500">
+          <div className="flex h-28 items-center justify-center rounded-lg border border-dashed border-[var(--at-border-strong)] bg-[var(--at-elevated)]/60 text-xs text-[var(--at-ink-muted)]">
             {isActive ? '等待潜空间预览帧与成图返回…' : '暂无产物预览'}
           </div>
         )}
