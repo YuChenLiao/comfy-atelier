@@ -45,9 +45,10 @@ export const api = {
   listConversations: () => requestJson<{ conversations: ConversationDto[] }>('/api/conversations'),
   createConversation: (input: CreateConversationInput = {}) =>
     requestJson<ConversationDto>('/api/conversations', { method: 'POST', body: JSON.stringify(input) }),
-  getConversation: (id: string) =>
+  getConversation: (id: string, signal?: AbortSignal) =>
     requestJson<{ conversation: ConversationDto; messages: MessageDto[]; runs: GenerationRunDto[] }>(
       `/api/conversations/${encodeURIComponent(id)}`,
+      signal ? { signal } : undefined,
     ),
   updateConversation: (id: string, input: UpdateConversationInput) =>
     requestJson<ConversationDto>(`/api/conversations/${encodeURIComponent(id)}`, {

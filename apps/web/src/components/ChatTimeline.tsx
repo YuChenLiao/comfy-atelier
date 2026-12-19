@@ -12,6 +12,7 @@ interface ChatTimelineProps {
   streamingReasoning: string
   activeToolCalls: Array<{ callId: string; name: string; progress?: { value: number; max: number } }>
   isStreaming: boolean
+  disabled?: boolean
   onOpenLightbox: (artifact: RunArtifact, run: RunStatusDto) => void
   onRerun: (artifact: RunArtifact) => void
   onStarToggle: (promptId: string, starred: boolean) => void
@@ -46,6 +47,7 @@ export function ChatTimeline({
   streamingReasoning,
   activeToolCalls,
   isStreaming,
+  disabled,
   onOpenLightbox,
   onRerun,
   onStarToggle,
@@ -76,8 +78,9 @@ export function ChatTimeline({
             <button
               key={s}
               type="button"
+              disabled={disabled}
               onClick={() => onSuggestionClick(s)}
-              className="rounded-full border border-white/[0.09] bg-white/[0.03] px-3.5 py-1.5 text-xs text-zinc-300 transition hover:border-amber-400/40 hover:bg-amber-400/10 hover:text-amber-100"
+              className="rounded-full border border-white/[0.09] bg-white/[0.03] px-3.5 py-1.5 text-xs text-zinc-300 transition hover:border-amber-400/40 hover:bg-amber-400/10 hover:text-amber-100 disabled:cursor-not-allowed disabled:opacity-45"
             >
               {s}
             </button>
@@ -165,6 +168,7 @@ export function ChatTimeline({
                     key={pid}
                     promptId={pid}
                     initialRun={runsByPromptId.get(pid)}
+                    disabled={disabled}
                     onOpenLightbox={onOpenLightbox}
                     onRerun={onRerun}
                     onStarToggle={onStarToggle}

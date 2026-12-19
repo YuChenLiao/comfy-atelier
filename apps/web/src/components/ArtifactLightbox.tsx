@@ -5,6 +5,7 @@ import { api } from '../api/client.js'
 interface ArtifactLightboxProps {
   artifact: RunArtifact
   run: RunStatusDto
+  disabled?: boolean
   onClose: () => void
   onStarToggle: (promptId: string, starred: boolean) => void
   onRerun: (artifact: RunArtifact) => void
@@ -13,6 +14,7 @@ interface ArtifactLightboxProps {
 export function ArtifactLightbox({
   artifact,
   run,
+  disabled,
   onClose,
   onStarToggle,
   onRerun,
@@ -116,11 +118,13 @@ export function ArtifactLightbox({
             </button>
             <button
               type="button"
+              disabled={disabled}
               onClick={() => {
+                if (disabled) return
                 onRerun(artifact)
                 onClose()
               }}
-              className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-amber-400 px-3 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-amber-300"
+              className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-amber-400 px-3 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-amber-300 disabled:cursor-not-allowed disabled:opacity-45"
             >
               <RefreshCw className="h-3.5 w-3.5" />
               换种重跑

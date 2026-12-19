@@ -6,6 +6,7 @@ import { api } from '../api/client.js'
 interface GenerationRunCardProps {
   promptId: string
   initialRun?: GenerationRunDto
+  disabled?: boolean
   onOpenLightbox: (artifact: RunArtifact, run: RunStatusDto) => void
   onRerun: (artifact: RunArtifact) => void
   onStarToggle: (promptId: string, starred: boolean) => void
@@ -16,6 +17,7 @@ const TERMINAL = new Set(['done', 'failed', 'cancelled'])
 export function GenerationRunCard({
   promptId,
   initialRun,
+  disabled,
   onOpenLightbox,
   onRerun,
   onStarToggle,
@@ -156,11 +158,13 @@ export function GenerationRunCard({
                     <button
                       type="button"
                       title="同参换种重跑"
+                      disabled={disabled}
                       onClick={e => {
                         e.stopPropagation()
+                        if (disabled) return
                         onRerun(art)
                       }}
-                      className="rounded-md bg-black/50 p-1.5 text-zinc-200 backdrop-blur transition hover:bg-black/75"
+                      className="rounded-md bg-black/50 p-1.5 text-zinc-200 backdrop-blur transition hover:bg-black/75 disabled:cursor-not-allowed disabled:opacity-40"
                     >
                       <RefreshCw className="h-3.5 w-3.5" />
                     </button>

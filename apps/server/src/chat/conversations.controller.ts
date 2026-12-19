@@ -1,5 +1,6 @@
 import {
   Body,
+  ConflictException,
   Controller,
   Delete,
   Get,
@@ -21,6 +22,7 @@ import { DRIZZLE } from '../database/database.module.js'
 import type { AtelierDb } from '../database/database.module.js'
 import { conversations, generationRuns, messages } from '../database/schema.js'
 import { SettingsService } from '../settings/settings.service.js'
+import { ConversationTurnLock } from '../agent/conversation-turn-lock.service.js'
 
 function toConversationDto(row: typeof conversations.$inferSelect): ConversationDto {
   return {
@@ -58,6 +60,7 @@ export class ConversationsController {
   constructor(
     @Inject(DRIZZLE) private readonly db: AtelierDb,
     @Inject(SettingsService) private readonly settings: SettingsService,
+    @Inject(ConversationTurnLock) private readonly turnLock: ConversationTurnLock,
   ) {}
 
   @Get('conversations')
@@ -142,6 +145,9 @@ export class ConversationsController {
 
   @Delete('conversations/:id')
   async remove(@Param('id') id: string): Promise<{ ok: boolean }> {
+    if (this.turnLock.isLocked(id)) {
+      throw new ConflictException('当前会话正在进行对话，请先停止后再删除')
+    }
     await this.db.delete(conversations).where(eq(conversations.id, id))
     return { ok: true }
   }

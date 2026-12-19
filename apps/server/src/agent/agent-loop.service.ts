@@ -20,6 +20,7 @@ import { conversations, generationRuns, messages } from '../database/schema.js'
 import { LlmRouterService } from '../llm/llm-router.service.js'
 import { SettingsService } from '../settings/settings.service.js'
 import { WorkbenchService } from '../workbench/workbench.service.js'
+import { ConversationTurnLock } from './conversation-turn-lock.service.js'
 
 const MAX_TOOL_STEPS = 10
 
@@ -101,6 +102,7 @@ export class AgentLoopService {
     @Inject(LlmRouterService) private readonly llm: LlmRouterService,
     @Inject(SettingsService) private readonly settings: SettingsService,
     @Inject(WorkbenchService) private readonly workbench: WorkbenchService,
+    @Inject(ConversationTurnLock) private readonly turnLock: ConversationTurnLock,
   ) {}
 
   async runTurn(
@@ -114,6 +116,17 @@ export class AgentLoopService {
       if (terminalSent) return
       terminalSent = true
       emit({ type: 'turn_end', conversationId, ...(aborted ? { aborted: true } : {}) })
+    }
+
+    const releaseLock = this.turnLock.tryAcquire(conversationId)
+    if (!releaseLock) {
+      emit({
+        type: 'turn_error',
+        code: 'turn_in_progress',
+        message: '当前会话已有进行中的对话回合，请等待完成或先停止后再发送。',
+      })
+      emitTerminal()
+      return
     }
 
     try {
@@ -452,6 +465,7 @@ export class AgentLoopService {
       emit({ type: 'turn_error', message })
       emitTerminal(false)
     } finally {
+      releaseLock()
       emitTerminal(signal.aborted)
     }
   }

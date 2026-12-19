@@ -35,6 +35,7 @@ export function App() {
   const [toolset, setToolset] = useState<ToolsetMode>('lite')
 
   const [isStreaming, setIsStreaming] = useState(false)
+  const [isLoadingConversation, setIsLoadingConversation] = useState(false)
   const [streamingText, setStreamingText] = useState('')
   const [streamingReasoning, setStreamingReasoning] = useState('')
   const [activeToolCalls, setActiveToolCalls] = useState<Array<{ callId: string; name: string; progress?: { value: number; max: number } }>>([])
@@ -43,6 +44,16 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [lightbox, setLightbox] = useState<{ artifact: RunArtifact; run: RunStatusDto } | null>(null)
   const abortRef = useRef<AbortController | null>(null)
+  const activeIdRef = useRef<string | null>(null)
+  const loadSeqRef = useRef(0)
+  const skipNextLoadIdRef = useRef<string | null>(null)
+  const isBusyRef = useRef(false)
+  const isStreamingRef = useRef(false)
+
+  const isBusy = isStreaming || isLoadingConversation
+  activeIdRef.current = activeId
+  isBusyRef.current = isBusy
+  isStreamingRef.current = isStreaming
 
   const refreshModels = useCallback(async () => {
     const res = await api.listModels().catch(() => ({ models: [] }))
@@ -75,6 +86,8 @@ export function App() {
 
   useEffect(() => {
     if (!activeId) {
+      loadSeqRef.current += 1
+      setIsLoadingConversation(false)
       setMessages([])
       setRunsByPromptId(new Map())
       setStreamingText('')
@@ -82,41 +95,83 @@ export function App() {
       setActiveToolCalls([])
       return
     }
+    if (skipNextLoadIdRef.current === activeId) {
+      skipNextLoadIdRef.current = null
+      setIsLoadingConversation(false)
+      return
+    }
     setStreamingText('')
     setStreamingReasoning('')
     setActiveToolCalls([])
+
+    const seq = ++loadSeqRef.current
+    const ac = new AbortController()
+    setIsLoadingConversation(true)
+
     void (async () => {
-      const detail = await api.getConversation(activeId)
-      setMessages(detail.messages)
-      setProvider(detail.conversation.provider)
-      setModel(detail.conversation.model)
-      setToolset(detail.conversation.toolset)
-      setRunsByPromptId(new Map(detail.runs.map(r => [r.promptId, r])))
+      try {
+        const detail = await api.getConversation(activeId, ac.signal)
+        if (ac.signal.aborted || seq !== loadSeqRef.current || activeIdRef.current !== activeId) return
+        setMessages(detail.messages)
+        setProvider(detail.conversation.provider)
+        setModel(detail.conversation.model)
+        setToolset(detail.conversation.toolset)
+        setRunsByPromptId(new Map(detail.runs.map(r => [r.promptId, r])))
+      } catch (err) {
+        if (ac.signal.aborted || seq !== loadSeqRef.current) return
+        setErrorBanner(`加载会话失败：${err instanceof Error ? err.message : String(err)}`)
+      } finally {
+        if (seq === loadSeqRef.current) {
+          setIsLoadingConversation(false)
+        }
+      }
     })()
+
+    return () => {
+      ac.abort()
+    }
   }, [activeId])
 
-  const createConversation = async (): Promise<ConversationDto> => {
+  const createConversation = async (skipInitialLoad = false): Promise<ConversationDto | null> => {
+    if (isBusyRef.current) return null
     const conv = await api.createConversation({ provider, model, toolset })
+    if (skipInitialLoad) {
+      skipNextLoadIdRef.current = conv.id
+    }
     setConversations(prev => [conv, ...prev])
     setActiveId(conv.id)
+    setMessages([])
+    setRunsByPromptId(new Map())
     return conv
   }
 
+  const handleSelectConversation = (id: string): void => {
+    if (isStreamingRef.current || id === activeIdRef.current) return
+    setActiveId(id)
+  }
+
   const deleteConversation = async (id: string): Promise<void> => {
-    await api.deleteConversation(id)
-    setConversations(prev => {
-      const next = prev.filter(c => c.id !== id)
-      if (activeId === id) setActiveId(next[0]?.id ?? null)
-      return next
-    })
+    if (isBusyRef.current) return
+    try {
+      await api.deleteConversation(id)
+      setConversations(prev => {
+        const next = prev.filter(c => c.id !== id)
+        if (activeIdRef.current === id) setActiveId(next[0]?.id ?? null)
+        return next
+      })
+    } catch (err) {
+      setErrorBanner(`删除会话失败：${err instanceof Error ? err.message : String(err)}`)
+    }
   }
 
   const sendMessage = async (text: string, images: AttachedImage[]): Promise<boolean> => {
+    if (isBusyRef.current) return false
     setErrorBanner('')
-    let targetId = activeId
+    let targetId = activeIdRef.current
     try {
       if (!targetId) {
-        const created = await createConversation()
+        const created = await createConversation(true)
+        if (!created) return false
         targetId = created.id
       }
     } catch (err) {
@@ -126,6 +181,7 @@ export function App() {
 
     const ac = new AbortController()
     abortRef.current = ac
+    isBusyRef.current = true
     setIsStreaming(true)
     setStreamingText('')
     setStreamingReasoning('')
@@ -227,6 +283,7 @@ export function App() {
   }
 
   const handleRerun = (artifact: RunArtifact): void => {
+    if (isBusyRef.current) return
     void sendMessage(`请基于这张图换一个随机 seed 重跑一张变体：${artifact.path}`, [])
   }
 
@@ -236,8 +293,9 @@ export function App() {
         conversations={conversations}
         activeId={activeId}
         settings={settings}
-        onSelect={setActiveId}
-        onCreate={() => void createConversation()}
+        disabled={isStreaming}
+        onSelect={handleSelectConversation}
+        onCreate={() => void createConversation(false)}
         onDelete={id => void deleteConversation(id)}
         onOpenSettings={() => setSettingsOpen(true)}
       />
@@ -250,14 +308,22 @@ export function App() {
           model={model}
           toolset={toolset}
           models={models}
+          disabled={isBusy}
           onProviderChange={p => {
+            if (isBusyRef.current) return
             setProvider(p)
             const first = models.find(m => m.provider === p)
             if (first) setModel(first.id)
             else setModel(p === 'gemini' ? 'gemini-carbon' : 'deepseek-chat')
           }}
-          onModelChange={setModel}
-          onToolsetChange={setToolset}
+          onModelChange={m => {
+            if (isBusyRef.current) return
+            setModel(m)
+          }}
+          onToolsetChange={t => {
+            if (isBusyRef.current) return
+            setToolset(t)
+          }}
         />
 
         {errorBanner && (
@@ -273,13 +339,18 @@ export function App() {
           streamingReasoning={streamingReasoning}
           activeToolCalls={activeToolCalls}
           isStreaming={isStreaming}
+          disabled={isBusy}
           onOpenLightbox={(artifact, run) => setLightbox({ artifact, run })}
           onRerun={handleRerun}
           onStarToggle={(pid, s) => void handleStarToggle(pid, s)}
-          onSuggestionClick={text => void sendMessage(text, [])}
+          onSuggestionClick={text => {
+            if (isBusyRef.current) return
+            void sendMessage(text, [])
+          }}
         />
 
         <Composer
+          disabled={isBusy}
           isStreaming={isStreaming}
           onSend={(text, images) => sendMessage(text, images)}
           onStop={() => abortRef.current?.abort()}
@@ -304,6 +375,7 @@ export function App() {
         <ArtifactLightbox
           artifact={lightbox.artifact}
           run={lightbox.run}
+          disabled={isBusy}
           onClose={() => setLightbox(null)}
           onStarToggle={(pid, s) => void handleStarToggle(pid, s)}
           onRerun={handleRerun}

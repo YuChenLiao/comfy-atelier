@@ -8,6 +8,7 @@ interface TopStatusBarProps {
   model: string
   toolset: ToolsetMode
   models: ModelInfo[]
+  disabled?: boolean
   onProviderChange: (p: LlmProviderId) => void
   onModelChange: (m: string) => void
   onToolsetChange: (t: ToolsetMode) => void
@@ -20,6 +21,7 @@ export function TopStatusBar({
   model,
   toolset,
   models,
+  disabled,
   onProviderChange,
   onModelChange,
   onToolsetChange,
@@ -63,8 +65,9 @@ export function TopStatusBar({
       <div className="flex items-center gap-2">
         <select
           value={provider}
+          disabled={disabled}
           onChange={e => onProviderChange(e.target.value as LlmProviderId)}
-          className="rounded-md border border-white/[0.1] bg-[#151820] px-2 py-1 text-xs text-zinc-200 outline-none focus:border-amber-400/50"
+          className="rounded-md border border-white/[0.1] bg-[#151820] px-2 py-1 text-xs text-zinc-200 outline-none focus:border-amber-400/50 disabled:cursor-not-allowed disabled:opacity-50"
         >
           <option value="deepseek">OpenAI 兼容</option>
           <option value="gemini">Gemini 原生</option>
@@ -72,8 +75,9 @@ export function TopStatusBar({
 
         <select
           value={model}
+          disabled={disabled}
           onChange={e => onModelChange(e.target.value)}
-          className={`max-w-[180px] rounded-md border bg-[#151820] px-2 py-1 text-xs text-zinc-200 outline-none focus:border-amber-400/50 ${
+          className={`max-w-[180px] rounded-md border bg-[#151820] px-2 py-1 text-xs text-zinc-200 outline-none focus:border-amber-400/50 disabled:cursor-not-allowed disabled:opacity-50 ${
             hasKey ? 'border-white/[0.1]' : 'border-amber-500/40'
           }`}
         >
@@ -95,9 +99,10 @@ export function TopStatusBar({
           <Layers className="h-3 w-3 text-zinc-500" />
           <select
             value={toolset}
+            disabled={disabled}
             onChange={e => onToolsetChange(e.target.value as ToolsetMode)}
             title="工具集档位（lite 更省上下文，full 含全部素材专库）"
-            className="bg-transparent py-0.5 text-xs text-zinc-300 outline-none"
+            className="bg-transparent py-0.5 text-xs text-zinc-300 outline-none disabled:cursor-not-allowed disabled:opacity-50"
           >
             <option value="lite">lite (5)</option>
             <option value="core">core (8)</option>

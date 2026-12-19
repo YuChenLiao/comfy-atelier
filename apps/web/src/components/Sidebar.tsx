@@ -5,6 +5,7 @@ interface SidebarProps {
   conversations: ConversationDto[]
   activeId: string | null
   settings: PublicSettings | null
+  disabled?: boolean
   onSelect: (id: string) => void
   onCreate: () => void
   onDelete: (id: string) => void
@@ -15,6 +16,7 @@ export function Sidebar({
   conversations,
   activeId,
   settings,
+  disabled,
   onSelect,
   onCreate,
   onDelete,
@@ -35,8 +37,9 @@ export function Sidebar({
       <div className="px-3 pb-3">
         <button
           type="button"
+          disabled={disabled}
           onClick={onCreate}
-          className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.04] px-3 py-2 text-xs font-medium text-zinc-200 transition hover:border-amber-400/40 hover:bg-amber-400/10 hover:text-amber-100"
+          className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.04] px-3 py-2 text-xs font-medium text-zinc-200 transition hover:border-amber-400/40 hover:bg-amber-400/10 hover:text-amber-100 disabled:cursor-not-allowed disabled:opacity-45"
         >
           <Plus className="h-3.5 w-3.5" />
           新建画室对话
@@ -56,8 +59,9 @@ export function Sidebar({
                 <li key={conv.id} className="group relative">
                   <button
                     type="button"
+                    disabled={disabled}
                     onClick={() => onSelect(conv.id)}
-                    className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2 pr-8 text-left text-xs transition ${
+                    className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2 pr-8 text-left text-xs transition disabled:cursor-not-allowed disabled:opacity-60 ${
                       active
                         ? 'bg-white/[0.09] text-zinc-100'
                         : 'text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200'
@@ -69,11 +73,12 @@ export function Sidebar({
                   <button
                     type="button"
                     title="删除对话"
+                    disabled={disabled}
                     onClick={e => {
                       e.stopPropagation()
                       onDelete(conv.id)
                     }}
-                    className="absolute right-1.5 top-1/2 hidden -translate-y-1/2 rounded p-1 text-zinc-500 transition hover:bg-white/[0.08] hover:text-rose-300 group-hover:flex"
+                    className="absolute right-1.5 top-1/2 hidden -translate-y-1/2 rounded p-1 text-zinc-500 transition hover:bg-white/[0.08] hover:text-rose-300 disabled:cursor-not-allowed disabled:opacity-40 group-hover:flex"
                   >
                     <Trash2 className="h-3 w-3" />
                   </button>
