@@ -20,6 +20,7 @@ import { conversations, generationRuns, messages } from '../database/schema.js'
 import { LlmRouterService } from '../llm/llm-router.service.js'
 import { SettingsService } from '../settings/settings.service.js'
 import { WorkbenchService } from '../workbench/workbench.service.js'
+import { isRunSubmissionCall } from '../workbench/run-state.js'
 import { ConversationTurnLock } from './conversation-turn-lock.service.js'
 import { buildCancelledToolResults } from './tool-batch.js'
 
@@ -340,7 +341,8 @@ export class AgentLoopService {
             }
           }
 
-          const promptIds = extractPromptIds(call.name, result)
+          const isSubmission = isRunSubmissionCall(call.name, call.args)
+          const promptIds = isSubmission ? extractPromptIds(call.name, result) : []
           emit({
             type: 'tool_call_end',
             messageId: assistantId,
@@ -351,7 +353,7 @@ export class AgentLoopService {
             ...(promptIds.length > 0 ? { promptIds } : {}),
           })
 
-          // 拦截出图 promptId 立即登记 PG generation_runs 并推送给前端卡片
+          // 拦截新提交的出图 promptId 立即登记 PG generation_runs 并推送给前端卡片
           if (promptIds.length > 0) {
             const wfArg = (call.args.workflow && typeof call.args.workflow === 'object')
               ? (call.args.workflow as { id?: unknown }).id
@@ -376,10 +378,11 @@ export class AgentLoopService {
                     ...(typeof a.height === 'number' ? { height: a.height } : {}),
                   }))
               : []
-            const initialState: RunState = artifacts.length > 0 ? 'done' : 'queued'
 
             for (const pid of promptIds) {
-              const [runRow] = await this.db
+              const memState = this.workbench.runtime?.driver?.runs?.get(pid)?.state as RunState | undefined
+              const initialState: RunState = memState ?? (artifacts.length > 0 ? 'done' : 'queued')
+              const inserted = await this.db
                 .insert(generationRuns)
                 .values({
                   promptId: pid,
@@ -393,14 +396,17 @@ export class AgentLoopService {
                   artifacts,
                   finishedAt: initialState === 'done' ? new Date() : null,
                 })
-                .onConflictDoUpdate({
-                  target: generationRuns.promptId,
-                  set: {
-                    state: initialState,
-                    ...(artifacts.length > 0 ? { artifacts, finishedAt: new Date() } : {}),
-                  },
-                })
+                .onConflictDoNothing({ target: generationRuns.promptId })
                 .returning()
+
+              let runRow = inserted[0]
+              if (!runRow) {
+                const existing = await this.db
+                  .select()
+                  .from(generationRuns)
+                  .where(eq(generationRuns.promptId, pid))
+                runRow = existing[0]
+              }
 
               if (runRow) {
                 const runDto: GenerationRunDto = {

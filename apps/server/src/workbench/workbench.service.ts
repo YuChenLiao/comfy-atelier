@@ -13,6 +13,7 @@ import type { RunArtifact, RunState, RunStatusDto, ToolsetMode, WorkbenchStatusD
 import { DRIZZLE } from '../database/database.module.js'
 import type { AtelierDb } from '../database/database.module.js'
 import { generationRuns } from '../database/schema.js'
+import { canApplyRunState } from './run-state.js'
 
 const TOOLSET_NAMES: Record<Exclude<ToolsetMode, 'full'>, ReadonlySet<string>> = {
   lite: new Set([
@@ -159,8 +160,13 @@ export class WorkbenchService implements OnModuleDestroy {
       ...(a.height !== undefined ? { height: a.height } : {}),
     }))
 
-    // 若内存运行状态已推进或落盘完成，顺手同步回 PG
-    if (row && mem && (mem.state !== row.state || (artifacts.length > 0 && (row.artifacts?.length ?? 0) === 0))) {
+    // 若内存运行状态已推进或落盘完成，经单调检查后顺手同步回 PG
+    if (
+      row
+      && mem
+      && canApplyRunState(row.state, mem.state as RunState)
+      && (mem.state !== row.state || (artifacts.length > 0 && (row.artifacts?.length ?? 0) === 0))
+    ) {
       await this.db
         .update(generationRuns)
         .set({
