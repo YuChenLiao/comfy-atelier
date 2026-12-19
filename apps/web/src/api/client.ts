@@ -15,6 +15,16 @@ import type {
   WorkbenchStatusDto,
 } from '@atelier/shared'
 
+export class ApiError extends Error {
+  readonly status: number
+
+  constructor(status: number, message: string) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+  }
+}
+
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
     ...init,
@@ -25,7 +35,7 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   })
   if (!res.ok) {
     const text = await res.text().catch(() => '')
-    throw new Error(text || `HTTP ${res.status}`)
+    throw new ApiError(res.status, text || `HTTP ${res.status}`)
   }
   return (await res.json()) as T
 }
@@ -58,8 +68,15 @@ export const api = {
   deleteConversation: (id: string) =>
     requestJson<{ ok: boolean }>(`/api/conversations/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
-  getRunStatus: (promptId: string) =>
-    requestJson<RunStatusDto>(`/api/runs/${encodeURIComponent(promptId)}/status`),
+  getRunStatus: (promptId: string, signal?: AbortSignal) =>
+    requestJson<RunStatusDto>(
+      `/api/runs/${encodeURIComponent(promptId)}/status`,
+      signal ? { signal } : undefined,
+    ),
+  recheckRun: (promptId: string) =>
+    requestJson<RunStatusDto>(`/api/runs/${encodeURIComponent(promptId)}/recheck`, {
+      method: 'POST',
+    }),
   toggleStar: (promptId: string, starred?: boolean) =>
     requestJson<GenerationRunDto>(`/api/runs/${encodeURIComponent(promptId)}/star`, {
       method: 'POST',

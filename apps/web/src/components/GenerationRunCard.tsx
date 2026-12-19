@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { AlertCircle, CheckCircle2, Loader2, Maximize2, RefreshCw, Star } from 'lucide-react'
 import type { GenerationRunDto, RunArtifact, RunStatusDto } from '@atelier/shared'
-import { api } from '../api/client.js'
+import { api, ApiError } from '../api/client.js'
+import { nextPollDelayMs, RUN_POLL_STOP_STATES, shouldAutoPollInitial } from '../run-poll-policy.js'
 
 interface GenerationRunCardProps {
   promptId: string
@@ -11,8 +12,6 @@ interface GenerationRunCardProps {
   onRerun: (artifact: RunArtifact) => void
   onStarToggle: (promptId: string, starred: boolean) => void
 }
-
-const TERMINAL = new Set(['done', 'failed', 'cancelled'])
 
 export function GenerationRunCard({
   promptId,
@@ -31,53 +30,98 @@ export function GenerationRunCard({
     workflowId: initialRun?.workflowId,
     vars: initialRun?.vars,
   })
-  const [previewSeq, setPreviewSeq] = useState<number | undefined>(undefined)
+  const [pollError, setPollError] = useState<string | null>(null)
+  const [isNotFound, setIsNotFound] = useState(false)
+  const [isRechecking, setIsRechecking] = useState(false)
+  const [pollEpoch, setPollEpoch] = useState(0)
 
   useEffect(() => {
-    if (initialRun && TERMINAL.has(initialRun.state) && (initialRun.artifacts?.length ?? 0) > 0) {
-      setStatus(prev => ({
-        ...prev,
-        state: initialRun.state,
-        artifacts: initialRun.artifacts,
-        starred: initialRun.starred,
-        workflowId: initialRun.workflowId,
-        vars: initialRun.vars,
-      }))
+    if (pollEpoch === 0 && !shouldAutoPollInitial(initialRun)) {
+      if (initialRun) {
+        setStatus(prev => ({
+          ...prev,
+          state: initialRun.state,
+          artifacts: initialRun.artifacts,
+          error: initialRun.error ?? undefined,
+          starred: initialRun.starred,
+          workflowId: initialRun.workflowId,
+          vars: initialRun.vars,
+        }))
+      }
       return
     }
 
     let cancelled = false
     let timer: ReturnType<typeof setTimeout> | undefined
+    let consecutiveErrors = 0
+    const ac = new AbortController()
 
     const poll = async (): Promise<void> => {
       try {
-        const next = await api.getRunStatus(promptId)
+        const next = await api.getRunStatus(promptId, ac.signal)
         if (cancelled) return
+        consecutiveErrors = 0
+        setPollError(null)
+        setIsNotFound(false)
         setStatus(prev => ({ ...prev, ...next }))
-        if (next.previewSeq !== undefined && next.previewSeq !== previewSeq) {
-          setPreviewSeq(next.previewSeq)
+        if (!RUN_POLL_STOP_STATES.has(next.state)) {
+          const delay = nextPollDelayMs(0)
+          if (delay !== null) timer = setTimeout(() => void poll(), delay)
         }
-        if (!TERMINAL.has(next.state)) {
-          timer = setTimeout(poll, 1500)
+      } catch (err) {
+        if (cancelled || ac.signal.aborted) return
+        if (err instanceof ApiError && err.status === 404) {
+          setIsNotFound(true)
+          setPollError('运行记录不存在或已被清理')
+          return
         }
-      } catch {
-        if (!cancelled) timer = setTimeout(poll, 2500)
+        consecutiveErrors += 1
+        const delay = nextPollDelayMs(consecutiveErrors)
+        if (delay === null) {
+          setPollError('状态查询连续失败，请点击重试')
+          return
+        }
+        timer = setTimeout(() => void poll(), delay)
       }
     }
 
     void poll()
     return () => {
       cancelled = true
+      ac.abort()
       if (timer) clearTimeout(timer)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [promptId])
+  }, [promptId, pollEpoch])
+
+  const handleRecheck = async (): Promise<void> => {
+    if (isRechecking) return
+    setIsRechecking(true)
+    setPollError(null)
+    try {
+      const next = await api.recheckRun(promptId)
+      setIsNotFound(false)
+      setStatus(prev => ({ ...prev, ...next }))
+      if (!RUN_POLL_STOP_STATES.has(next.state)) {
+        setPollEpoch(v => v + 1)
+      }
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) {
+        setIsNotFound(true)
+        setPollError('运行记录不存在或已被清理')
+      } else {
+        setPollError(err instanceof Error ? err.message : '重新核对失败')
+      }
+    } finally {
+      setIsRechecking(false)
+    }
+  }
 
   const pct = status.progress && status.progress.max > 0
     ? Math.min(100, Math.round((status.progress.value / status.progress.max) * 100))
     : undefined
 
-  const isActive = status.state === 'queued' || status.state === 'running'
+  const isActive = !isNotFound && (status.state === 'queued' || status.state === 'running')
   const artifacts = status.artifacts ?? []
 
   return (
@@ -87,7 +131,7 @@ export function GenerationRunCard({
         <div className="flex items-center gap-2 text-zinc-300">
           {isActive ? (
             <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-300" />
-          ) : status.state === 'done' ? (
+          ) : status.state === 'done' && !isNotFound ? (
             <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
           ) : (
             <AlertCircle className="h-3.5 w-3.5 text-rose-400" />
@@ -96,12 +140,13 @@ export function GenerationRunCard({
             {status.workflowId ? status.workflowId : 'ComfyUI 出图任务'}
           </span>
           <span className="text-zinc-500">
-            {status.state === 'queued' && (status.queuePosition ? `排队第 ${status.queuePosition}` : '排队中…')}
-            {status.state === 'running' && (pct !== undefined ? `采样 ${pct}% (${status.progress?.value}/${status.progress?.max})` : '生成中…')}
-            {status.state === 'done' && `已完成 · ${artifacts.length} 张产物`}
-            {status.state === 'failed' && '执行失败'}
-            {status.state === 'cancelled' && '已取消'}
-            {status.state === 'unknown' && '状态待确认'}
+            {isNotFound && '记录不存在'}
+            {!isNotFound && status.state === 'queued' && (status.queuePosition ? `排队第 ${status.queuePosition}` : '排队中…')}
+            {!isNotFound && status.state === 'running' && (pct !== undefined ? `采样 ${pct}% (${status.progress?.value}/${status.progress?.max})` : '生成中…')}
+            {!isNotFound && status.state === 'done' && `已完成 · ${artifacts.length} 张产物`}
+            {!isNotFound && status.state === 'failed' && '执行失败'}
+            {!isNotFound && status.state === 'cancelled' && '已取消'}
+            {!isNotFound && status.state === 'unknown' && '状态待确认'}
           </span>
         </div>
 
@@ -183,6 +228,36 @@ export function GenerationRunCard({
                 </div>
               </div>
             ))}
+          </div>
+        ) : isNotFound ? (
+          <div className="rounded-lg border border-rose-500/25 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+            {pollError || '运行记录不存在或已被清理'}
+          </div>
+        ) : status.state === 'unknown' ? (
+          <div className="flex items-center justify-between gap-3 rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-100">
+            <span>{pollError || status.error?.message || '任务状态待确认，可手动重新核对。'}</span>
+            <button
+              type="button"
+              disabled={isRechecking}
+              onClick={() => void handleRecheck()}
+              className="shrink-0 rounded-md border border-amber-400/40 bg-amber-400/15 px-2.5 py-1 text-[11px] font-medium text-amber-200 transition hover:bg-amber-400/25 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {isRechecking ? '核对中…' : '重新核对'}
+            </button>
+          </div>
+        ) : pollError ? (
+          <div className="flex items-center justify-between gap-3 rounded-lg border border-rose-500/25 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+            <span>{pollError}</span>
+            <button
+              type="button"
+              onClick={() => {
+                setPollError(null)
+                setPollEpoch(v => v + 1)
+              }}
+              className="shrink-0 rounded-md border border-rose-400/40 bg-rose-400/15 px-2.5 py-1 text-[11px] font-medium text-rose-100 transition hover:bg-rose-400/25"
+            >
+              重试
+            </button>
           </div>
         ) : isActive && status.previewSeq !== undefined ? (
           <div className="relative max-w-sm overflow-hidden rounded-lg border border-amber-400/20 bg-black/60">
