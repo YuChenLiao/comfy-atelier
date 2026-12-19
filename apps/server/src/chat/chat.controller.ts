@@ -1,7 +1,8 @@
 import { Body, Controller, Inject, Param, Post, Res } from '@nestjs/common'
 import type { Response } from 'express'
-import type { AtelierSseEvent, ChatRequestInput } from '@atelier/shared'
+import type { AtelierSseEvent } from '@atelier/shared'
 import { AgentLoopService } from '../agent/agent-loop.service.js'
+import { parseChatRequest } from './chat-request.js'
 
 @Controller('api/conversations')
 export class ChatController {
@@ -10,9 +11,11 @@ export class ChatController {
   @Post(':id/chat')
   async chat(
     @Param('id') id: string,
-    @Body() body: ChatRequestInput,
+    @Body() body: unknown,
     @Res() res: Response,
   ): Promise<void> {
+    const input = parseChatRequest(body)
+
     res.status(200)
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
     res.setHeader('Cache-Control', 'no-cache, no-transform')
@@ -33,7 +36,7 @@ export class ChatController {
     }
 
     try {
-      await this.agent.runTurn(id, body, emit, abortController.signal)
+      await this.agent.runTurn(id, input, emit, abortController.signal)
     } finally {
       res.off('close', onClose)
       if (!res.writableEnded) res.end()

@@ -57,7 +57,7 @@ export function ChatTimeline({
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [messages.length, streamingText, streamingReasoning, activeToolCalls.length])
 
-  if (messages.length === 0 && !isStreaming) {
+  if (messages.length === 0 && !isStreaming && !streamingText && !streamingReasoning) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
         <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-amber-400/20 to-orange-500/10 ring-1 ring-amber-400/30">
@@ -177,12 +177,15 @@ export function ChatTimeline({
           return null
         })}
 
-        {isStreaming && (streamingText || streamingReasoning || activeToolCalls.length > 0) && (
+        {(isStreaming || streamingText || streamingReasoning) && (streamingText || streamingReasoning || activeToolCalls.length > 0) && (
           <div className="flex gap-3">
             <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-amber-400/15 text-amber-300 ring-1 ring-amber-400/25">
-              <Sparkles className="h-3.5 w-3.5 animate-pulse" />
+              <Sparkles className={`h-3.5 w-3.5 ${isStreaming ? 'animate-pulse' : ''}`} />
             </div>
             <div className="min-w-0 flex-1 space-y-1.5 text-sm text-zinc-200">
+              {!isStreaming && (
+                <div className="text-[11px] text-amber-300/80">流式连接中断，以下为已接收的部分输出：</div>
+              )}
               {streamingReasoning && <ReasoningBlock text={streamingReasoning} defaultOpen />}
               {activeToolCalls.length > 0 && (
                 <div className="flex flex-wrap gap-1.5">

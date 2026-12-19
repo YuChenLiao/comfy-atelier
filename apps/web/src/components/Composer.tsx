@@ -12,7 +12,7 @@ export interface AttachedImage {
 interface ComposerProps {
   disabled?: boolean
   isStreaming: boolean
-  onSend: (text: string, images: AttachedImage[]) => void
+  onSend: (text: string, images: AttachedImage[]) => Promise<boolean> | boolean | void
   onStop: () => void
 }
 
@@ -20,11 +20,13 @@ export function Composer({ disabled, isStreaming, onSend, onStop }: ComposerProp
   const [text, setText] = useState('')
   const [images, setImages] = useState<AttachedImage[]>([])
   const [uploading, setUploading] = useState(false)
+  const [uploadError, setUploadError] = useState('')
   const fileRef = useRef<HTMLInputElement>(null)
 
   const handleFiles = async (files: FileList | null): Promise<void> => {
     if (!files || files.length === 0) return
     setUploading(true)
+    setUploadError('')
     try {
       for (const file of Array.from(files)) {
         if (!file.type.startsWith('image/')) continue
@@ -34,6 +36,8 @@ export function Composer({ disabled, isStreaming, onSend, onStop }: ComposerProp
           { uploadId: uploaded.id, path: uploaded.path, name: uploaded.name, mime: uploaded.mime },
         ])
       }
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : '参考图上传失败')
     } finally {
       setUploading(false)
     }
@@ -42,14 +46,27 @@ export function Composer({ disabled, isStreaming, onSend, onStop }: ComposerProp
   const submit = (): void => {
     const trimmed = text.trim()
     if ((!trimmed && images.length === 0) || isStreaming || disabled) return
-    onSend(trimmed, images)
+    const draftText = text
+    const draftImages = images
     setText('')
     setImages([])
+    setUploadError('')
+    void Promise.resolve(onSend(trimmed, draftImages)).then(accepted => {
+      if (accepted === false) {
+        setText(prev => (prev === '' ? draftText : prev))
+        setImages(prev => (prev.length === 0 ? draftImages : prev))
+      }
+    })
   }
 
   return (
     <div className="border-t border-white/[0.07] bg-[#0d0f14]/90 px-4 py-3 backdrop-blur">
       <div className="mx-auto max-w-3xl rounded-2xl border border-white/[0.1] bg-[#14171f] p-2.5 shadow-inner focus-within:border-amber-400/40">
+        {uploadError && (
+          <div className="mb-1.5 rounded-lg bg-rose-500/10 px-2.5 py-1 text-[11px] text-rose-300">
+            {uploadError}
+          </div>
+        )}
         {images.length > 0 && (
           <div className="mb-2 flex flex-wrap gap-2 px-1">
             {images.map((img, i) => (

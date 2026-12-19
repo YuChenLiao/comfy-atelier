@@ -77,8 +77,14 @@ export function App() {
     if (!activeId) {
       setMessages([])
       setRunsByPromptId(new Map())
+      setStreamingText('')
+      setStreamingReasoning('')
+      setActiveToolCalls([])
       return
     }
+    setStreamingText('')
+    setStreamingReasoning('')
+    setActiveToolCalls([])
     void (async () => {
       const detail = await api.getConversation(activeId)
       setMessages(detail.messages)
@@ -105,12 +111,17 @@ export function App() {
     })
   }
 
-  const sendMessage = async (text: string, images: AttachedImage[]): Promise<void> => {
+  const sendMessage = async (text: string, images: AttachedImage[]): Promise<boolean> => {
     setErrorBanner('')
     let targetId = activeId
-    if (!targetId) {
-      const created = await createConversation()
-      targetId = created.id
+    try {
+      if (!targetId) {
+        const created = await createConversation()
+        targetId = created.id
+      }
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : String(err))
+      return false
     }
 
     const ac = new AbortController()
@@ -119,6 +130,9 @@ export function App() {
     setStreamingText('')
     setStreamingReasoning('')
     setActiveToolCalls([])
+
+    let accepted = false
+    let keepPartialOutput = false
 
     try {
       await streamChatTurn(
@@ -133,6 +147,7 @@ export function App() {
         ev => {
           switch (ev.type) {
             case 'turn_start':
+              accepted = true
               setMessages(prev => [...prev, ev.userMessage])
               break
             case 'reasoning_delta':
@@ -182,15 +197,20 @@ export function App() {
         },
         ac.signal,
       )
+      return true
     } catch (err) {
       if (!ac.signal.aborted) {
+        keepPartialOutput = true
         setErrorBanner(err instanceof Error ? err.message : String(err))
       }
+      return accepted
     } finally {
       abortRef.current = null
       setIsStreaming(false)
-      setStreamingText('')
-      setStreamingReasoning('')
+      if (!keepPartialOutput) {
+        setStreamingText('')
+        setStreamingReasoning('')
+      }
       setActiveToolCalls([])
       void api.getWorkbenchStatus().then(setWorkbench).catch(() => {})
     }
@@ -261,7 +281,7 @@ export function App() {
 
         <Composer
           isStreaming={isStreaming}
-          onSend={(text, images) => void sendMessage(text, images)}
+          onSend={(text, images) => sendMessage(text, images)}
           onStop={() => abortRef.current?.abort()}
         />
       </main>

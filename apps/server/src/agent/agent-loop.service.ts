@@ -109,93 +109,101 @@ export class AgentLoopService {
     emit: (event: AtelierSseEvent) => void,
     signal: AbortSignal,
   ): Promise<void> {
-    const [conv] = await this.db
-      .select()
-      .from(conversations)
-      .where(eq(conversations.id, conversationId))
-    if (!conv) {
-      emit({ type: 'turn_error', message: `找不到会话：${conversationId}`, code: 'conversation_not_found' })
-      emit({ type: 'turn_end', conversationId })
-      return
+    let terminalSent = false
+    const emitTerminal = (aborted?: boolean): void => {
+      if (terminalSent) return
+      terminalSent = true
+      emit({ type: 'turn_end', conversationId, ...(aborted ? { aborted: true } : {}) })
     }
-
-    const cfg = await this.settings.resolve()
-    const provider: LlmProviderId = input.provider ?? conv.provider ?? cfg.defaultProvider
-    const model: string = input.model?.trim() || conv.model || cfg.defaultModel
-    const toolset: ToolsetMode = input.toolset ?? conv.toolset ?? cfg.defaultToolset
-
-    // Resolve opaque upload ids before mutating the conversation. A caller
-    // cannot reference a filesystem path directly.
-    const resolvedImages: ImageRefPart[] = []
-    if (input.images !== undefined) {
-      if (!Array.isArray(input.images)) {
-        emit({ type: 'turn_error', message: '参考图参数格式无效，请重新上传。', code: 'invalid_upload' })
-        emit({ type: 'turn_end', conversationId })
-        return
-      }
-      for (const image of input.images) {
-        const uploadId = image && typeof image === 'object' ? (image as { uploadId?: unknown }).uploadId : undefined
-        const upload = typeof uploadId === 'string' ? this.workbench.resolveUpload(uploadId) : undefined
-        if (!upload) {
-          emit({ type: 'turn_error', message: '参考图上传凭证无效或已过期，请重新上传。', code: 'invalid_upload' })
-          emit({ type: 'turn_end', conversationId })
-          return
-        }
-        resolvedImages.push({ type: 'image', path: upload.path, name: upload.name, mime: upload.mime })
-      }
-    }
-
-    // 同步会话选型变更
-    const shouldAutoTitle = conv.title === '新画室对话' && input.text.trim() !== ''
-    const nextTitle = shouldAutoTitle ? deriveTitle(input.text) : conv.title
-    await this.db
-      .update(conversations)
-      .set({
-        provider,
-        model,
-        toolset,
-        title: nextTitle,
-        updatedAt: new Date(),
-      })
-      .where(eq(conversations.id, conversationId))
-    if (shouldAutoTitle) {
-      emit({ type: 'conversation_updated', conversationId, title: nextTitle })
-    }
-
-    // 1. 落库用户消息
-    const userParts: MessagePart[] = []
-    if (input.text.trim() !== '') userParts.push({ type: 'text', text: input.text.trim() })
-    for (const image of resolvedImages) userParts.push(image)
-    const [userRow] = await this.db
-      .insert(messages)
-      .values({ conversationId, role: 'user', parts: userParts })
-      .returning()
-    const userMessage = toMessageDto(userRow!)
-
-    const placeholderAssistantId = crypto.randomUUID()
-    emit({ type: 'turn_start', conversationId, userMessage, assistantMessageId: placeholderAssistantId })
-
-    // 2. 加载完整历史消息
-    const historyRows = await this.db
-      .select()
-      .from(messages)
-      .where(eq(messages.conversationId, conversationId))
-      .orderBy(asc(messages.createdAt))
-    const history = sanitizeHistoryImages(
-      historyRows.map(toMessageDto),
-      filePath => this.workbench.isAuthorizedPath(filePath),
-    )
-
-    const tools = this.workbench.getTools(toolset)
-    const toolMap = new Map(tools.map(t => [t.name, t]))
-    const toolDefs = tools.map(t => ({
-      name: t.name,
-      description: t.description,
-      parameters: t.parameters,
-    }))
-    const systemPrompt = buildSystemPrompt(toolset)
 
     try {
+      const [conv] = await this.db
+        .select()
+        .from(conversations)
+        .where(eq(conversations.id, conversationId))
+      if (!conv) {
+        emit({ type: 'turn_error', message: `找不到会话：${conversationId}`, code: 'conversation_not_found' })
+        emitTerminal()
+        return
+      }
+
+      const cfg = await this.settings.resolve()
+      const provider: LlmProviderId = input.provider ?? conv.provider ?? cfg.defaultProvider
+      const model: string = input.model?.trim() || conv.model || cfg.defaultModel
+      const toolset: ToolsetMode = input.toolset ?? conv.toolset ?? cfg.defaultToolset
+
+      // Resolve opaque upload ids before mutating the conversation. A caller
+      // cannot reference a filesystem path directly.
+      const resolvedImages: ImageRefPart[] = []
+      if (input.images !== undefined) {
+        if (!Array.isArray(input.images)) {
+          emit({ type: 'turn_error', message: '参考图参数格式无效，请重新上传。', code: 'invalid_upload' })
+          emitTerminal()
+          return
+        }
+        for (const image of input.images) {
+          const uploadId = image && typeof image === 'object' ? (image as { uploadId?: unknown }).uploadId : undefined
+          const upload = typeof uploadId === 'string' ? this.workbench.resolveUpload(uploadId) : undefined
+          if (!upload) {
+            emit({ type: 'turn_error', message: '参考图上传凭证无效或已过期，请重新上传。', code: 'invalid_upload' })
+            emitTerminal()
+            return
+          }
+          resolvedImages.push({ type: 'image', path: upload.path, name: upload.name, mime: upload.mime })
+        }
+      }
+
+      // 同步会话选型变更
+      const shouldAutoTitle = conv.title === '新画室对话' && input.text.trim() !== ''
+      const nextTitle = shouldAutoTitle ? deriveTitle(input.text) : conv.title
+      await this.db
+        .update(conversations)
+        .set({
+          provider,
+          model,
+          toolset,
+          title: nextTitle,
+          updatedAt: new Date(),
+        })
+        .where(eq(conversations.id, conversationId))
+      if (shouldAutoTitle) {
+        emit({ type: 'conversation_updated', conversationId, title: nextTitle })
+      }
+
+      // 1. 落库用户消息
+      const userParts: MessagePart[] = []
+      if (input.text.trim() !== '') userParts.push({ type: 'text', text: input.text.trim() })
+      for (const image of resolvedImages) userParts.push(image)
+      const [userRow] = await this.db
+        .insert(messages)
+        .values({ conversationId, role: 'user', parts: userParts })
+        .returning()
+      const userMessage = toMessageDto(userRow!)
+
+      const placeholderAssistantId = crypto.randomUUID()
+      emit({ type: 'turn_start', conversationId, userMessage, assistantMessageId: placeholderAssistantId })
+
+      // 2. 加载完整历史消息
+      const historyRows = await this.db
+        .select()
+        .from(messages)
+        .where(eq(messages.conversationId, conversationId))
+        .orderBy(asc(messages.createdAt))
+      const history = sanitizeHistoryImages(
+        historyRows.map(toMessageDto),
+        filePath => this.workbench.isAuthorizedPath(filePath),
+      )
+
+      const tools = this.workbench.getTools(toolset)
+      const toolMap = new Map(tools.map(t => [t.name, t]))
+      const toolDefs = tools.map(t => ({
+        name: t.name,
+        description: t.description,
+        parameters: t.parameters,
+      }))
+      const systemPrompt = buildSystemPrompt(toolset)
+
+      let completedNaturally = false
       for (let step = 0; step < MAX_TOOL_STEPS; step += 1) {
         if (signal.aborted) break
 
@@ -279,7 +287,11 @@ export class AgentLoopService {
           emit({ type: 'message_committed', message: aDto })
         }
 
-        if (signal.aborted || pendingCalls.length === 0) break
+        if (signal.aborted) break
+        if (pendingCalls.length === 0) {
+          completedNaturally = true
+          break
+        }
 
         // 执行本轮工具调用
         const toolResultParts: MessagePart[] = []
@@ -422,16 +434,25 @@ export class AgentLoopService {
         }
       }
 
-      emit({ type: 'turn_end', conversationId, ...(signal.aborted ? { aborted: true } : {}) })
+      if (!signal.aborted && !completedNaturally) {
+        emit({
+          type: 'turn_error',
+          code: 'max_tool_steps',
+          message: `本回合已达到最大工具调用步数上限（${MAX_TOOL_STEPS} 步），已停止继续执行。`,
+        })
+      }
+      emitTerminal(signal.aborted)
     } catch (err) {
       if (signal.aborted) {
-        emit({ type: 'turn_end', conversationId, aborted: true })
+        emitTerminal(true)
         return
       }
       const message = err instanceof Error ? err.message : String(err)
       this.logger.error(`Turn failed (${conversationId}): ${message}`)
       emit({ type: 'turn_error', message })
-      emit({ type: 'turn_end', conversationId })
+      emitTerminal(false)
+    } finally {
+      emitTerminal(signal.aborted)
     }
   }
 }

@@ -255,7 +255,7 @@ test('discovering models at a new URL works with an explicit draft key', async (
   assert.equal(attackerCalls.at(-1)?.authorization, 'Bearer draft-only-key')
 })
 
-test('chat rejects a client-supplied filesystem path before calling the LLM', async () => {
+test('chat rejects a client-supplied filesystem path with HTTP 400 before opening SSE or calling the LLM', async () => {
   const conv = (await (
     await fetch(`${baseUrl}/api/conversations`, {
       method: 'POST',
@@ -274,8 +274,44 @@ test('chat rejects a client-supplied filesystem path before calling the LLM', as
       images: [{ path: secretPath, name: 'package.json', mime: 'text/plain' }],
     }),
   })
-  const sse = await res.text()
-  assert.match(sse, /"type":"turn_error"/)
+  assert.equal(res.status, 400)
+  assert.doesNotMatch(res.headers.get('content-type') ?? '', /text\/event-stream/i)
+  assert.equal(savedCalls.filter(call => call.url === '/chat/completions').length, beforeCount)
+})
+
+test('chat rejects invalid request payloads with HTTP 400 JSON and zero LLM calls', async () => {
+  const conv = (await (
+    await fetch(`${baseUrl}/api/conversations`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    })
+  ).json()) as { id: string }
+  const beforeCount = savedCalls.filter(call => call.url === '/chat/completions').length
+
+  const invalidBodies: Array<{ label: string; body: unknown }> = [
+    { label: 'empty object', body: {} },
+    { label: 'blank text without images', body: { text: '   ' } },
+    { label: 'blank text with empty images', body: { text: '', images: [] } },
+    { label: 'invalid provider', body: { text: 'hi', provider: 'openai' } },
+    { label: 'invalid toolset', body: { text: 'hi', toolset: 'ultra' } },
+    { label: 'images item missing uploadId', body: { text: 'hi', images: [{}] } },
+  ]
+
+  for (const item of invalidBodies) {
+    const res = await fetch(`${baseUrl}/api/conversations/${conv.id}/chat`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(item.body),
+    })
+    assert.equal(res.status, 400, `expected 400 for ${item.label}`)
+    assert.doesNotMatch(
+      res.headers.get('content-type') ?? '',
+      /text\/event-stream/i,
+      `expected non-SSE response for ${item.label}`,
+    )
+  }
+
   assert.equal(savedCalls.filter(call => call.url === '/chat/completions').length, beforeCount)
 })
 

@@ -49,7 +49,7 @@ function buildDeepSeekMessages(systemPrompt: string, history: MessageDto[]): Ope
       }
       const entry: OpenAiMessage = {
         role: 'assistant',
-        content: content || (toolCalls.length > 0 ? '' : ''),
+        content: content || '',
       }
       if (reasoning !== '') entry.reasoning_content = reasoning
       if (toolCalls.length > 0) entry.tool_calls = toolCalls
@@ -173,6 +173,64 @@ export class DeepSeekAdapter implements LlmAdapter {
     let buffer = ''
     const toolAcc = new Map<number, { id: string; name: string; args: string }>()
 
+    const processLine = function* (line: string): Generator<LlmStreamChunk> {
+      const trimmed = line.trim()
+      if (!trimmed.startsWith('data:')) return
+      const data = trimmed.slice(5).trim()
+      if (data === '' || data === '[DONE]') return
+      let parsed: {
+        choices?: Array<{
+          delta?: {
+            content?: string | null
+            reasoning_content?: string | null
+            tool_calls?: Array<{
+              index?: number
+              id?: string
+              function?: { name?: string; arguments?: string }
+            }>
+          }
+        }>
+        usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number }
+      }
+      try {
+        parsed = JSON.parse(data)
+      } catch {
+        return
+      }
+
+      if (parsed.usage) {
+        yield {
+          type: 'usage',
+          promptTokens: parsed.usage.prompt_tokens,
+          completionTokens: parsed.usage.completion_tokens,
+          totalTokens: parsed.usage.total_tokens,
+        }
+      }
+
+      const delta = parsed.choices?.[0]?.delta
+      if (!delta) return
+      if (typeof delta.reasoning_content === 'string' && delta.reasoning_content !== '') {
+        yield { type: 'reasoning_delta', delta: delta.reasoning_content }
+      }
+      if (typeof delta.content === 'string' && delta.content !== '') {
+        yield { type: 'text_delta', delta: delta.content }
+      }
+      if (Array.isArray(delta.tool_calls)) {
+        for (const tc of delta.tool_calls) {
+          const idx = tc.index ?? 0
+          let acc = toolAcc.get(idx)
+          if (!acc) {
+            acc = { id: tc.id || `call_${crypto.randomUUID().slice(0, 8)}`, name: '', args: '' }
+            toolAcc.set(idx, acc)
+          } else if (tc.id) {
+            acc.id = tc.id
+          }
+          if (tc.function?.name) acc.name += tc.function.name
+          if (tc.function?.arguments) acc.args += tc.function.arguments
+        }
+      }
+    }
+
     while (true) {
       const { value, done } = await reader.read()
       if (done) break
@@ -181,61 +239,14 @@ export class DeepSeekAdapter implements LlmAdapter {
       buffer = lines.pop() ?? ''
 
       for (const line of lines) {
-        const trimmed = line.trim()
-        if (!trimmed.startsWith('data:')) continue
-        const data = trimmed.slice(5).trim()
-        if (data === '' || data === '[DONE]') continue
-        let parsed: {
-          choices?: Array<{
-            delta?: {
-              content?: string | null
-              reasoning_content?: string | null
-              tool_calls?: Array<{
-                index?: number
-                id?: string
-                function?: { name?: string; arguments?: string }
-              }>
-            }
-          }>
-          usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number }
-        }
-        try {
-          parsed = JSON.parse(data)
-        } catch {
-          continue
-        }
+        yield* processLine(line)
+      }
+    }
 
-        if (parsed.usage) {
-          yield {
-            type: 'usage',
-            promptTokens: parsed.usage.prompt_tokens,
-            completionTokens: parsed.usage.completion_tokens,
-            totalTokens: parsed.usage.total_tokens,
-          }
-        }
-
-        const delta = parsed.choices?.[0]?.delta
-        if (!delta) continue
-        if (typeof delta.reasoning_content === 'string' && delta.reasoning_content !== '') {
-          yield { type: 'reasoning_delta', delta: delta.reasoning_content }
-        }
-        if (typeof delta.content === 'string' && delta.content !== '') {
-          yield { type: 'text_delta', delta: delta.content }
-        }
-        if (Array.isArray(delta.tool_calls)) {
-          for (const tc of delta.tool_calls) {
-            const idx = tc.index ?? 0
-            let acc = toolAcc.get(idx)
-            if (!acc) {
-              acc = { id: tc.id || `call_${crypto.randomUUID().slice(0, 8)}`, name: '', args: '' }
-              toolAcc.set(idx, acc)
-            } else if (tc.id) {
-              acc.id = tc.id
-            }
-            if (tc.function?.name) acc.name += tc.function.name
-            if (tc.function?.arguments) acc.args += tc.function.arguments
-          }
-        }
+    buffer += decoder.decode()
+    if (buffer.trim() !== '') {
+      for (const line of buffer.split(/\r?\n/)) {
+        yield* processLine(line)
       }
     }
 
