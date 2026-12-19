@@ -152,31 +152,18 @@ export class WorkbenchService implements OnModuleDestroy {
 
     if (!mem && !row) return null
 
-    const state = (mem?.state ?? row?.state ?? 'unknown') as RunState
-    const artifacts: RunArtifact[] = (mem?.artifacts ?? row?.artifacts ?? []).map(a => ({
+    const memState = mem?.state as RunState | undefined
+    const state: RunState =
+      memState && (!row || canApplyRunState(row.state, memState))
+        ? memState
+        : (row?.state ?? 'unknown')
+    const memArtifacts: RunArtifact[] = (mem?.artifacts ?? []).map(a => ({
       path: a.path,
       ...(a.bytes !== undefined ? { bytes: a.bytes } : {}),
       ...(a.width !== undefined ? { width: a.width } : {}),
       ...(a.height !== undefined ? { height: a.height } : {}),
     }))
-
-    // 若内存运行状态已推进或落盘完成，经单调检查后顺手同步回 PG
-    if (
-      row
-      && mem
-      && canApplyRunState(row.state, mem.state as RunState)
-      && (mem.state !== row.state || (artifacts.length > 0 && (row.artifacts?.length ?? 0) === 0))
-    ) {
-      await this.db
-        .update(generationRuns)
-        .set({
-          state: mem.state as RunState,
-          ...(artifacts.length > 0 ? { artifacts } : {}),
-          ...(mem.error ? { error: mem.error } : {}),
-          ...(mem.finishedAt ? { finishedAt: new Date(mem.finishedAt) } : {}),
-        })
-        .where(eq(generationRuns.promptId, promptId))
-    }
+    const artifacts: RunArtifact[] = memArtifacts.length > 0 ? memArtifacts : (row?.artifacts ?? [])
 
     return {
       promptId,

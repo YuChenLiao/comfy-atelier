@@ -20,6 +20,7 @@ import type { Response } from 'express'
 import { memoryStorage } from 'multer'
 import type { RunStatusDto, WorkbenchStatusDto } from '@atelier/shared'
 import { detectImageType } from './image-upload.js'
+import { RunSyncService } from './run-sync.service.js'
 import { WorkbenchService } from './workbench.service.js'
 
 const MIME_BY_EXT: Record<string, string> = {
@@ -40,7 +41,10 @@ const MIME_BY_EXT: Record<string, string> = {
 
 @Controller('api')
 export class MediaController {
-  constructor(@Inject(WorkbenchService) private readonly workbench: WorkbenchService) {}
+  constructor(
+    @Inject(WorkbenchService) private readonly workbench: WorkbenchService,
+    @Inject(RunSyncService) private readonly runSync: RunSyncService,
+  ) {}
 
   @Get('workbench/status')
   async status(): Promise<WorkbenchStatusDto> {
@@ -50,6 +54,13 @@ export class MediaController {
   @Get('runs/:promptId/status')
   async runStatus(@Param('promptId') promptId: string): Promise<RunStatusDto> {
     const status = await this.workbench.getRunStatus(promptId)
+    if (!status) throw new NotFoundException(`找不到运行记录：${promptId}`)
+    return status
+  }
+
+  @Post('runs/:promptId/recheck')
+  async recheckRun(@Param('promptId') promptId: string): Promise<RunStatusDto> {
+    const status = await this.runSync.recheckRun(promptId)
     if (!status) throw new NotFoundException(`找不到运行记录：${promptId}`)
     return status
   }
