@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Check, Database, Loader2, RefreshCw, X } from 'lucide-react'
-import type { LlmProviderId, ModelInfo, PublicSettings, ToolsetMode } from '@atelier/shared'
+import type { LlmProviderId, ModelInfo, PublicSettings } from '@atelier/shared'
 import { api } from '../../api/client.js'
 
 interface SettingsModalProps {
@@ -23,7 +23,6 @@ function normalizedUrl(raw: string): string {
 export function SettingsModal({ settings, onClose, onSaved }: SettingsModalProps) {
   const [provider, setProvider] = useState<LlmProviderId>(settings.defaultProvider)
   const [defaultModel, setDefaultModel] = useState(settings.defaultModel)
-  const [defaultToolset, setDefaultToolset] = useState<ToolsetMode>(settings.defaultToolset)
 
   const [urls, setUrls] = useState<Record<LlmProviderId, string>>({
     deepseek: settings.providers.deepseek.baseUrl ?? 'https://api.deepseek.com',
@@ -115,7 +114,6 @@ export function SettingsModal({ settings, onClose, onSaved }: SettingsModalProps
       const updated = await api.updateSettings({
         defaultProvider: provider,
         defaultModel: defaultModel.trim() || (provider === 'gemini' ? 'gemini-carbon' : 'deepseek-chat'),
-        defaultToolset,
         ...(urls.deepseek.trim() ? { deepseekBaseUrl: urls.deepseek.trim() } : {}),
         ...(keys.deepseek.trim() ? { deepseekApiKey: keys.deepseek.trim() } : {}),
         ...(urls.gemini.trim() ? { geminiBaseUrl: urls.gemini.trim() } : {}),
@@ -184,35 +182,20 @@ export function SettingsModal({ settings, onClose, onSaved }: SettingsModalProps
 
         <div className="space-y-3 text-xs">
           {/* 协议切换 */}
-          <div className="grid grid-cols-2 gap-3">
-            <label className="space-y-1">
-              <span className="text-[var(--at-ink-secondary)]">接口协议</span>
-              <select
-                value={provider}
-                onChange={e => {
-                  setProvider(e.target.value as LlmProviderId)
-                  setFetchHint(null)
-                }}
-                className="w-full rounded-lg border border-[var(--at-border-strong)] bg-[var(--at-elevated)] px-2.5 py-2 text-[var(--at-ink)] outline-none focus:border-[var(--at-accent)]"
-              >
-                <option value="deepseek">OpenAI 兼容（DeepSeek / 中转）</option>
-                <option value="gemini">Gemini 原生接口</option>
-              </select>
-            </label>
-
-            <label className="space-y-1">
-              <span className="text-[var(--at-ink-secondary)]">默认工具集档位</span>
-              <select
-                value={defaultToolset}
-                onChange={e => setDefaultToolset(e.target.value as ToolsetMode)}
-                className="w-full rounded-lg border border-[var(--at-border-strong)] bg-[var(--at-elevated)] px-2.5 py-2 text-[var(--at-ink)] outline-none focus:border-[var(--at-accent)]"
-              >
-                <option value="lite">lite（5 核心工具）</option>
-                <option value="core">core（8 工程工具）</option>
-                <option value="full">full（15 全量工具）</option>
-              </select>
-            </label>
-          </div>
+          <label className="block space-y-1">
+            <span className="text-[var(--at-ink-secondary)]">接口协议</span>
+            <select
+              value={provider}
+              onChange={e => {
+                setProvider(e.target.value as LlmProviderId)
+                setFetchHint(null)
+              }}
+              className="w-full rounded-lg border border-[var(--at-border-strong)] bg-[var(--at-elevated)] px-2.5 py-2 text-[var(--at-ink)] outline-none focus:border-[var(--at-accent)]"
+            >
+              <option value="deepseek">OpenAI 兼容（DeepSeek / 中转）</option>
+              <option value="gemini">Gemini 原生接口</option>
+            </select>
+          </label>
 
           {/* Base URL */}
           <label className="block space-y-1">
