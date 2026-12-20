@@ -85,4 +85,40 @@ describe('SettingsModal Embedding tab', () => {
     })
     expect(onSaved).toHaveBeenCalledTimes(1)
   })
+
+  it('does not auto-discover LLM models when opened on embedding tab, blocks orphan key, and preserves hfMirror', async () => {
+    const discoverSpy = vi.spyOn(api, 'discoverModels').mockResolvedValue({ ok: true, models: [] })
+    const updateSpy = vi.spyOn(api, 'updateSettings').mockResolvedValue(SETTINGS_WITH_EMB)
+
+    render(
+      <SettingsModal
+        settings={SETTINGS_WITH_EMB}
+        initialTab="embedding"
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+      />,
+    )
+
+    // Wait past the 550ms debounce — discoverModels must NOT be called on embedding tab
+    await new Promise(resolve => setTimeout(resolve, 620))
+    expect(discoverSpy).not.toHaveBeenCalled()
+
+    const saveBtn = screen.getByRole('button', { name: /保存设置/ })
+    // Clearing Base URL while key is saved must disable Save
+    fireEvent.change(screen.getByLabelText('Embedding Base URL'), { target: { value: '' } })
+    expect(saveBtn).toBeDisabled()
+
+    // Checking clearApiKey re-enables Save and sends both apiKey: null and baseUrl: null without touching hfMirror
+    fireEvent.click(screen.getByRole('checkbox'))
+    expect(saveBtn).not.toBeDisabled()
+    fireEvent.click(saveBtn)
+
+    await waitFor(() => {
+      expect(updateSpy).toHaveBeenCalledTimes(1)
+    })
+    const sent = updateSpy.mock.calls[0]?.[0]
+    expect(sent?.embedding?.apiKey).toBeNull()
+    expect(sent?.embedding?.baseUrl).toBeNull()
+    expect('hfMirror' in (sent?.embedding ?? {})).toBe(false)
+  })
 })

@@ -367,6 +367,9 @@ export class SettingsService implements OnModuleInit {
     if (hasNewKey && typeof normalizedUrl !== 'string') {
       throw new BadRequestException('Embedding 保存 API Key 时必须同时提交 Base URL')
     }
+    if (normalizedUrl === null && current.apiKey !== '' && !clearingKey) {
+      throw new BadRequestException('Embedding 清空 Base URL 时必须同时清除 API Key')
+    }
     if (typeof normalizedUrl === 'string') {
       let currentNormalized = ''
       try {

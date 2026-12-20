@@ -49,7 +49,9 @@ export function isEmbeddingFreshKeyRequired(
   const savedUrl = normUrl(saved?.baseUrl ?? '')
   // 1) Saving a new key requires baseUrl in the same request
   if (hasNewKey && urlTrimmed === '') return true
-  // 2) Changing baseUrl when a key already exists requires a new key or explicit clear
+  // 2) Clearing baseUrl while a key is stored is disallowed unless explicitly clearing the key
+  if (saved?.hasApiKey && urlTrimmed === '' && !draft.clearApiKey) return true
+  // 3) Changing baseUrl when a key already exists requires a new key or explicit clear
   if (saved?.hasApiKey && urlTrimmed !== '' && urlTrimmed !== savedUrl && !hasNewKey && !draft.clearApiKey) {
     return true
   }
@@ -64,7 +66,9 @@ export function buildEmbeddingUpdatePayload(
     provider: draft.provider,
     model: draft.model.trim(),
     dtype: draft.dtype,
-    hfMirror: draft.hfMirror.trim() ? draft.hfMirror.trim() : null,
+    ...(draft.provider === 'local-onnx'
+      ? { hfMirror: draft.hfMirror.trim() ? draft.hfMirror.trim() : null }
+      : {}),
   }
 
   if (draft.provider === 'openai-compat') {
@@ -74,6 +78,7 @@ export function buildEmbeddingUpdatePayload(
     if (draft.clearApiKey) {
       payload.apiKey = null
       if (trimmedUrl) payload.baseUrl = trimmedUrl
+      else if (savedUrl) payload.baseUrl = null
     } else if (trimmedKey) {
       payload.baseUrl = trimmedUrl
       payload.apiKey = trimmedKey
@@ -110,9 +115,12 @@ export function EmbeddingSettingsTab({ draft, saved, dirty, onChange }: Embeddin
           value={draft.provider}
           onChange={e => {
             const nextProvider = e.target.value as EmbeddingProviderKind
+            const nextModel = nextProvider === saved?.provider && saved.model
+              ? saved.model
+              : defaultModelForProvider(nextProvider)
             patch({
               provider: nextProvider,
-              model: defaultModelForProvider(nextProvider),
+              model: nextModel,
               clearApiKey: false,
             })
           }}

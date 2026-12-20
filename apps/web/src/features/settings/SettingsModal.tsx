@@ -123,9 +123,9 @@ export function SettingsModal({ settings, initialTab = 'llm', onClose, onSaved }
     [settings.providers],
   )
 
-  // 填写 / 修改 URL 或 API Key 后防抖自动拉取模型列表
+  // 填写 / 修改 URL 或 API Key 后防抖自动拉取模型列表（仅在模型与对话 Tab 激活时运行）
   useEffect(() => {
-    if (!hasUsableKey || !activeUrl.trim()) {
+    if (activeTab !== 'llm' || !hasUsableKey || !activeUrl.trim()) {
       discoverAbortRef.current?.abort()
       discoverSeqRef.current += 1
       setFetching(false)
@@ -138,7 +138,7 @@ export function SettingsModal({ settings, initialTab = 'llm', onClose, onSaved }
       clearTimeout(timer)
       discoverAbortRef.current?.abort()
     }
-  }, [provider, activeUrl, activeKeyDraft, hasUsableKey, runDiscover])
+  }, [activeTab, provider, activeUrl, activeKeyDraft, hasUsableKey, runDiscover])
 
   const applyPreset = (preset: (typeof PRESETS)[number]): void => {
     setProvider(preset.provider)

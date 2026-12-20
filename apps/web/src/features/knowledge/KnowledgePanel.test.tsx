@@ -123,7 +123,10 @@ describe('KnowledgePanel', () => {
     fireEvent.change(screen.getByLabelText('知识库检索关键词'), { target: { value: '赛博雨夜' } })
     fireEvent.click(screen.getByRole('button', { name: '检索' }))
     await screen.findByText('赛博雨夜工作流')
-    expect(searchSpy).toHaveBeenCalledWith(expect.objectContaining({ query: '赛博雨夜', mode: 'hybrid' }))
+    expect(searchSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ query: '赛博雨夜', mode: 'hybrid' }),
+      expect.anything(),
+    )
 
     fireEvent.click(screen.getByRole('button', { name: /填入对话/ }))
     expect(onUseWorkflow).toHaveBeenCalledWith('cyber-t2i')
@@ -170,5 +173,87 @@ describe('KnowledgePanel', () => {
 
     await new Promise(resolve => setTimeout(resolve, 30))
     expect(getStatusSpy).not.toHaveBeenCalled()
+  })
+
+  it('guards against stale slow search results and auto re-searches when filter pills change', async () => {
+    vi.spyOn(api, 'getRagStatus').mockResolvedValue(makeStatus())
+
+    let resolveSlow!: (val: RagSearchResponse) => void
+    const slowPromise = new Promise<RagSearchResponse>(r => {
+      resolveSlow = r
+    })
+
+    const searchSpy = vi.spyOn(api, 'searchRag').mockImplementation(req => {
+      if (req.query === '慢查询') return slowPromise
+      return Promise.resolve({
+        modeUsed: req.mode ?? 'hybrid',
+        embeddingModel: 'mock',
+        tookMs: 5,
+        hits: [
+          {
+            id: `workflow:${req.sources?.[0] ?? 'all'}`,
+            sourceType: 'workflow',
+            sourceId: req.sources?.[0] ?? 'all',
+            pack: null,
+            title: req.sources?.includes('workflow') ? '仅工作流命中' : '快查询命中',
+            snippet: 'ok',
+            score: 0.03,
+            matchedBy: 'hybrid',
+            metadata: { workflowId: 'wf-fast' },
+          },
+        ],
+      })
+    })
+
+    render(
+      <KnowledgePanel
+        active
+        expanded={false}
+        onToggleExpand={vi.fn()}
+        onOpenEmbeddingSettings={vi.fn()}
+        onUseWorkflow={vi.fn()}
+        onOpenAssetById={vi.fn()}
+        onOpenMaterialByRef={vi.fn()}
+      />,
+    )
+    await screen.findByText('本地 ONNX')
+
+    // Start slow search A, then immediately submit fast search B
+    const input = screen.getByLabelText('知识库检索关键词')
+    fireEvent.change(input, { target: { value: '慢查询' } })
+    fireEvent.submit(input.closest('form')!)
+
+    fireEvent.change(input, { target: { value: '快查询' } })
+    fireEvent.submit(input.closest('form')!)
+    await screen.findByText('快查询命中')
+
+    // Now resolve stale slow search A — must NOT overwrite B's results
+    resolveSlow({
+      modeUsed: 'hybrid',
+      embeddingModel: 'mock',
+      tookMs: 200,
+      hits: [{
+        id: 'workflow:stale',
+        sourceType: 'workflow',
+        sourceId: 'stale',
+        pack: null,
+        title: '过期慢查询结果',
+        snippet: 'stale',
+        score: 0.01,
+        matchedBy: 'hybrid',
+        metadata: {},
+      }],
+    })
+    await new Promise(resolve => setTimeout(resolve, 25))
+    expect(screen.getByText('快查询命中')).toBeInTheDocument()
+    expect(screen.queryByText('过期慢查询结果')).not.toBeInTheDocument()
+
+    // Clicking a source filter pill auto re-triggers search with sources: ['workflow']
+    fireEvent.click(screen.getByRole('button', { name: '工作流' }))
+    await screen.findByText('仅工作流命中')
+    expect(searchSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ query: '快查询', sources: ['workflow'] }),
+      expect.anything(),
+    )
   })
 })

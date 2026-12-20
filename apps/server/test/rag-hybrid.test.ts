@@ -502,6 +502,16 @@ test('8: P0 security — embeddingBaseUrl + embeddingApiKey paired binding invar
     await settings.update({ embedding: { apiKey: '' } })
     const kept = await settings.resolveEmbedding()
     assert.equal(kept.apiKey, 'sk-keep-me')
+
+    // Clearing baseUrl without also clearing apiKey must be rejected (no orphaned key)
+    await assert.rejects(
+      () => settings.update({ embedding: { baseUrl: null } }),
+      /API Key/,
+    )
+    await settings.update({ embedding: { baseUrl: null, apiKey: null } })
+    const cleared = await settings.resolveEmbedding()
+    assert.equal(cleared.baseUrl, '')
+    assert.equal(cleared.apiKey, '')
   } finally {
     if (prevEnvKey === undefined) delete process.env.ATELIER_EMBEDDING_API_KEY
     else process.env.ATELIER_EMBEDDING_API_KEY = prevEnvKey

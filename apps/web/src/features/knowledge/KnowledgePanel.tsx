@@ -101,6 +101,9 @@ export function KnowledgePanel({
   const [result, setResult] = useState<RagSearchResponse | null>(null)
 
   const abortRef = useRef<AbortController | null>(null)
+  const statusSeqRef = useRef(0)
+  const searchAbortRef = useRef<AbortController | null>(null)
+  const searchSeqRef = useRef(0)
   const mountedRef = useRef(true)
 
   useEffect(() => {
@@ -108,24 +111,26 @@ export function KnowledgePanel({
     return () => {
       mountedRef.current = false
       abortRef.current?.abort()
+      searchAbortRef.current?.abort()
     }
   }, [])
 
   const fetchStatus = useCallback(async (silent = false): Promise<void> => {
     abortRef.current?.abort()
+    const seq = ++statusSeqRef.current
     const ac = new AbortController()
     abortRef.current = ac
     if (!silent) setStatusLoading(true)
     try {
       const next = await api.getRagStatus(ac.signal)
-      if (!mountedRef.current || ac.signal.aborted) return
+      if (!mountedRef.current || ac.signal.aborted || seq !== statusSeqRef.current) return
       setStatus(next)
       setStatusError('')
     } catch (err) {
-      if (!mountedRef.current || ac.signal.aborted) return
+      if (!mountedRef.current || ac.signal.aborted || seq !== statusSeqRef.current) return
       setStatusError(err instanceof Error ? err.message : String(err))
     } finally {
-      if (mountedRef.current && !silent) setStatusLoading(false)
+      if (mountedRef.current && !silent && seq === statusSeqRef.current) setStatusLoading(false)
     }
   }, [])
 
@@ -173,6 +178,7 @@ export function KnowledgePanel({
       const progress = await api.cancelRagSync()
       if (!mountedRef.current) return
       setStatus(prev => (prev ? { ...prev, sync: progress } : prev))
+      await fetchStatus(true)
     } catch (err) {
       if (!mountedRef.current) return
       setStatusError(err instanceof Error ? err.message : String(err))
@@ -181,28 +187,55 @@ export function KnowledgePanel({
     }
   }
 
-  const runSearch = async (e?: React.FormEvent): Promise<void> => {
-    e?.preventDefault()
-    const trimmed = query.trim()
+  const executeSearch = useCallback(async (params: {
+    query: string
+    mode: RagSearchMode
+    sourceFilter: '' | RagSourceType
+    starredOnly: boolean
+  }): Promise<void> => {
+    const trimmed = params.query.trim()
     if (!trimmed) return
+    searchAbortRef.current?.abort()
+    const seq = ++searchSeqRef.current
+    const ac = new AbortController()
+    searchAbortRef.current = ac
     setSearching(true)
     setSearchError('')
     try {
-      const res = await api.searchRag({
-        query: trimmed,
-        mode,
-        ...(sourceFilter ? { sources: [sourceFilter] } : {}),
-        ...(starredOnly && (sourceFilter === '' || sourceFilter === 'asset_recipe') ? { starredOnly: true } : {}),
-        limit: 12,
-      })
-      if (!mountedRef.current) return
+      const res = await api.searchRag(
+        {
+          query: trimmed,
+          mode: params.mode,
+          ...(params.sourceFilter ? { sources: [params.sourceFilter] } : {}),
+          ...(params.starredOnly && (params.sourceFilter === '' || params.sourceFilter === 'asset_recipe')
+            ? { starredOnly: true }
+            : {}),
+          limit: 12,
+        },
+        ac.signal,
+      )
+      if (!mountedRef.current || ac.signal.aborted || seq !== searchSeqRef.current) return
       setResult(res)
     } catch (err) {
-      if (!mountedRef.current) return
+      if (!mountedRef.current || ac.signal.aborted || seq !== searchSeqRef.current) return
       setSearchError(err instanceof Error ? err.message : String(err))
     } finally {
-      if (mountedRef.current) setSearching(false)
+      if (mountedRef.current && seq === searchSeqRef.current) setSearching(false)
     }
+  }, [])
+
+  const runSearch = async (e?: React.FormEvent): Promise<void> => {
+    e?.preventDefault()
+    await executeSearch({ query, mode, sourceFilter, starredOnly })
+  }
+
+  const clearSearch = (): void => {
+    searchAbortRef.current?.abort()
+    searchSeqRef.current += 1
+    setSearching(false)
+    setQuery('')
+    setResult(null)
+    setSearchError('')
   }
 
   const triggerHitAction = (hit: RagSearchHit): void => {
@@ -252,11 +285,7 @@ export function KnowledgePanel({
                 <button
                   type="button"
                   aria-label="清空检索词"
-                  onClick={() => {
-                    setQuery('')
-                    setResult(null)
-                    setSearchError('')
-                  }}
+                  onClick={clearSearch}
                   className="absolute top-1/2 right-1.5 -translate-y-1/2 rounded p-0.5 text-[var(--at-ink-muted)] hover:text-[var(--at-ink)]"
                 >
                   <X className="h-3 w-3" />
@@ -276,7 +305,13 @@ export function KnowledgePanel({
             <select
               aria-label="检索模式"
               value={mode}
-              onChange={e => setMode(e.target.value as RagSearchMode)}
+              onChange={e => {
+                const nextMode = e.target.value as RagSearchMode
+                setMode(nextMode)
+                if (result !== null && query.trim()) {
+                  void executeSearch({ query, mode: nextMode, sourceFilter, starredOnly })
+                }
+              }}
               className="rounded-md border border-[var(--at-border)] bg-[var(--at-elevated)] px-1.5 py-0.5 text-[11px] text-[var(--at-ink-secondary)] outline-none focus:border-[var(--at-accent)]"
             >
               <option value="hybrid">混合 RRF</option>
@@ -289,7 +324,12 @@ export function KnowledgePanel({
                 <button
                   key={opt.id || 'all'}
                   type="button"
-                  onClick={() => setSourceFilter(opt.id)}
+                  onClick={() => {
+                    setSourceFilter(opt.id)
+                    if (result !== null && query.trim()) {
+                      void executeSearch({ query, mode, sourceFilter: opt.id, starredOnly })
+                    }
+                  }}
                   className={`rounded-md border px-2 py-0.5 text-[11px] transition ${
                     selected
                       ? 'border-[var(--at-accent-border)] bg-[var(--at-accent-soft)] text-[var(--at-accent)]'
@@ -303,7 +343,13 @@ export function KnowledgePanel({
             {(sourceFilter === '' || sourceFilter === 'asset_recipe') && (
               <button
                 type="button"
-                onClick={() => setStarredOnly(v => !v)}
+                onClick={() => {
+                  const nextStar = !starredOnly
+                  setStarredOnly(nextStar)
+                  if (result !== null && query.trim()) {
+                    void executeSearch({ query, mode, sourceFilter, starredOnly: nextStar })
+                  }
+                }}
                 className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] transition ${
                   starredOnly
                     ? 'border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-300'
