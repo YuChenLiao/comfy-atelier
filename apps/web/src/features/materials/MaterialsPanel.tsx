@@ -254,7 +254,7 @@ export function MaterialsPanel({
           </div>
         ) : (
           <>
-            <div className={`grid gap-2.5 ${expanded ? 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5' : 'grid-cols-2'}`}>
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(148px,1fr))] gap-2.5">
               {items.map(item => (
                 <MaterialCard
                   key={item.ref}

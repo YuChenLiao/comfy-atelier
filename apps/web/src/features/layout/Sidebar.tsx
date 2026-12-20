@@ -1,5 +1,6 @@
 import { Plus, Trash2, Settings, Sparkles, MessageSquare } from 'lucide-react'
 import type { ConversationDto } from '@atelier/shared'
+import { useResizableWidth } from './useResizableWidth.js'
 
 interface SidebarProps {
   conversations: ConversationDto[]
@@ -22,8 +23,20 @@ export function Sidebar({
   onDelete,
   onOpenSettings,
 }: SidebarProps) {
+  const { width, isResizing, handleProps } = useResizableWidth({
+    storageKey: 'atelier-left-sidebar-width',
+    defaultWidth: 256,
+    minWidth: 200,
+    maxWidth: 420,
+    minRemainingWidth: 520,
+    edge: 'right',
+  })
+
   return (
-    <aside className="flex h-full w-64 shrink-0 flex-col border-r border-[var(--at-border)] bg-[var(--at-sidebar)]">
+    <aside
+      style={{ width }}
+      className="relative flex h-full shrink-0 flex-col border-r border-[var(--at-border)] bg-[var(--at-sidebar)]"
+    >
       <div className="flex items-center gap-2.5 px-4 py-4">
         <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--at-accent)] text-[var(--at-accent-fg)] shadow-xs">
           <Sparkles className="h-4 w-4" />
@@ -110,6 +123,22 @@ export function Sidebar({
           <Settings className="h-3.5 w-3.5 text-[var(--at-ink-muted)]" />
           模型与环境设置
         </button>
+      </div>
+
+      {/* 右侧拖拽调宽手柄（双击恢复默认宽度） */}
+      <div
+        {...handleProps}
+        aria-label="调整左侧会话栏宽度"
+        title="拖拽调整宽度（双击恢复默认）"
+        className="group absolute inset-y-0 -right-1 z-20 w-2 cursor-col-resize touch-none select-none outline-none"
+      >
+        <div
+          className={`mx-auto h-full w-0.5 transition-colors ${
+            isResizing
+              ? 'bg-[var(--at-accent)]'
+              : 'bg-transparent group-hover:bg-[var(--at-accent)]/70 group-focus-visible:bg-[var(--at-accent)]'
+          }`}
+        />
       </div>
     </aside>
   )

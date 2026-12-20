@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { FolderKanban, Images, PanelRightClose, Workflow } from 'lucide-react'
 import type { WorkbenchStatusDto } from '@atelier/shared'
+import { useResizableWidth } from './useResizableWidth.js'
 
 export type RightPanelTab = 'gallery' | 'materials' | 'workflows'
 
@@ -54,15 +55,43 @@ export function RightPanelSlot({
 
   const isWide = expanded && (tab === 'gallery' || tab === 'materials')
 
+  const { width, isResizing, handleProps } = useResizableWidth({
+    storageKey: 'atelier-right-panel-width',
+    defaultWidth: 352,
+    minWidth: 280,
+    maxWidth: 960,
+    minRemainingWidth: 520,
+    edge: 'left',
+    disabled: isWide,
+  })
+
   return (
     <aside
       aria-label="右侧画室工作台槽位"
+      style={isWide ? undefined : { width }}
       className={
         isWide
           ? 'fixed inset-y-0 right-0 z-40 flex h-full w-[min(92vw,1160px)] flex-col border-l border-[var(--at-border-strong)] bg-[var(--at-sidebar)] shadow-2xl'
-          : 'flex h-full w-88 shrink-0 flex-col border-l border-[var(--at-border)] bg-[var(--at-sidebar)]'
+          : 'relative flex h-full shrink-0 flex-col border-l border-[var(--at-border)] bg-[var(--at-sidebar)]'
       }
     >
+      {/* 左侧拖拽调宽手柄（非全宽展开模式下生效，双击恢复默认宽度） */}
+      {!isWide && (
+        <div
+          {...handleProps}
+          aria-label="调整右侧工作台宽度"
+          title="拖拽调整宽度（双击恢复默认）"
+          className="group absolute inset-y-0 -left-1 z-20 w-2 cursor-col-resize touch-none select-none outline-none"
+        >
+          <div
+            className={`mx-auto h-full w-0.5 transition-colors ${
+              isResizing
+                ? 'bg-[var(--at-accent)]'
+                : 'bg-transparent group-hover:bg-[var(--at-accent)]/70 group-focus-visible:bg-[var(--at-accent)]'
+            }`}
+          />
+        </div>
+      )}
       <div className="flex h-13 shrink-0 items-center justify-between border-b border-[var(--at-border)] px-3.5">
         <div className="flex items-center gap-2">
           <span className="text-xs font-semibold text-[var(--at-ink)]">画室工作台</span>

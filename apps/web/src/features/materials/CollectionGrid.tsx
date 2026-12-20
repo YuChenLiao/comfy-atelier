@@ -28,7 +28,7 @@ export function CollectionGrid({
   }
 
   return (
-    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+    <div className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-2.5">
       {items.map(col => {
         const isPersonal = col.packId === 'personal'
         return (
