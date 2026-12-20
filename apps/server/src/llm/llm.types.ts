@@ -15,6 +15,9 @@ export type LlmStreamChunk =
       name: string
       args: Record<string, unknown>
       thoughtSignature?: string
+      /** Set when upstream emitted malformed or non-object JSON arguments. */
+      parseError?: string
+      rawArguments?: string
     }
   | {
       type: 'reasoning_signature'

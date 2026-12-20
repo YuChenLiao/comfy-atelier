@@ -47,8 +47,12 @@ export const api = {
 
   listModels: (provider?: LlmProviderId) =>
     requestJson<{ models: ModelInfo[] }>(provider ? `/api/models?provider=${provider}` : '/api/models'),
-  discoverModels: (input: DiscoverModelsInput) =>
-    requestJson<DiscoverModelsResult>('/api/models/discover', { method: 'POST', body: JSON.stringify(input) }),
+  discoverModels: (input: DiscoverModelsInput, signal?: AbortSignal) =>
+    requestJson<DiscoverModelsResult>('/api/models/discover', {
+      method: 'POST',
+      body: JSON.stringify(input),
+      ...(signal ? { signal } : {}),
+    }),
 
   getWorkbenchStatus: () => requestJson<WorkbenchStatusDto>('/api/workbench/status'),
 

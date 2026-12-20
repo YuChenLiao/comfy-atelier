@@ -184,8 +184,10 @@ export class GeminiAdapter implements LlmAdapter {
       if (!Array.isArray(parts)) continue
       for (const rawPart of parts) {
         const part = rawPart as Part & { thought?: boolean; thoughtSignature?: string }
-        if (part.thought === true && typeof part.text === 'string' && part.text !== '') {
-          yield { type: 'reasoning_delta', delta: part.text }
+        if (part.thought === true) {
+          if (typeof part.text === 'string' && part.text !== '') {
+            yield { type: 'reasoning_delta', delta: part.text }
+          }
           if (part.thoughtSignature) {
             yield { type: 'reasoning_signature', thoughtSignature: part.thoughtSignature }
           }

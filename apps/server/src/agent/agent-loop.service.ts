@@ -194,13 +194,14 @@ export class AgentLoopService {
 
         const assistantId = step === 0 ? placeholderAssistantId : crypto.randomUUID()
         let textAcc = ''
-        let reasoningAcc = ''
-        let reasoningSig: string | undefined
+        const reasoningSegments: Array<{ text: string; thoughtSignature?: string }> = []
         const pendingCalls: Array<{
           callId: string
           name: string
           args: Record<string, unknown>
           thoughtSignature?: string
+          parseError?: string
+          rawArguments?: string
         }> = []
         let usage: { promptTokens?: number; completionTokens?: number; totalTokens?: number } | undefined
 
@@ -213,10 +214,20 @@ export class AgentLoopService {
         })) {
           if (signal.aborted) break
           if (chunk.type === 'reasoning_delta') {
-            reasoningAcc += chunk.delta
+            const last = reasoningSegments[reasoningSegments.length - 1]
+            if (last && last.thoughtSignature === undefined) {
+              last.text += chunk.delta
+            } else {
+              reasoningSegments.push({ text: chunk.delta })
+            }
             emit({ type: 'reasoning_delta', messageId: assistantId, delta: chunk.delta })
           } else if (chunk.type === 'reasoning_signature') {
-            reasoningSig = chunk.thoughtSignature
+            const last = reasoningSegments[reasoningSegments.length - 1]
+            if (last && last.thoughtSignature === undefined) {
+              last.thoughtSignature = chunk.thoughtSignature
+            } else {
+              reasoningSegments.push({ text: '', thoughtSignature: chunk.thoughtSignature })
+            }
           } else if (chunk.type === 'text_delta') {
             textAcc += chunk.delta
             emit({ type: 'text_delta', messageId: assistantId, delta: chunk.delta })
@@ -226,6 +237,7 @@ export class AgentLoopService {
               name: chunk.name,
               args: chunk.args,
               ...(chunk.thoughtSignature ? { thoughtSignature: chunk.thoughtSignature } : {}),
+              ...(chunk.parseError ? { parseError: chunk.parseError, rawArguments: chunk.rawArguments } : {}),
             })
           } else if (chunk.type === 'usage') {
             usage = {
@@ -236,14 +248,16 @@ export class AgentLoopService {
           }
         }
 
-        // 组装并落库 assistant 消息
+        // 组装并落库 assistant 消息（逐 Part 保留每个 reasoning 段的 thoughtSignature）
         const assistantParts: MessagePart[] = []
-        if (reasoningAcc !== '') {
-          assistantParts.push({
-            type: 'reasoning',
-            text: reasoningAcc,
-            ...(reasoningSig ? { thoughtSignature: reasoningSig } : {}),
-          })
+        for (const seg of reasoningSegments) {
+          if (seg.text !== '' || seg.thoughtSignature) {
+            assistantParts.push({
+              type: 'reasoning',
+              text: seg.text,
+              ...(seg.thoughtSignature ? { thoughtSignature: seg.thoughtSignature } : {}),
+            })
+          }
         }
         if (textAcc !== '') assistantParts.push({ type: 'text', text: textAcc })
         for (const call of pendingCalls) {
@@ -287,7 +301,15 @@ export class AgentLoopService {
           const spec = toolSession.resolveToolForExecution(call.name)
           let result: unknown
           let isError = false
-          if (!spec) {
+          if (call.parseError) {
+            isError = true
+            result = {
+              ok: false,
+              code: 'invalid_tool_arguments',
+              message: `工具参数 JSON 解析失败：${call.parseError}。请修正为合法 JSON 对象后重试。`,
+              ...(call.rawArguments ? { rawArguments: call.rawArguments.slice(0, 500) } : {}),
+            }
+          } else if (!spec) {
             isError = true
             result = { ok: false, message: `未知工具：${call.name}` }
           } else {

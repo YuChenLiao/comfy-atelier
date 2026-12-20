@@ -253,17 +253,26 @@ export class DeepSeekAdapter implements LlmAdapter {
     for (const acc of [...toolAcc.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => v)) {
       if (!acc.name) continue
       let args: Record<string, unknown> = {}
+      let parseError: string | undefined
       if (acc.args.trim() !== '') {
         try {
           const parsed = JSON.parse(acc.args)
           if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
             args = parsed as Record<string, unknown>
+          } else {
+            parseError = '工具参数顶层必须是 JSON 对象'
           }
-        } catch {
-          args = {}
+        } catch (err) {
+          parseError = err instanceof Error ? err.message : String(err)
         }
       }
-      yield { type: 'tool_call', callId: acc.id, name: acc.name, args }
+      yield {
+        type: 'tool_call',
+        callId: acc.id,
+        name: acc.name,
+        args,
+        ...(parseError ? { parseError, rawArguments: acc.args } : {}),
+      }
     }
   }
 }

@@ -39,11 +39,16 @@ export function SettingsModal({ settings, onClose, onSaved }: SettingsModalProps
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const mountedRef = useRef(true)
+  const discoverSeqRef = useRef(0)
+  const discoverAbortRef = useRef<AbortController | null>(null)
 
   useEffect(() => {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
+      discoverSeqRef.current += 1
+      discoverAbortRef.current?.abort()
+      discoverAbortRef.current = null
     }
   }, [])
 
@@ -56,23 +61,32 @@ export function SettingsModal({ settings, onClose, onSaved }: SettingsModalProps
 
   const runDiscover = useCallback(
     async (targetProvider: LlmProviderId, targetUrl: string, targetKey: string): Promise<void> => {
+      discoverAbortRef.current?.abort()
+      const seq = ++discoverSeqRef.current
       const savedHasKey = settings.providers[targetProvider].hasApiKey
       const savedUrl = settings.providers[targetProvider].baseUrl ?? ''
       const sameAsSavedUrl = normalizedUrl(targetUrl) === normalizedUrl(savedUrl)
       if (!targetKey.trim() && !(savedHasKey && sameAsSavedUrl)) {
+        discoverAbortRef.current = null
+        setFetching(false)
         setFetchedModels([])
         setFetchHint(null)
         return
       }
+      const ac = new AbortController()
+      discoverAbortRef.current = ac
       setFetching(true)
       setFetchHint(null)
       try {
-        const res = await api.discoverModels({
-          provider: targetProvider,
-          baseUrl: targetUrl.trim(),
-          ...(targetKey.trim() ? { apiKey: targetKey.trim() } : {}),
-        })
-        if (!mountedRef.current) return
+        const res = await api.discoverModels(
+          {
+            provider: targetProvider,
+            baseUrl: targetUrl.trim(),
+            ...(targetKey.trim() ? { apiKey: targetKey.trim() } : {}),
+          },
+          ac.signal,
+        )
+        if (!mountedRef.current || ac.signal.aborted || seq !== discoverSeqRef.current) return
         if (res.ok && res.models.length > 0) {
           setFetchedModels(res.models)
           setFetchHint({ ok: true, text: `已拉取 ${res.models.length} 个模型` })
@@ -82,11 +96,13 @@ export function SettingsModal({ settings, onClose, onSaved }: SettingsModalProps
           setFetchHint({ ok: false, text: res.error || '未能拉取到模型' })
         }
       } catch (err) {
-        if (!mountedRef.current) return
+        if (!mountedRef.current || ac.signal.aborted || seq !== discoverSeqRef.current) return
         setFetchedModels([])
         setFetchHint({ ok: false, text: err instanceof Error ? err.message : String(err) })
       } finally {
-        if (mountedRef.current) setFetching(false)
+        if (mountedRef.current && seq === discoverSeqRef.current) {
+          setFetching(false)
+        }
       }
     },
     [settings.providers],
@@ -94,11 +110,19 @@ export function SettingsModal({ settings, onClose, onSaved }: SettingsModalProps
 
   // 填写 / 修改 URL 或 API Key 后防抖自动拉取模型列表
   useEffect(() => {
-    if (!hasUsableKey || !activeUrl.trim()) return
+    if (!hasUsableKey || !activeUrl.trim()) {
+      discoverAbortRef.current?.abort()
+      discoverSeqRef.current += 1
+      setFetching(false)
+      return
+    }
     const timer = setTimeout(() => {
       void runDiscover(provider, activeUrl, activeKeyDraft)
     }, 550)
-    return () => clearTimeout(timer)
+    return () => {
+      clearTimeout(timer)
+      discoverAbortRef.current?.abort()
+    }
   }, [provider, activeUrl, activeKeyDraft, hasUsableKey, runDiscover])
 
   const applyPreset = (preset: (typeof PRESETS)[number]): void => {
