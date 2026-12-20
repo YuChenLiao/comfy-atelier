@@ -190,3 +190,50 @@ test('DeepSeek omits reasoning_content from completed prior turns while keeping 
   assert.equal(oldAssistant?.reasoning_content, undefined)
   assert.equal(activeAssistant?.reasoning_content, 'active thought')
 })
+
+test('buildDeepSeekMessages strips image_url for compactedMessageIds while keeping recent user images', () => {
+  const inlineImageMap = new Map([
+    ['/tmp/old.png', { mimeType: 'image/webp', data: 'T0xE' }],
+    ['/tmp/new.png', { mimeType: 'image/webp', data: 'TkVX' }],
+  ])
+  const history = [
+    {
+      id: 'u-old',
+      conversationId: 'c1',
+      role: 'user' as const,
+      createdAt: CREATED,
+      parts: [
+        { type: 'image' as const, path: '/tmp/old.png', mime: 'image/png', name: 'old.png' },
+        { type: 'text' as const, text: '看旧图' },
+      ],
+    },
+    {
+      id: 'a-old',
+      conversationId: 'c1',
+      role: 'assistant' as const,
+      createdAt: CREATED,
+      parts: [{ type: 'text' as const, text: '收到' }],
+    },
+    {
+      id: 'u-new',
+      conversationId: 'c1',
+      role: 'user' as const,
+      createdAt: CREATED,
+      parts: [
+        { type: 'image' as const, path: '/tmp/new.png', mime: 'image/png', name: 'new.png' },
+        { type: 'text' as const, text: '看新图' },
+      ],
+    },
+  ]
+
+  const ds = buildDeepSeekMessages('sys', history, {
+    inlineImageMap,
+    compactedMessageIds: new Set(['u-old']),
+  })
+  const oldUser = ds[1]
+  const newUser = ds[3]
+  assert.equal(typeof oldUser?.content, 'string')
+  assert.equal(Array.isArray(newUser?.content), true)
+  const parts = newUser!.content as Array<{ type: string; image_url?: { url: string } }>
+  assert.equal(parts.some(p => p.type === 'image_url' && p.image_url?.url.startsWith('data:image/webp;base64,')), true)
+})

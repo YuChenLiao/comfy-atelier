@@ -8,6 +8,7 @@ import { LlmModule } from './llm/llm.module.js'
 import { MaterialsModule } from './materials/materials.module.js'
 import { RagModule } from './rag/rag.module.js'
 import { SettingsModule } from './settings/settings.module.js'
+import { VisionModule } from './vision/vision.module.js'
 import { WorkbenchModule } from './workbench/workbench.module.js'
 import { WorkflowsModule } from './workflows/workflows.module.js'
 
@@ -19,6 +20,7 @@ import { WorkflowsModule } from './workflows/workflows.module.js'
     WorkbenchModule,
     WorkflowsModule,
     AssetsModule,
+    VisionModule,
     MaterialsModule,
     RagModule,
     LlmModule,

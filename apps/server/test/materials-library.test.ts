@@ -353,7 +353,8 @@ test('AgentLoopService resolves MaterialRefPart, injects memory-only Gemini imag
           assert.ok(input.tools.some(t => t.name === 'atelier_inspect_material'))
           sawResolvedImage = Boolean(input.resolvedMaterialImages?.get('personal:oc_1#front'))
           const ds = buildDeepSeekMessages('sys', input.history)
-          assert.match(ds[1]?.content ?? '', /ref=personal:oc_1/)
+          const dsContent = typeof ds[1]?.content === 'string' ? ds[1].content : ''
+          assert.match(dsContent, /ref=personal:oc_1/)
           const gm = buildGeminiContents(input.history, input.resolvedMaterialImages)
           assert.ok(gm[0]?.parts?.some(p => 'inlineData' in p))
           yield { type: 'tool_call', callId: 'm-1', name: 'atelier_inspect_material', args: { ref: 'personal:oc_1', slot: 'front' } }

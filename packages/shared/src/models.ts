@@ -31,6 +31,7 @@ export interface PublicSettings {
   defaultProvider: LlmProviderId
   defaultModel: string
   reactiveFollowup: ReactiveFollowupMode
+  autoCritiqueRetry?: boolean
   providers: Record<LlmProviderId, ProviderStatus>
   database: {
     driver: 'pglite' | 'postgres'
@@ -44,6 +45,7 @@ export interface UpdateSettingsInput {
   defaultProvider?: LlmProviderId
   defaultModel?: string
   reactiveFollowup?: ReactiveFollowupMode
+  autoCritiqueRetry?: boolean
   deepseekApiKey?: string
   deepseekBaseUrl?: string
   geminiApiKey?: string

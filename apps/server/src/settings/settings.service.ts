@@ -31,6 +31,7 @@ export interface ResolvedRuntimeSettings {
   defaultProvider: LlmProviderId
   defaultModel: string
   reactiveFollowup: ReactiveFollowupMode
+  autoCritiqueRetry: boolean
   deepseekApiKey: string
   deepseekBaseUrl: string
   geminiApiKey: string
@@ -150,6 +151,11 @@ export class SettingsService implements OnModuleInit {
     const reactiveFollowup = parseReactiveFollowup(rawFollowup)
     this.cachedReactiveFollowup = reactiveFollowup
 
+    const dbAutoRetry = dbMap.get('autoCritiqueRetry')
+    const autoCritiqueRetry = typeof dbAutoRetry === 'boolean'
+      ? dbAutoRetry
+      : process.env.AUTO_CRITIQUE_RETRY?.trim() === '1'
+
     const defaultModel = str('defaultModel')
       || process.env.DEFAULT_MODEL?.trim()
       || (defaultProvider === 'gemini' ? 'gemini-2.5-flash' : 'deepseek-chat')
@@ -158,6 +164,7 @@ export class SettingsService implements OnModuleInit {
       defaultProvider,
       defaultModel,
       reactiveFollowup,
+      autoCritiqueRetry,
       deepseekApiKey,
       deepseekBaseUrl,
       geminiApiKey,
@@ -248,6 +255,7 @@ export class SettingsService implements OnModuleInit {
       defaultProvider: resolved.defaultProvider,
       defaultModel: resolved.defaultModel,
       reactiveFollowup: resolved.reactiveFollowup,
+      autoCritiqueRetry: resolved.autoCritiqueRetry,
       providers: {
         deepseek: dsStatus,
         gemini: gmStatus,
@@ -319,6 +327,9 @@ export class SettingsService implements OnModuleInit {
     if (input.reactiveFollowup === 'off' || input.reactiveFollowup === 'done-only' || input.reactiveFollowup === 'all') {
       await this.upsert('reactiveFollowup', input.reactiveFollowup)
       this.cachedReactiveFollowup = input.reactiveFollowup
+    }
+    if (typeof input.autoCritiqueRetry === 'boolean') {
+      await this.upsert('autoCritiqueRetry', input.autoCritiqueRetry)
     }
     // 空字符串表示保留旧值，只有显式传入非空字符串才更新密钥
     if (typeof input.deepseekApiKey === 'string' && input.deepseekApiKey.trim() !== '') {

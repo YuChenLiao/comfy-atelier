@@ -71,8 +71,9 @@ async function createTestDb(): Promise<{ db: AtelierDb; close: () => Promise<voi
   return { db, close: () => client.close() }
 }
 
-test('REACTIVE_ALLOWED_TOOLS allows read-only atelier_knowledge_search', () => {
+test('REACTIVE_ALLOWED_TOOLS allows read-only atelier_knowledge_search and atelier_critique_image', () => {
   assert.equal(REACTIVE_ALLOWED_TOOLS.has('atelier_knowledge_search'), true)
+  assert.equal(REACTIVE_ALLOWED_TOOLS.has('atelier_critique_image'), true)
 })
 
 test('buildDeepSeekMessages and buildGeminiContents map NoticePart and merge adjacent user turns', () => {
@@ -117,12 +118,14 @@ test('buildDeepSeekMessages and buildGeminiContents map NoticePart and merge adj
   const ds = buildDeepSeekMessages('sys', history)
   assert.equal(ds[0]?.role, 'system')
   assert.equal(ds[1]?.role, 'user')
-  assert.match(ds[1]?.content ?? '', /画一只猫/)
-  assert.match(ds[1]?.content ?? '', /\[后台任务通知\]\n工作流 flux 出图完成/)
+  assert.equal(typeof ds[1]?.content, 'string')
+  assert.match(ds[1]!.content as string, /画一只猫/)
+  assert.match(ds[1]!.content as string, /\[后台任务通知\]\n工作流 flux 出图完成/)
   assert.equal(ds[2]?.role, 'assistant')
   assert.equal(ds[3]?.role, 'tool')
   assert.equal(ds[4]?.role, 'user')
-  assert.match(ds[4]?.content ?? '', /第二批出图完成/)
+  assert.equal(typeof ds[4]?.content, 'string')
+  assert.match(ds[4]!.content as string, /第二批出图完成/)
 
   const gm = buildGeminiContents(history)
   // No two consecutive entries in Gemini contents may share role === 'user'

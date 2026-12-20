@@ -35,6 +35,7 @@ export function SettingsModal({ settings, initialTab = 'llm', onClose, onSaved }
   const [provider, setProvider] = useState<LlmProviderId>(settings.defaultProvider)
   const [defaultModel, setDefaultModel] = useState(settings.defaultModel)
   const [reactiveFollowup, setReactiveFollowup] = useState<ReactiveFollowupMode>(settings.reactiveFollowup)
+  const [autoCritiqueRetry, setAutoCritiqueRetry] = useState<boolean>(Boolean(settings.autoCritiqueRetry))
   const [embeddingDraft, setEmbeddingDraft] = useState<EmbeddingDraft>(() => createEmbeddingDraft(settings.embedding))
   const [embeddingDirty, setEmbeddingDirty] = useState(false)
 
@@ -154,6 +155,7 @@ export function SettingsModal({ settings, initialTab = 'llm', onClose, onSaved }
         defaultProvider: provider,
         defaultModel: defaultModel.trim() || (provider === 'gemini' ? 'gemini-carbon' : 'deepseek-chat'),
         reactiveFollowup,
+        autoCritiqueRetry,
         ...(urls.deepseek.trim() ? { deepseekBaseUrl: urls.deepseek.trim() } : {}),
         ...(keys.deepseek.trim() ? { deepseekApiKey: keys.deepseek.trim() } : {}),
         ...(urls.gemini.trim() ? { geminiBaseUrl: urls.gemini.trim() } : {}),
@@ -375,6 +377,30 @@ export function SettingsModal({ settings, initialTab = 'llm', onClose, onSaved }
               <option value="all">成功与失败均自动汇报</option>
               <option value="off">关闭（仅静默更新卡片）</option>
             </select>
+          </label>
+
+          {/* 自动审图微调重试（默认关闭） */}
+          <label
+            className={`flex items-start gap-2 rounded-lg border border-[var(--at-border)] bg-[var(--at-elevated)] px-2.5 py-2 ${
+              reactiveFollowup === 'off' ? 'opacity-55' : 'cursor-pointer'
+            }`}
+          >
+            <input
+              type="checkbox"
+              aria-label="出图异常时自动审图并微调重跑"
+              checked={autoCritiqueRetry}
+              disabled={reactiveFollowup === 'off'}
+              onChange={e => setAutoCritiqueRetry(e.target.checked)}
+              className="mt-0.5 h-3.5 w-3.5 rounded accent-[var(--at-accent)]"
+            />
+            <span className="space-y-0.5">
+              <span className="block font-medium text-[var(--at-ink)]">出图异常时自动审图并微调重跑（最多 2 次）</span>
+              <span className="block text-[10px] text-[var(--at-ink-muted)]">
+                {reactiveFollowup === 'off'
+                  ? '需先开启上方的「后台出图完成后自动汇报」才会生效'
+                  : '仅在审图确认废图或严重崩坏时触发，禁止批量重跑'}
+              </span>
+            </span>
           </label>
         </div>
           </>

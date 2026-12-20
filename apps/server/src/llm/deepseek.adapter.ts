@@ -3,9 +3,13 @@ import type { MessageDto, ModelInfo } from '@atelier/shared'
 import { formatNoticeText } from './llm.types.js'
 import type { LlmAdapter, LlmStreamChunk, LlmTurnInput } from './llm.types.js'
 
+export type OpenAiContentPart =
+  | { type: 'text'; text: string }
+  | { type: 'image_url'; image_url: { url: string } }
+
 interface OpenAiMessage {
   role: 'system' | 'user' | 'assistant' | 'tool'
-  content?: string | null
+  content?: string | OpenAiContentPart[] | null
   reasoning_content?: string
   tool_calls?: Array<{
     id: string
@@ -15,8 +19,38 @@ interface OpenAiMessage {
   tool_call_id?: string
 }
 
-export function buildDeepSeekMessages(systemPrompt: string, history: MessageDto[]): OpenAiMessage[] {
+export interface DeepSeekBuildOptions {
+  resolvedMaterialImages?: ReadonlyMap<string, { mimeType: string; data: string }>
+  inlineImageMap?: ReadonlyMap<string, { mimeType: string; data: string }>
+  compactedMessageIds?: ReadonlySet<string>
+}
+
+function mergeUserContent(
+  prev: string | OpenAiContentPart[] | null | undefined,
+  next: string | OpenAiContentPart[],
+): string | OpenAiContentPart[] {
+  if (typeof prev === 'string' && typeof next === 'string') {
+    return [prev, next].filter(Boolean).join('\n\n')
+  }
+  const toParts = (val: string | OpenAiContentPart[] | null | undefined): OpenAiContentPart[] => {
+    if (!val) return []
+    if (typeof val === 'string') return val ? [{ type: 'text', text: val }] : []
+    return [...val]
+  }
+  const merged = [...toParts(prev), ...toParts(next)]
+  return merged.length > 0 ? merged : ''
+}
+
+export function buildDeepSeekMessages(
+  systemPrompt: string,
+  history: MessageDto[],
+  opts?: DeepSeekBuildOptions,
+): OpenAiMessage[] {
   const out: OpenAiMessage[] = [{ role: 'system', content: systemPrompt }]
+  const inlineImageMap = opts?.inlineImageMap
+  const resolvedMaterialImages = opts?.resolvedMaterialImages
+  const compactedMessageIds = opts?.compactedMessageIds
+
   let lastUserIdx = -1
   for (let i = history.length - 1; i >= 0; i -= 1) {
     if (history[i]!.role === 'user') {
@@ -28,13 +62,23 @@ export function buildDeepSeekMessages(systemPrompt: string, history: MessageDto[
   for (let idx = 0; idx < history.length; idx += 1) {
     const msg = history[idx]!
     if (msg.role === 'user') {
+      const skipInline = compactedMessageIds?.has(msg.id) === true
       const texts: string[] = []
       const imgRefs: string[] = []
+      const imageParts: OpenAiContentPart[] = []
+
       for (const p of msg.parts) {
         if (p.type === 'text') texts.push(p.text)
         else if (p.type === 'notice') texts.push(formatNoticeText(p.text))
-        else if (p.type === 'image') imgRefs.push(`[用户参考图本地路径: ${p.path}${p.name ? ` (${p.name})` : ''}]`)
-        else if (p.type === 'asset_ref') {
+        else if (p.type === 'image') {
+          imgRefs.push(`[用户参考图本地路径: ${p.path}${p.name ? ` (${p.name})` : ''}]`)
+          if (!skipInline) {
+            const img = inlineImageMap?.get(p.path)
+            if (img) {
+              imageParts.push({ type: 'image_url', image_url: { url: `data:${img.mimeType};base64,${img.data}` } })
+            }
+          }
+        } else if (p.type === 'asset_ref') {
           const dims = p.width && p.height ? ` | 尺寸=${p.width}x${p.height}` : ''
           const wf = p.workflowId ? ` | 工作流=${p.workflowId}` : ''
           const seed = p.seed ? ` | seed=${p.seed}` : ''
@@ -43,6 +87,12 @@ export function buildDeepSeekMessages(systemPrompt: string, history: MessageDto[
             `[引用资产 assetId=${p.assetId} | 文件=${p.name} | 路径=${p.path}${wf}${dims}${seed}${summary}]`
             + `（如需完整正/负提示词与全部参数，请调用 atelier_inspect_asset(assetId="${p.assetId}")）`,
           )
+          if (!skipInline && p.kind === 'image') {
+            const img = inlineImageMap?.get(p.path)
+            if (img) {
+              imageParts.push({ type: 'image_url', image_url: { url: `data:${img.mimeType};base64,${img.data}` } })
+            }
+          }
         } else if (p.type === 'material_ref') {
           const role = p.role ? ` | 角色=${p.role}` : ''
           const slot = p.slot ? ` | 槽位=${p.slot}` : ''
@@ -52,13 +102,24 @@ export function buildDeepSeekMessages(systemPrompt: string, history: MessageDto[
             `[引用素材 ref=${p.ref} | 名称="${p.name}"${kind}${role}${slot}${summary}]`
             + `（如需完整提示词、设计要点、组合卡成员或将参考图落盘给图槽，请调用 atelier_inspect_material(ref="${p.ref}", kind="${p.kind}"${p.slot ? `, slot="${p.slot}"` : ''})）`,
           )
+          if (!skipInline && resolvedMaterialImages) {
+            const matKey = `${p.ref}#${p.slot ?? ''}`
+            const img = resolvedMaterialImages.get(matKey)
+            if (img) {
+              imageParts.push({ type: 'image_url', image_url: { url: `data:${img.mimeType};base64,${img.data}` } })
+            }
+          }
         }
       }
-      const nextContent = [...texts, ...imgRefs].join('\n').trim() || ''
+
+      const textJoined = [...texts, ...imgRefs].join('\n').trim()
+      const nextContent: string | OpenAiContentPart[] = imageParts.length > 0
+        ? [...(textJoined ? [{ type: 'text' as const, text: textJoined }] : []), ...imageParts]
+        : textJoined
+
       const prev = out[out.length - 1]
       if (prev && prev.role === 'user') {
-        const merged = [prev.content ?? '', nextContent].filter(Boolean).join('\n\n')
-        prev.content = merged
+        prev.content = mergeUserContent(prev.content, nextContent)
       } else {
         out.push({
           role: 'user',
@@ -113,6 +174,15 @@ function normalizeOpenAiBaseUrl(raw?: string): string {
 
 export class DeepSeekAdapter implements LlmAdapter {
   readonly id = 'deepseek' as const
+  private readonly visionUnsupportedCache = new Set<string>()
+
+  private markVisionUnsupported(key: string): void {
+    if (this.visionUnsupportedCache.size >= 100) {
+      const oldest = this.visionUnsupportedCache.keys().next().value
+      if (oldest !== undefined) this.visionUnsupportedCache.delete(oldest)
+    }
+    this.visionUnsupportedCache.add(key)
+  }
 
   async discoverModels(apiKey: string, baseUrl?: string): Promise<{ ok: boolean; models: ModelInfo[]; error?: string }> {
     const cleanKey = apiKey.trim()
@@ -169,35 +239,61 @@ export class DeepSeekAdapter implements LlmAdapter {
   async *streamTurn(input: LlmTurnInput): AsyncGenerator<LlmStreamChunk> {
     if (!input.apiKey) throw new Error('尚未配置 DeepSeek API Key，请点击左下角设置图标填写。')
     const baseUrl = (input.baseUrl ?? 'https://api.deepseek.com').replace(/\/+$/, '')
+    const modelId = input.model || 'deepseek-chat'
+    const cacheKey = `${baseUrl}|${modelId}`
+    const allowMultimodal = !this.visionUnsupportedCache.has(cacheKey)
 
-    const body: Record<string, unknown> = {
-      model: input.model || 'deepseek-chat',
-      stream: true,
-      stream_options: { include_usage: true },
-      messages: buildDeepSeekMessages(input.systemPrompt, input.history),
-      ...(input.tools.length > 0
-        ? {
-            tools: input.tools.map(t => ({
-              type: 'function',
-              function: {
-                name: t.name,
-                description: t.description,
-                parameters: t.parameters,
-              },
-            })),
-          }
-        : {}),
+    const buildBody = (withImages: boolean): { body: Record<string, unknown>; hasImageParts: boolean } => {
+      const msgs = withImages
+        ? buildDeepSeekMessages(input.systemPrompt, input.history, {
+            resolvedMaterialImages: input.resolvedMaterialImages,
+            inlineImageMap: input.inlineImageMap,
+            compactedMessageIds: input.compactedMessageIds,
+          })
+        : buildDeepSeekMessages(input.systemPrompt, input.history)
+      const hasImageParts = msgs.some(m => Array.isArray(m.content) && m.content.some(p => p.type === 'image_url'))
+      return {
+        hasImageParts,
+        body: {
+          model: modelId,
+          stream: true,
+          stream_options: { include_usage: true },
+          messages: msgs,
+          ...(input.tools.length > 0
+            ? {
+                tools: input.tools.map(t => ({
+                  type: 'function',
+                  function: {
+                    name: t.name,
+                    description: t.description,
+                    parameters: t.parameters,
+                  },
+                })),
+              }
+            : {}),
+        },
+      }
     }
 
-    const res = await fetch(`${baseUrl}/chat/completions`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${input.apiKey}`,
-      },
-      body: JSON.stringify(body),
-      signal: input.signal,
-    })
+    const doFetch = (payload: Record<string, unknown>) =>
+      fetch(`${baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${input.apiKey}`,
+        },
+        body: JSON.stringify(payload),
+        signal: input.signal,
+      })
+
+    const initial = buildBody(allowMultimodal)
+    let res = await doFetch(initial.body)
+
+    if (!res.ok && initial.hasImageParts && (res.status === 400 || res.status === 422) && !input.signal.aborted) {
+      this.markVisionUnsupported(cacheKey)
+      const fallback = buildBody(false)
+      res = await doFetch(fallback.body)
+    }
 
     if (!res.ok || !res.body) {
       const errText = await res.text().catch(() => '')

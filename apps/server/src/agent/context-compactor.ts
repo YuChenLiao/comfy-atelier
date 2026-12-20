@@ -146,6 +146,13 @@ function summarizeToolResult(
     }
     if (typeof rec.message === 'string') summary.message = rec.message.slice(0, 200)
     if (typeof rec.error === 'string') summary.error = rec.error.slice(0, 200)
+    if (toolName === 'atelier_critique_image') {
+      if (typeof rec.shortCircuited === 'boolean') summary.shortCircuited = rec.shortCircuited
+      const prog = rec.programmatic as Record<string, unknown> | undefined
+      if (prog && typeof prog.verdict === 'string') summary.verdict = prog.verdict
+      const vlm = rec.vlm as Record<string, unknown> | undefined
+      if (vlm && typeof vlm.overallScore === 'number') summary.overallScore = vlm.overallScore
+    }
   } else {
     summary.ok = !isError
   }

@@ -40,11 +40,21 @@ export interface LlmTurnInput {
   baseUrl?: string
   /** Ephemeral in-memory base64 images for authorized personal MaterialRefParts (key: `${ref}#${slot ?? ''}`). */
   resolvedMaterialImages?: ReadonlyMap<string, { mimeType: string; data: string }>
+  /** Pre-scaled <=1024px WebP base64 images for non-compacted authorized file paths (key: filePath). */
+  inlineImageMap?: ReadonlyMap<string, { mimeType: string; data: string }>
   /** Message IDs at or below the compaction watermark whose inline base64 images must be omitted. */
   compactedMessageIds?: ReadonlySet<string>
 }
 
-export function formatNoticeText(text: string): string {
+export function formatNoticeText(text: string, opts?: { remainingRetries?: number }): string {
+  const retries = opts?.remainingRetries ?? 0
+  if (retries > 0) {
+    return (
+      `[后台任务通知]\n${text}\n`
+      + `[提示：已开启自动审图微调重试（剩余自动重试次数：${retries}）。`
+      + '请先调用 atelier_critique_image 对刚产出的图像进行审图；仅当发现明显崩坏或废图时才可微调参数提交最多 1 次 comfyui_run / comfyui_rerun 重跑，否则直接向用户汇报结果即可]'
+    )
+  }
   return `[后台任务通知]\n${text}\n[提示：以上为后台任务自动通知，仅汇报结果与下一步建议，严禁自行提交新任务]`
 }
 

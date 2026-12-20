@@ -262,8 +262,9 @@ test('AgentLoopService resolves assetIds to AssetRefPart, sanitizes stale histor
         if (step === 1) {
           seenToolNames.push(...input.tools.map(t => t.name))
           const dsMsgs = buildDeepSeekMessages('sys', input.history)
-          assert.match(dsMsgs[1]?.content ?? '', new RegExp(`assetId=${assetRow!.id}`))
-          assert.match(dsMsgs[1]?.content ?? '', /atelier_inspect_asset/)
+          const firstUserContent = typeof dsMsgs[1]?.content === 'string' ? dsMsgs[1].content : ''
+          assert.match(firstUserContent, new RegExp(`assetId=${assetRow!.id}`))
+          assert.match(firstUserContent, /atelier_inspect_asset/)
           yield { type: 'tool_call', callId: 'insp-1', name: 'atelier_inspect_asset', args: { assetId: assetRow!.id } }
           return
         }

@@ -1,15 +1,18 @@
 import fs from 'node:fs'
 import type { ToolSpec } from 'agent-comfyui-workbench-core'
 import type { MaterialRole } from 'agent-comfyui-workbench-core/materials'
+import type { LlmProviderId } from '@atelier/shared'
 import type { AssetsService } from '../assets/assets.service.js'
 import type { MaterialsService } from '../materials/materials.service.js'
 import type { RagSearchService } from '../rag/rag-search.service.js'
+import type { VlmCritiqueService } from '../vision/vlm-critique.service.js'
 import type { WorkbenchService } from '../workbench/workbench.service.js'
+import { createCritiqueImageTool, CRITIQUE_IMAGE_TOOL_NAME } from './critique-tool.js'
 import { createKnowledgeSearchTool, KNOWLEDGE_SEARCH_TOOL_NAME } from './rag-tool.js'
 
 export const INSPECT_ASSET_TOOL_NAME = 'atelier_inspect_asset'
 export const INSPECT_MATERIAL_TOOL_NAME = 'atelier_inspect_material'
-export { KNOWLEDGE_SEARCH_TOOL_NAME }
+export { CRITIQUE_IMAGE_TOOL_NAME, KNOWLEDGE_SEARCH_TOOL_NAME }
 
 const MATERIAL_WRITE_ACTIONS = new Set(['create', 'update', 'upsert_collection', 'import_bundle'])
 
@@ -17,10 +20,12 @@ export function createAtelierNativeTools(opts: {
   assets?: AssetsService
   materials?: MaterialsService
   ragSearch?: RagSearchService
+  vision?: VlmCritiqueService
+  preferredVisionTarget?: { provider: LlmProviderId; model: string }
   allowMaterialize?: boolean
 }): ToolSpec[] {
   const out: ToolSpec[] = []
-  const { assets, materials, ragSearch, allowMaterialize = true } = opts
+  const { assets, materials, ragSearch, vision, preferredVisionTarget, allowMaterialize = true } = opts
 
   if (assets) {
     out.push({
@@ -116,6 +121,10 @@ export function createAtelierNativeTools(opts: {
 
   if (ragSearch) {
     out.push(createKnowledgeSearchTool(ragSearch))
+  }
+
+  if (vision) {
+    out.push(createCritiqueImageTool(vision, preferredVisionTarget))
   }
 
   return out

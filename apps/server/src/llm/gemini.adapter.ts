@@ -10,6 +10,7 @@ export function buildGeminiContents(
   history: MessageDto[],
   resolvedMaterialImages?: ReadonlyMap<string, { mimeType: string; data: string }>,
   compactedMessageIds?: ReadonlySet<string>,
+  inlineImageMap?: ReadonlyMap<string, { mimeType: string; data: string }>,
 ): Content[] {
   const contents: Content[] = []
 
@@ -43,20 +44,25 @@ export function buildGeminiContents(
               + `（如需完整正/负提示词与全部参数，请调用 atelier_inspect_asset(assetId="${p.assetId}")）`,
           })
           if (!skipInline && p.kind === 'image') {
-            try {
-              if (fs.existsSync(p.path)) {
-                const stat = fs.statSync(p.path)
-                if (stat.size > 0 && stat.size <= 4 * 1024 * 1024) {
-                  parts.push({
-                    inlineData: {
-                      mimeType: p.mime || 'image/png',
-                      data: fs.readFileSync(p.path).toString('base64'),
-                    },
-                  })
+            const preScaled = inlineImageMap?.get(p.path)
+            if (preScaled) {
+              parts.push({ inlineData: { mimeType: preScaled.mimeType, data: preScaled.data } })
+            } else {
+              try {
+                if (fs.existsSync(p.path)) {
+                  const stat = fs.statSync(p.path)
+                  if (stat.size > 0 && stat.size <= 4 * 1024 * 1024) {
+                    parts.push({
+                      inlineData: {
+                        mimeType: p.mime || 'image/png',
+                        data: fs.readFileSync(p.path).toString('base64'),
+                      },
+                    })
+                  }
                 }
+              } catch {
+                // 读图失败仍保留文本引用摘要
               }
-            } catch {
-              // 读图失败仍保留文本引用摘要
             }
           }
         } else if (p.type === 'material_ref') {
@@ -76,20 +82,25 @@ export function buildGeminiContents(
         } else if (p.type === 'image') {
           parts.push({ text: `[用户参考图本地路径: ${p.path}${p.name ? ` (${p.name})` : ''}]` })
           if (!skipInline) {
-            try {
-              if (fs.existsSync(p.path)) {
-                const stat = fs.statSync(p.path)
-                if (stat.size > 0 && stat.size <= 4 * 1024 * 1024) {
-                  parts.push({
-                    inlineData: {
-                      mimeType: p.mime || 'image/png',
-                      data: fs.readFileSync(p.path).toString('base64'),
-                    },
-                  })
+            const preScaled = inlineImageMap?.get(p.path)
+            if (preScaled) {
+              parts.push({ inlineData: { mimeType: preScaled.mimeType, data: preScaled.data } })
+            } else {
+              try {
+                if (fs.existsSync(p.path)) {
+                  const stat = fs.statSync(p.path)
+                  if (stat.size > 0 && stat.size <= 4 * 1024 * 1024) {
+                    parts.push({
+                      inlineData: {
+                        mimeType: p.mime || 'image/png',
+                        data: fs.readFileSync(p.path).toString('base64'),
+                      },
+                    })
+                  }
                 }
+              } catch {
+                // 读图失败仍保留文本路径
               }
-            } catch {
-              // 读图失败仍保留文本路径
             }
           }
         }
@@ -209,6 +220,7 @@ export class GeminiAdapter implements LlmAdapter {
       input.history,
       input.resolvedMaterialImages,
       input.compactedMessageIds,
+      input.inlineImageMap,
     )
 
     const config: Record<string, unknown> = {

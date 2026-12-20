@@ -5,11 +5,14 @@ import type { AssetRefPart, GenerationRunDto, MaterialRefPart, MessageDto, RunAr
 import { api } from '../../api/client.js'
 import { cropViewportStyle, MATERIAL_ROLE_LABELS, materialRefKey } from '../materials/index.js'
 import { GenerationRunCard } from '../runs/index.js'
+import { CritiqueResultCard, parseCritiqueToolResult } from './CritiqueResultCard.js'
+import type { ParsedCritiqueResult } from './CritiqueResultCard.js'
 import { parseRagToolResult, RagCitationsDrawer } from './RagCitationsDrawer.js'
 import type { ParsedRagCitationResult } from './RagCitationsDrawer.js'
 
 function formatToolDisplayName(name: string): string {
   if (name === 'atelier_knowledge_search') return '知识库检索'
+  if (name === 'atelier_critique_image') return '视觉审图'
   return name
 }
 
@@ -344,13 +347,16 @@ export function ChatTimeline({
           if (msg.role === 'tool') {
             const promptIds = msg.parts.flatMap(p => (p.type === 'tool_result' ? (p.promptIds ?? []) : []))
             const ragResults: ParsedRagCitationResult[] = []
+            const critiqueResults: ParsedCritiqueResult[] = []
             for (const p of msg.parts) {
               if (p.type === 'tool_result') {
-                const parsed = parseRagToolResult(p)
-                if (parsed) ragResults.push(parsed)
+                const parsedRag = parseRagToolResult(p)
+                if (parsedRag) ragResults.push(parsedRag)
+                const parsedCritique = parseCritiqueToolResult(p)
+                if (parsedCritique) critiqueResults.push(parsedCritique)
               }
             }
-            if (promptIds.length === 0 && ragResults.length === 0) return null
+            if (promptIds.length === 0 && ragResults.length === 0 && critiqueResults.length === 0) return null
             return (
               <div key={msg.id} className="pl-10">
                 {ragResults.map(citation => (
@@ -362,6 +368,9 @@ export function ChatTimeline({
                     onOpenAssetById={onOpenAssetById}
                     onOpenMaterialByRef={onOpenMaterialByRef}
                   />
+                ))}
+                {critiqueResults.map(critique => (
+                  <CritiqueResultCard key={critique.callId} critique={critique} />
                 ))}
                 {promptIds.map(pid => (
                   <GenerationRunCard

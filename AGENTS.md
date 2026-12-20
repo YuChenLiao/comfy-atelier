@@ -12,6 +12,7 @@ Comfy Atelier 是基于 `agent-comfyui-workbench-core` 构建的对话式多模�
 - 工作流面板与算力状态细化：[doc/m2-workflows-panel-plan.md](doc/m2-workflows-panel-plan.md)
 - M3-A 后端混合 RAG 计划：[doc/m3-a-rag-plan.md](doc/m3-a-rag-plan.md)
 - M3-B 前端知识库与引用 UI 计划：[doc/m3-b-rag-ui-plan.md](doc/m3-b-rag-ui-plan.md)
+- M4-A 两阶段自动审图计划：[doc/m4-a-vision-critique-plan.md](doc/m4-a-vision-critique-plan.md)
 - 调度与状态流转图：[doc/diagrams/README.md](doc/diagrams/README.md)
 
 ---
@@ -38,15 +39,16 @@ comfy-atelier/
 ├── packages/shared/           # 纯 TypeScript 共享契约（DTO、SSE 事件、消息与运行状态类型）
 ├── apps/server/               # NestJS 12 + Drizzle + PGlite/PG + @cwb/core 后端
 │   └── src/
-│       ├── agent/             # AgentLoop（用户/Reactive 前缀对齐回合）、ConversationTurnLock、FollowupQueue、单调按需 tool-loader、水位线 context-compactor、原生工具（atelier_inspect_asset / atelier_inspect_material / atelier_knowledge_search）
+│       ├── agent/             # AgentLoop（用户/Reactive 前缀对齐回合）、ConversationTurnLock、FollowupQueue、单调按需 tool-loader、水位线 context-compactor、ReactiveRetryTracker、原生工具（atelier_inspect_asset / atelier_inspect_material / atelier_knowledge_search / atelier_critique_image）
 │       ├── assets/            # @Global() AssetsModule：PG assets 表自动入库、筛选、缩略图、收藏联动、软删除回收站、资产重跑
 │       ├── chat/              # ChatController（/chat、/events、/abort）、ConversationsController、请求校验
 │       ├── database/          # Drizzle Schema、PGlite/PG 初始化与条件扩展 DDL（pgvector / pg_trgm）
 │       ├── events/            # @Global() EventsModule：ConversationEventBus（会话级常驻 SSE 扇出与心跳）
-│       ├── llm/               # LlmRouter 与 DeepSeek/Gemini 适配器（NoticePart 连续 user 合并）、安全 URL 校验
+│       ├── llm/               # LlmRouter 与 DeepSeek（支持 OpenAI 兼容 image_url 及 400/422 纯文本降级）/ Gemini 适配器、安全 URL 校验
 │       ├── materials/         # @Global() MaterialsModule：PG 个人素材/合集持久化、内置包桥接、dsh ZIP/JSON 双向导入导出、按需素材引用解析
 │       ├── rag/               # @Global() RagModule：多后端 Embedding（本地 ONNX / Gemini / OpenAI 兼容）、4 源分块与增量同步、前置过滤 Hybrid RRF 检索与 /api/rag/* 接口
-│       ├── settings/          # 模型/密钥/Embedding/环境配置管理（含 P0 URL+Key 成对绑定与 reactiveFollowup 同步内存缓存）
+│       ├── settings/          # 模型/密钥/Embedding/环境配置管理（含 P0 URL+Key 成对绑定、reactiveFollowup 与 autoCritiqueRetry）
+│       ├── vision/            # @Global() VisionModule：sharp <=1024px WebP 预缩放、Stage 1 程序预检（废图短路 + IQA 插件钩子）、Stage 2 双协议 VLM 精评
 │       ├── workbench/         # @cwb/core 挂载（隔离 toggles）、RunSyncService、WorkbenchController（服务状态/启停/显存/中断/自检）、媒体网关
 │       └── workflows/         # WorkflowsModule：复用 runtime.workflowsDir，列表/详情/启停/Skill 乐观锁/JSON·PNG·.cwb.zip 导入导出/体检/Bootstrap
 └── apps/web/                  # React 19 + Vite 8 + Tailwind v4 前端
@@ -60,7 +62,7 @@ comfy-atelier/
             ├── materials/     # 素材库域：MaterialsPanel、MaterialCard（统一加入对话）、CollectionGrid、详情/个人素材/合集弹窗、dsh 导入导出
             ├── workflows/     # 工作流域：WorkflowsPanel、grouping、WorkflowCard（无运行设置/云端映射）、WorkflowImportModal
             ├── knowledge/     # 知识库域：KnowledgePanel（混合检索工作台与命中联动）、KnowledgeIndexCard（4 源向量覆盖率、同步/中止控制）
-            ├── chat/          # 对话域：ChatTimeline（含 RagCitationsDrawer 折叠引用抽屉）、Composer（附件拖放、资产/素材引用芯片、模型选择）、useChatSession/Events/Streams
+            ├── chat/          # 对话域：ChatTimeline（含 RagCitationsDrawer 与 CritiqueResultCard 折叠审图卡片）、Composer（附件拖放、资产/素材引用芯片、模型选择）、useChatSession/Events/Streams
             ├── runs/          # 生图任务域：GenerationRunCard（可展开参数面板）、RunParamsPanel、ArtifactLightbox、轮询状态机
             └── settings/      # 配置域：SettingsModal（双 Tab：模型与对话 + EmbeddingSettingsTab 向量引擎配置）
 ```
@@ -100,8 +102,8 @@ comfy-atelier/
    - 同一会话由 `ConversationTurnLock` 串行化，活跃回合期间并发 `/chat` 返回 `turn_in_progress`、`DELETE` 返回 `409`。
    - 取消聊天回合不取消已提交的 ComfyUI 任务，但必须为所有未执行的 `tool_call`（含流式阶段与工具循环中途 abort）补写 `cancelled` `tool_result`，且 `messages` 按单调 `seq` 排序。
    - `generation_runs` 遵守 `canApplyRunState` 单调迁移，由 `RunSyncService` 订阅 `@cwb/core` `RunRegistry.subscribe()` 事件实时投影（30s 低频兜底）+ 零 DB 节流扇出 `run_updated` 到 `ConversationEventBus`；`GET /api/conversations/:id/events` 提供会话常驻 SSE，前端卡片在线时零轮询、断线自动降级轮询；`POST /api/conversations/:id/abort` 统一中止用户或 Reactive 回合。
-   - 后台出图完成通过 `FollowupQueueService`（300ms 防抖合并 + `ConversationTurnLock.onRelease` 异步排空）触发 Reactive 简评回合（复用会话 `systemPrompt` / `tools[]` / `compactBeforeSeq` 对齐 Prefix Cache，执行层按 `REACTIVE_ALLOWED_TOOLS` 硬拦截写工具与 `atelier_enable_tools`）；`0-token` 重跑不传 `deliverNotice`。
-   - 新会话默认仅挂载 7 个工具（6 核心含 `comfyui_run_batch` 与 `atelier_knowledge_search` + 固定第 7 位 `atelier_enable_tools`），扩展组（`edit` / `materials`）按引用信号自动挂载或按需申领并持久化至 `conversations.enabled_tool_groups`（单调纯尾部追加）；历史重型 `tool_result` 与 Gemini 旧图 `inlineData` 按 `conversations.compact_before_seq` 水位线式只读投影折叠（DB 原文不变，保留最近 2 个非 `notice` 用户回合）。
+   - 后台出图完成通过 `FollowupQueueService`（300ms 防抖合并 + `ConversationTurnLock.onRelease` 异步排空）触发 Reactive 简评回合（复用会话 `systemPrompt` / `tools[]` / `compactBeforeSeq` 对齐 Prefix Cache，执行层默认按 `REACTIVE_ALLOWED_TOOLS` 硬拦截写工具与 `atelier_enable_tools`；开启 `autoCritiqueRetry` 后允许在先调用 `atelier_critique_image` 的前提下单回合最多 1 次 `comfyui_run` / `comfyui_rerun`，同会话上限 2 次且永久禁止 `comfyui_run_batch`）；`0-token` 重跑不传 `deliverNotice`。
+   - 新会话默认仅挂载 8 个工具（7 核心含 `comfyui_run_batch`、`atelier_knowledge_search` 与 `atelier_critique_image` + 固定第 8 位 `atelier_enable_tools`），扩展组（`edit` / `materials`）按引用信号自动挂载或按需申领并持久化至 `conversations.enabled_tool_groups`（单调纯尾部追加）；历史重型 `tool_result` 与旧图多模态分片按 `conversations.compact_before_seq` 水位线式只读投影折叠（DB 原文不变，保留最近 2 个非 `notice` 用户回合，推进水位时同步自增 `conversations.context_epoch`）。
 
 ---
 
