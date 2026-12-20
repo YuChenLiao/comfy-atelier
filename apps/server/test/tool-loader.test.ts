@@ -47,6 +47,7 @@ const ALL_TOOLS: ToolSpec[] = [
   'danbooru_sync',
   'atelier_inspect_asset',
   'atelier_inspect_material',
+  'atelier_knowledge_search',
 ].map(fakeTool)
 
 const CONV_DDL = `
@@ -80,7 +81,7 @@ test('buildSystemPrompt strips mandatory first-step comfyui_doctor line from cor
   assert.match(prompt, /后台任务通知/)
 })
 
-test('createSessionToolLoader exposes minimal 6 tools (incl. batch) and appends enabled groups strictly at tail', async () => {
+test('createSessionToolLoader exposes minimal 7 tools (incl. batch & knowledge_search) and appends enabled groups strictly at tail', async () => {
   const loader = createSessionToolLoader(ALL_TOOLS)
   const initial = loader.getActiveToolDefs().map(t => t.name)
   assert.deepEqual(initial, [
@@ -89,6 +90,7 @@ test('createSessionToolLoader exposes minimal 6 tools (incl. batch) and appends 
     'comfyui_run_batch',
     'comfyui_runs',
     'comfyui_rerun',
+    'atelier_knowledge_search',
     ENABLE_TOOLS_NAME,
   ])
   assert.equal(loader.getTool('comfyui_doctor'), undefined)
@@ -106,13 +108,13 @@ test('createSessionToolLoader exposes minimal 6 tools (incl. batch) and appends 
   assert.deepEqual(res1.enabledGroups, ['materials'])
   assert.equal(res1.newlyAddedTools.includes('comfyui_character'), true)
   const afterMaterials = loader.getActiveToolDefs().map(t => t.name)
-  assert.equal(afterMaterials[5], ENABLE_TOOLS_NAME)
+  assert.equal(afterMaterials[6], ENABLE_TOOLS_NAME)
 
-  // Enabling final group keeps atelier_enable_tools permanently in slot 6 and strictly appends
+  // Enabling final group keeps atelier_enable_tools permanently in slot 7 and strictly appends
   await enabler.execute({ groups: ['edit'] }, { callId: 'c2' })
   const finalNames = loader.getActiveToolDefs().map(t => t.name)
   assert.deepEqual(finalNames.slice(0, afterMaterials.length), afterMaterials)
-  assert.equal(finalNames[5], ENABLE_TOOLS_NAME)
+  assert.equal(finalNames[6], ENABLE_TOOLS_NAME)
   assert.equal(finalNames.includes('comfyui_doctor'), true)
   assert.equal(finalNames.includes('comfyui_workflow_edit'), true)
 })

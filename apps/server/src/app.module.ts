@@ -6,6 +6,7 @@ import { DatabaseModule } from './database/database.module.js'
 import { EventsModule } from './events/events.module.js'
 import { LlmModule } from './llm/llm.module.js'
 import { MaterialsModule } from './materials/materials.module.js'
+import { RagModule } from './rag/rag.module.js'
 import { SettingsModule } from './settings/settings.module.js'
 import { WorkbenchModule } from './workbench/workbench.module.js'
 import { WorkflowsModule } from './workflows/workflows.module.js'
@@ -19,6 +20,7 @@ import { WorkflowsModule } from './workflows/workflows.module.js'
     WorkflowsModule,
     AssetsModule,
     MaterialsModule,
+    RagModule,
     LlmModule,
     AgentModule,
     ChatModule,

@@ -104,6 +104,7 @@ export class MaterialsService implements OnModuleInit, OnModuleDestroy {
   private entriesCache: MaterialEntry[] = []
   private collectionsCache: MaterialCollection[] = []
   private unregisterProvider: (() => void) | undefined
+  private readonly changeListeners = new Set<() => void>()
 
   constructor(
     @Inject(DRIZZLE) private readonly db: AtelierDb,
@@ -114,8 +115,13 @@ export class MaterialsService implements OnModuleInit, OnModuleDestroy {
     fs.mkdirSync(this.personalDir, { recursive: true })
   }
 
+  onChanged(listener: () => void): () => void {
+    this.changeListeners.add(listener)
+    return () => { this.changeListeners.delete(listener) }
+  }
+
   async onModuleInit(): Promise<void> {
-    await this.reloadCacheFromDb()
+    await this.reloadCacheFromDb(false)
     const registry = this.workbench.runtime?.materialRegistry
     if (registry && typeof registry.register === 'function') {
       this.unregisterProvider = registry.register(createPgPersonalProvider({
@@ -135,13 +141,16 @@ export class MaterialsService implements OnModuleInit, OnModuleDestroy {
     this.unregisterProvider = undefined
   }
 
-  async reloadCacheFromDb(): Promise<void> {
+  async reloadCacheFromDb(notify = true): Promise<void> {
     const [entryRows, colRows] = await Promise.all([
       this.db.select().from(materialEntries).orderBy(desc(materialEntries.createdAt)),
       this.db.select().from(materialCollections).orderBy(desc(materialCollections.createdAt)),
     ])
     this.entriesCache = entryRows.map(rowToMaterialEntry)
     this.collectionsCache = colRows.map(rowToMaterialCollection)
+    if (notify) {
+      for (const fn of this.changeListeners) { try { fn() } catch { /* ignore */ } }
+    }
   }
 
   private get registry() {

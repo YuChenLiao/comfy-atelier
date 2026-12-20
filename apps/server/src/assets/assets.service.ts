@@ -69,6 +69,7 @@ function toAssetDto(row: typeof assets.$inferSelect): AssetItemDto {
 @Injectable()
 export class AssetsService implements OnModuleInit {
   private readonly logger = new Logger('AssetsService')
+  private readonly changeListeners = new Set<() => void>()
 
   constructor(
     @Inject(DRIZZLE) private readonly db: AtelierDb,
@@ -76,6 +77,17 @@ export class AssetsService implements OnModuleInit {
     @Inject(RunSyncService) private readonly runSync: RunSyncService,
     @Optional() @Inject(ConversationEventBus) private readonly eventBus?: ConversationEventBus,
   ) {}
+
+  onChanged(listener: () => void): () => void {
+    this.changeListeners.add(listener)
+    return () => { this.changeListeners.delete(listener) }
+  }
+
+  private emitChanged(): void {
+    for (const listener of this.changeListeners) {
+      try { listener() } catch { /* ignore listener errors */ }
+    }
+  }
 
   onModuleInit(): void {
     this.runSync.onRunDone(async row => {
@@ -129,6 +141,7 @@ export class AssetsService implements OnModuleInit {
       }
     }
 
+    if (created.length > 0) this.emitChanged()
     return created
   }
 
@@ -353,14 +366,17 @@ export class AssetsService implements OnModuleInit {
         }
       }
     }
+    this.emitChanged()
     return toAssetDto(updated!)
   }
 
   async syncFavoriteFromRun(promptId: string, starred: boolean): Promise<void> {
-    await this.db
+    const updated = await this.db
       .update(assets)
       .set({ favorite: starred })
       .where(and(eq(assets.promptId, promptId), isNull(assets.trashedAt)))
+      .returning({ id: assets.id })
+    if (updated.length > 0) this.emitChanged()
   }
 
   async trashMany(ids: string[]): Promise<{ trashed: number }> {
@@ -371,6 +387,7 @@ export class AssetsService implements OnModuleInit {
       .set({ trashedAt: new Date() })
       .where(and(inArray(assets.id, cleanIds), isNull(assets.trashedAt)))
       .returning({ id: assets.id })
+    if (updated.length > 0) this.emitChanged()
     return { trashed: updated.length }
   }
 
@@ -382,6 +399,7 @@ export class AssetsService implements OnModuleInit {
       .where(eq(assets.id, cleanId))
       .returning()
     if (!updated) throw new NotFoundException(`找不到资产：${cleanId}`)
+    this.emitChanged()
     return toAssetDto(updated)
   }
 
@@ -424,6 +442,7 @@ export class AssetsService implements OnModuleInit {
     }
     this.removePhysicalFiles(row.filePath)
     await this.db.delete(assets).where(eq(assets.id, cleanId))
+    this.emitChanged()
     return { ok: true }
   }
 
@@ -434,6 +453,7 @@ export class AssetsService implements OnModuleInit {
     }
     if (rows.length > 0) {
       await this.db.delete(assets).where(isNotNull(assets.trashedAt))
+      this.emitChanged()
     }
     return { deleted: rows.length }
   }

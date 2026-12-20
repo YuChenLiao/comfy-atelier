@@ -70,6 +70,7 @@ before(async () => {
   const addr = upstream.address()
   assert.ok(addr && typeof addr === 'object')
   process.env.DEEPSEEK_BASE_URL = `http://127.0.0.1:${addr.port}`
+  process.env.ATELIER_RAG_AUTO_SYNC = '0'
 
   app = await NestFactory.create<NestExpressApplication>(AppModule, { logger: false })
   applyHttpSecurity(app)

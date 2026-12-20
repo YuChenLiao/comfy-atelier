@@ -1,16 +1,30 @@
 import { BadRequestException, Inject, Injectable } from '@nestjs/common'
 import type { OnModuleInit } from '@nestjs/common'
 import type {
+  EmbeddingOnnxDtype,
+  EmbeddingProviderKind,
+  EmbeddingPublicSettings,
   LlmProviderId,
   ProviderStatus,
   PublicSettings,
   ReactiveFollowupMode,
+  UpdateEmbeddingSettingsRequest,
   UpdateSettingsInput,
 } from '@atelier/shared'
 import { DB_META, DRIZZLE } from '../database/database.module.js'
 import type { AtelierDb, DatabaseMeta } from '../database/database.module.js'
 import { appSettings } from '../database/schema.js'
 import { normalizeBaseUrl } from '../llm/llm-target.js'
+
+export interface ResolvedEmbeddingSettings {
+  provider: EmbeddingProviderKind
+  model: string
+  dtype: EmbeddingOnnxDtype
+  hfMirror: string
+  baseUrl: string
+  apiKey: string
+  geminiApiKey: string
+}
 
 export interface ResolvedRuntimeSettings {
   defaultProvider: LlmProviderId
@@ -20,6 +34,33 @@ export interface ResolvedRuntimeSettings {
   deepseekBaseUrl: string
   geminiApiKey: string
   geminiBaseUrl: string
+}
+
+const EMBEDDING_PROVIDERS = new Set<EmbeddingProviderKind>([
+  'local-onnx',
+  'gemini',
+  'openai-compat',
+  'lexical-only',
+])
+const EMBEDDING_DTYPES = new Set<EmbeddingOnnxDtype>(['q8', 'fp16', 'fp32', 'q4'])
+
+function parseEmbeddingProvider(raw: string): EmbeddingProviderKind {
+  return EMBEDDING_PROVIDERS.has(raw as EmbeddingProviderKind)
+    ? (raw as EmbeddingProviderKind)
+    : 'local-onnx'
+}
+
+function parseEmbeddingDtype(raw: string): EmbeddingOnnxDtype {
+  return EMBEDDING_DTYPES.has(raw as EmbeddingOnnxDtype)
+    ? (raw as EmbeddingOnnxDtype)
+    : 'q8'
+}
+
+function defaultEmbeddingModel(provider: EmbeddingProviderKind): string {
+  if (provider === 'gemini') return 'gemini-embedding-001'
+  if (provider === 'openai-compat') return 'text-embedding-3-small'
+  if (provider === 'lexical-only') return ''
+  return 'Xenova/bge-base-zh-v1.5'
 }
 
 function parseReactiveFollowup(raw: unknown): ReactiveFollowupMode {
@@ -123,6 +164,45 @@ export class SettingsService implements OnModuleInit {
     }
   }
 
+  async resolveEmbedding(): Promise<ResolvedEmbeddingSettings> {
+    const [dbMap, runtime] = await Promise.all([this.readDbMap(), this.resolve()])
+    const str = (key: string): string => {
+      const val = dbMap.get(key)
+      return typeof val === 'string' ? val.trim() : ''
+    }
+
+    const provider = parseEmbeddingProvider(
+      str('embedding_provider') || process.env.ATELIER_EMBEDDING_PROVIDER?.trim() || 'local-onnx',
+    )
+    const model = str('embedding_model')
+      || process.env.ATELIER_EMBEDDING_MODEL?.trim()
+      || defaultEmbeddingModel(provider)
+    const dtype = parseEmbeddingDtype(
+      str('embedding_dtype') || process.env.ATELIER_EMBEDDING_DTYPE?.trim() || 'q8',
+    )
+    const hfMirror = str('embedding_hf_mirror') || process.env.HF_ENDPOINT?.trim() || ''
+
+    const envEmbKey = process.env.ATELIER_EMBEDDING_API_KEY?.trim() ?? ''
+    const envEmbUrl = (process.env.ATELIER_EMBEDDING_BASE_URL?.trim() ?? '').replace(/\/+$/, '')
+    const dbEmbKey = str('embedding_api_key')
+    const dbEmbUrl = str('embedding_base_url')
+
+    // P0 URL+Key paired binding: env key NEVER pairs with a DB-stored custom URL.
+    const useDbEmb = dbEmbKey !== ''
+    const apiKey = useDbEmb ? dbEmbKey : envEmbKey
+    const baseUrl = useDbEmb ? dbEmbUrl : envEmbKey !== '' ? envEmbUrl : dbEmbUrl
+
+    return {
+      provider,
+      model,
+      dtype,
+      hfMirror,
+      baseUrl,
+      apiKey,
+      geminiApiKey: runtime.geminiApiKey,
+    }
+  }
+
   async getPublic(): Promise<PublicSettings> {
     const dbMap = await this.readDbMap()
     const str = (key: string): string => {
@@ -130,6 +210,7 @@ export class SettingsService implements OnModuleInit {
       return typeof val === 'string' ? val.trim() : ''
     }
     const resolved = await this.resolve()
+    const emb = await this.resolveEmbedding()
     const envDsKey = process.env.DEEPSEEK_API_KEY?.trim() ?? ''
     const envGmKey = process.env.GEMINI_API_KEY?.trim() ?? ''
     const dbDsKey = str('deepseekApiKey')
@@ -150,6 +231,17 @@ export class SettingsService implements OnModuleInit {
       source: dbGmKey ? 'db' : envGmKey ? 'env' : 'none',
     }
 
+    const embeddingPublic: EmbeddingPublicSettings = {
+      provider: emb.provider,
+      model: emb.model,
+      dtype: emb.dtype,
+      hfMirror: emb.hfMirror || undefined,
+      baseUrl: emb.baseUrl || undefined,
+      hasApiKey: emb.apiKey !== '',
+      apiKeyHint: emb.apiKey !== '' ? maskKey(emb.apiKey) : undefined,
+      dimensions: 768,
+    }
+
     return {
       defaultProvider: resolved.defaultProvider,
       defaultModel: resolved.defaultModel,
@@ -163,6 +255,7 @@ export class SettingsService implements OnModuleInit {
         pgvector: this.dbMeta.pgvector,
         pgTrgm: this.dbMeta.pgTrgm,
       },
+      embedding: embeddingPublic,
     }
   }
 
@@ -233,6 +326,76 @@ export class SettingsService implements OnModuleInit {
     if (normalizedUrls.geminiBaseUrl !== undefined) {
       await this.upsert('geminiBaseUrl', normalizedUrls.geminiBaseUrl)
     }
+    if (input.embedding) {
+      await this.updateEmbedding(input.embedding)
+    }
     return this.getPublic()
+  }
+
+  private async updateEmbedding(emb: UpdateEmbeddingSettingsRequest): Promise<void> {
+    const current = await this.resolveEmbedding()
+    const clearingKey = emb.apiKey === null || (typeof emb.apiKey === 'string' && emb.apiKey.trim() === '')
+    const hasNewKey = typeof emb.apiKey === 'string' && emb.apiKey.trim() !== ''
+    let normalizedUrl: string | null | undefined
+
+    if (emb.baseUrl === null) {
+      normalizedUrl = null
+    } else if (typeof emb.baseUrl === 'string' && emb.baseUrl.trim() !== '') {
+      try {
+        normalizedUrl = normalizeBaseUrl(emb.baseUrl)
+      } catch (err) {
+        throw new BadRequestException(err instanceof Error ? err.message : String(err))
+      }
+    }
+
+    const effectiveUrl = normalizedUrl === null ? '' : (normalizedUrl ?? current.baseUrl)
+    if (hasNewKey && effectiveUrl === '') {
+      throw new BadRequestException('Embedding 保存 API Key 时必须同时提交 Base URL')
+    }
+    if (typeof normalizedUrl === 'string') {
+      let currentNormalized = ''
+      try {
+        currentNormalized = current.baseUrl ? normalizeBaseUrl(current.baseUrl) : ''
+      } catch {
+        currentNormalized = ''
+      }
+      if (currentNormalized !== normalizedUrl && current.apiKey !== '' && !hasNewKey && !clearingKey) {
+        throw new BadRequestException('Embedding 更换 Base URL 时必须同时填写新的 API Key')
+      }
+    }
+
+    if (emb.provider && EMBEDDING_PROVIDERS.has(emb.provider)) {
+      await this.upsert('embedding_provider', emb.provider)
+    }
+    if (typeof emb.model === 'string') {
+      await this.upsert('embedding_model', emb.model.trim())
+    }
+    if (emb.dtype && EMBEDDING_DTYPES.has(emb.dtype)) {
+      await this.upsert('embedding_dtype', emb.dtype)
+    }
+    if (emb.hfMirror === null) {
+      await this.upsert('embedding_hf_mirror', '')
+    } else if (typeof emb.hfMirror === 'string') {
+      const trimmed = emb.hfMirror.trim()
+      if (trimmed !== '') {
+        try {
+          await this.upsert('embedding_hf_mirror', normalizeBaseUrl(trimmed))
+        } catch (err) {
+          throw new BadRequestException(err instanceof Error ? err.message : String(err))
+        }
+      } else {
+        await this.upsert('embedding_hf_mirror', '')
+      }
+    }
+    if (normalizedUrl === null) {
+      await this.upsert('embedding_base_url', '')
+    } else if (typeof normalizedUrl === 'string') {
+      await this.upsert('embedding_base_url', normalizedUrl)
+    }
+    if (clearingKey) {
+      await this.upsert('embedding_api_key', '')
+    } else if (hasNewKey) {
+      await this.upsert('embedding_api_key', emb.apiKey!.trim())
+    }
   }
 }

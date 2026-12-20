@@ -30,8 +30,20 @@ export interface StepToolExecutionDeps {
   resolveTool: (name: string) => ToolSpec | undefined
   allowDeliverNotice: boolean
   emit: (event: AtelierSseEvent) => void
+  onWorkflowMutated?: () => void
   signal: AbortSignal
 }
+
+const WORKFLOW_MUTATING_ACTIONS = new Set([
+  'describe',
+  'preset',
+  'skill',
+  'enable',
+  'disable',
+  'delete',
+  'remove',
+  'import',
+])
 
 export async function executeToolBatchStep(deps: StepToolExecutionDeps): Promise<MessagePart[]> {
   const {
@@ -46,6 +58,7 @@ export async function executeToolBatchStep(deps: StepToolExecutionDeps): Promise
     resolveTool,
     allowDeliverNotice,
     emit,
+    onWorkflowMutated,
     signal,
   } = deps
 
@@ -163,6 +176,16 @@ export async function executeToolBatchStep(deps: StepToolExecutionDeps): Promise
           emit({ type: 'run_registered', run: runDto })
           await runSync?.onRunRegistered(pid, conversationId)
         }
+      }
+    }
+
+    if (!isError) {
+      const action = typeof call.args.action === 'string' ? call.args.action : ''
+      if (
+        call.name === 'comfyui_workflow_edit'
+        || (call.name === 'comfyui_workflow' && WORKFLOW_MUTATING_ACTIONS.has(action))
+      ) {
+        onWorkflowMutated?.()
       }
     }
 

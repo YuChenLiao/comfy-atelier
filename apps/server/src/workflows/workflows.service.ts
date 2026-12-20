@@ -87,7 +87,20 @@ function toListItem(
 
 @Injectable()
 export class WorkflowsService {
+  private readonly changeListeners = new Set<() => void>()
+
   constructor(@Inject(WorkbenchService) private readonly workbench: WorkbenchService) {}
+
+  onChanged(listener: () => void): () => void {
+    this.changeListeners.add(listener)
+    return () => { this.changeListeners.delete(listener) }
+  }
+
+  notifyExternalChange(): void {
+    for (const listener of this.changeListeners) {
+      try { listener() } catch { /* ignore listener errors */ }
+    }
+  }
 
   private get workflowsDir(): string {
     return this.workbench.runtime.workflowsDir
@@ -222,6 +235,7 @@ export class WorkflowsService {
     }
 
     const updated = readEntry(this.workflowsDir, id)
+    this.notifyExternalChange()
     return {
       workflowId: id,
       enabled: updated?.surface.enabled ?? true,
@@ -242,6 +256,7 @@ export class WorkflowsService {
       throw new InternalServerErrorException(`无法删除 ${id}.json：可能被占用或没有权限`)
     }
     if (!removed) throw new NotFoundException(`找不到工作流：${id}`)
+    this.notifyExternalChange()
     return { ok: true, workflowId: id }
   }
 
@@ -270,8 +285,10 @@ export class WorkflowsService {
     const result = await this.workbench.runtime.driver.workflows.bootstrap(
       valid.length > 0 ? { kinds: valid } : {},
     )
+    const created = Array.isArray(result.created) ? result.created : []
+    if (created.length > 0) this.notifyExternalChange()
     return {
-      created: Array.isArray(result.created) ? result.created : [],
+      created,
       skipped: Array.isArray(result.skipped) ? result.skipped : [],
       ...(typeof result.blocked === 'string' ? { blocked: result.blocked } : {}),
     }
@@ -293,11 +310,13 @@ export class WorkflowsService {
     file?: { buffer: Buffer; originalname?: string; mimetype?: string }
     body?: Record<string, unknown>
   }): Promise<WorkflowImportResultDto> {
-    return importWorkflowFromJsonOrPng({
+    const res = await importWorkflowFromJsonOrPng({
       workflowsDir: this.workflowsDir,
       loadObjectInfo: () => this.fetchObjectInfoNonBlocking(false, 3_000) as Promise<Record<string, unknown> | undefined>,
       ...opts,
     })
+    this.notifyExternalChange()
+    return res
   }
 
   async importBundle(opts: {
@@ -307,10 +326,14 @@ export class WorkflowsService {
     overwrite?: unknown
     modelMap?: unknown
   }): Promise<WorkflowBundlePreviewDto | WorkflowImportResultDto> {
-    return previewOrCommitWorkflowBundle({
+    const res = await previewOrCommitWorkflowBundle({
       workflowsDir: this.workflowsDir,
       loadObjectInfo: () => this.fetchObjectInfoNonBlocking(false, 3_000) as Promise<Record<string, unknown> | undefined>,
       ...opts,
     })
+    if ('workflowId' in res && 'replaced' in res) {
+      this.notifyExternalChange()
+    }
+    return res
   }
 }

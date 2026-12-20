@@ -143,7 +143,53 @@ CREATE TABLE IF NOT EXISTS material_collections (
 );
 CREATE INDEX IF NOT EXISTS idx_material_collections_created
   ON material_collections (created_at DESC);
+
+CREATE TABLE IF NOT EXISTS rag_chunks (
+  id text PRIMARY KEY,
+  source_type text NOT NULL,
+  source_id text NOT NULL,
+  pack text,
+  title text NOT NULL,
+  content text NOT NULL,
+  search_text text NOT NULL,
+  metadata jsonb NOT NULL DEFAULT '{}'::jsonb,
+  content_hash text NOT NULL,
+  embedding_model text,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_rag_chunks_source_uniq
+  ON rag_chunks (source_type, source_id);
+CREATE INDEX IF NOT EXISTS idx_rag_chunks_source_type
+  ON rag_chunks (source_type);
+CREATE INDEX IF NOT EXISTS idx_rag_chunks_pack
+  ON rag_chunks (pack);
 `
+
+export async function ensureRagExtensionDdl(
+  execSql: (statement: string) => Promise<unknown>,
+  caps: { pgvector: boolean; pgTrgm: boolean },
+  logger?: Logger,
+): Promise<void> {
+  if (caps.pgvector) {
+    try {
+      await execSql('ALTER TABLE rag_chunks ADD COLUMN IF NOT EXISTS embedding vector(768);')
+      await execSql(
+        'CREATE INDEX IF NOT EXISTS idx_rag_chunks_embedding_hnsw ON rag_chunks USING hnsw (embedding vector_cosine_ops) WITH (m = 16, ef_construction = 64);',
+      )
+    } catch (err) {
+      logger?.warn(`rag_chunks pgvector 列/HNSW 索引初始化失败: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+  if (caps.pgTrgm) {
+    try {
+      await execSql(
+        'CREATE INDEX IF NOT EXISTS idx_rag_chunks_search_trgm ON rag_chunks USING gin (search_text gin_trgm_ops);',
+      )
+    } catch (err) {
+      logger?.warn(`rag_chunks pg_trgm 索引初始化失败: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+}
 
 function resolveRepoRoot(): string {
   const here = path.dirname(fileURLToPath(import.meta.url))
@@ -171,6 +217,7 @@ async function initDatabase(): Promise<{ db: AtelierDb; meta: DatabaseMeta }> {
       logger.warn(`pg_trgm 扩展未启用: ${err instanceof Error ? err.message : String(err)}`)
     }
     await pool.query(INIT_DDL)
+    await ensureRagExtensionDdl((s) => pool.query(s), { pgvector, pgTrgm }, logger)
     logger.log(`已连接外部 PostgreSQL（pgvector=${pgvector}, pg_trgm=${pgTrgm}）`)
     return {
       db: drizzlePg(pool, { schema }) as unknown as AtelierDb,
@@ -208,6 +255,7 @@ async function initDatabase(): Promise<{ db: AtelierDb; meta: DatabaseMeta }> {
     logger.warn(`PGlite 启用 pg_trgm 扩展失败: ${err instanceof Error ? err.message : String(err)}`)
   }
   await client.exec(INIT_DDL)
+  await ensureRagExtensionDdl((s) => client.exec(s), { pgvector, pgTrgm }, logger)
   logger.log(`已启动内嵌 PGlite (PostgreSQL WASM)：${dataDir}（pgvector=${pgvector}, pg_trgm=${pgTrgm}）`)
 
   return {

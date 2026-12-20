@@ -3,6 +3,7 @@ packages:
   - "apps/*"
 allowBuilds:
   esbuild: true
+  onnxruntime-node: true
   protobufjs: false
 minimumReleaseAgeExclude:
   - '@google/genai@3.12.0'

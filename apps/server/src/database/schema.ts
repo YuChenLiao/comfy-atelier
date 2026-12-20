@@ -9,7 +9,17 @@ import {
   timestamp,
   uuid,
 } from 'drizzle-orm/pg-core'
-import type { AssetKind, LlmProviderId, MaterialMediaDto, MaterialRole, MessagePart, MessageRole, RunArtifact, RunState } from '@atelier/shared'
+import type {
+  AssetKind,
+  LlmProviderId,
+  MaterialMediaDto,
+  MaterialRole,
+  MessagePart,
+  MessageRole,
+  RagSourceType,
+  RunArtifact,
+  RunState,
+} from '@atelier/shared'
 
 export const conversations = pgTable('conversations', {
   id: uuid('id').defaultRandom().primaryKey(),
@@ -111,5 +121,24 @@ export const materialCollections = pgTable('material_collections', {
   refs: jsonb('refs').$type<string[]>().notNull().default([]),
   prompt: text('prompt'),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+})
+
+/**
+ * 注意：embedding vector(768) 列刻意不声明在此 Drizzle 表定义中。
+ * 原因：无 pgvector 扩展的外部 PG 不会创建该列，省略后常规 Drizzle 查询不会崩溃，
+ * 且 hash 增量比对不会白白反序列化 768 维浮点数组；向量读写统一走 db.execute(sql...)。
+ */
+export const ragChunks = pgTable('rag_chunks', {
+  id: text('id').primaryKey(),
+  sourceType: text('source_type').$type<RagSourceType>().notNull(),
+  sourceId: text('source_id').notNull(),
+  pack: text('pack'),
+  title: text('title').notNull(),
+  content: text('content').notNull(),
+  searchText: text('search_text').notNull(),
+  metadata: jsonb('metadata').$type<Record<string, unknown>>().notNull().default({}),
+  contentHash: text('content_hash').notNull(),
+  embeddingModel: text('embedding_model'),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 })

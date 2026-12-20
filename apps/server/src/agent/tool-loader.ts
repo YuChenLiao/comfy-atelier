@@ -11,6 +11,7 @@ export const BASE_TOOL_NAMES = [
   'comfyui_run_batch',
   'comfyui_runs',
   'comfyui_rerun',
+  'atelier_knowledge_search',
 ] as const
 
 const DYNAMIC_GROUPS: readonly DynamicToolGroup[] = ['edit', 'materials']
@@ -198,8 +199,8 @@ export function createSessionToolLoader(
   }
 
   // Strict append-only ordering for KV Prefix Cache stability:
-  // 1. Fixed Base 5 core tools (incl. comfyui_run_batch)
-  // 2. Fixed slot 6 meta-tool (never removed once dynamic tools exist)
+  // 1. Fixed Base 6 core tools (incl. comfyui_run_batch & atelier_knowledge_search)
+  // 2. Fixed slot 7 meta-tool (never removed once dynamic tools exist)
   // 3. Any unknown custom tools (test stubs)
   // 4. Enabled groups in exact activation order, fixed order inside each group
   const computeActiveTools = (): ToolSpec[] => {

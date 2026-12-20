@@ -1,3 +1,5 @@
+import type { EmbeddingPublicSettings, UpdateEmbeddingSettingsRequest } from './rag.js'
+
 export type LlmProviderId = 'deepseek' | 'gemini'
 
 export type RunState = 'queued' | 'running' | 'done' | 'failed' | 'cancelled' | 'unknown'
@@ -35,6 +37,7 @@ export interface PublicSettings {
     pgvector: boolean
     pgTrgm: boolean
   }
+  embedding?: EmbeddingPublicSettings
 }
 
 export interface UpdateSettingsInput {
@@ -45,6 +48,7 @@ export interface UpdateSettingsInput {
   deepseekBaseUrl?: string
   geminiApiKey?: string
   geminiBaseUrl?: string
+  embedding?: UpdateEmbeddingSettingsRequest
 }
 
 export interface DiscoverModelsInput {

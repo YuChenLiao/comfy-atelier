@@ -118,6 +118,7 @@ before(
     savedUrl = await listen(savedUpstream)
     attackerUrl = await listen(attackerUpstream)
     process.env.DEEPSEEK_BASE_URL = savedUrl
+    process.env.ATELIER_RAG_AUTO_SYNC = '0'
 
     app = await NestFactory.create<NestExpressApplication>(AppModule, { logger: false })
     applyHttpSecurity(app)

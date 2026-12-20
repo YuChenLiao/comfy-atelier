@@ -8,6 +8,7 @@ import type { RunRegistryEvent, ToolSpec } from 'agent-comfyui-workbench-core'
 import * as schema from '../src/database/schema.js'
 import type { AtelierDb, DatabaseMeta } from '../src/database/database.module.js'
 import { AgentLoopService } from '../src/agent/agent-loop.service.js'
+import { REACTIVE_ALLOWED_TOOLS } from '../src/agent/agent-prompts.js'
 import { ConversationTurnLock } from '../src/agent/conversation-turn-lock.service.js'
 import { FollowupQueueService } from '../src/agent/followup-queue.service.js'
 import { ConversationEventBus } from '../src/events/conversation-event-bus.service.js'
@@ -69,6 +70,10 @@ async function createTestDb(): Promise<{ db: AtelierDb; close: () => Promise<voi
   const db = drizzle(client, { schema }) as unknown as AtelierDb
   return { db, close: () => client.close() }
 }
+
+test('REACTIVE_ALLOWED_TOOLS allows read-only atelier_knowledge_search', () => {
+  assert.equal(REACTIVE_ALLOWED_TOOLS.has('atelier_knowledge_search'), true)
+})
 
 test('buildDeepSeekMessages and buildGeminiContents map NoticePart and merge adjacent user turns', () => {
   const history: MessageDto[] = [

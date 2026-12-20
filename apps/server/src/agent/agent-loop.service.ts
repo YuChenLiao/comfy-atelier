@@ -16,6 +16,8 @@ import { ConversationEventBus } from '../events/conversation-event-bus.service.j
 import { LlmRouterService } from '../llm/llm-router.service.js'
 import type { LlmToolDef } from '../llm/llm.types.js'
 import { MaterialsService } from '../materials/materials.service.js'
+import { RagIngestionService } from '../rag/rag-ingestion.service.js'
+import { RagSearchService } from '../rag/rag-search.service.js'
 import { SettingsService } from '../settings/settings.service.js'
 import { RunSyncService } from '../workbench/run-sync.service.js'
 import { WorkbenchService } from '../workbench/workbench.service.js'
@@ -68,6 +70,8 @@ export class AgentLoopService implements OnModuleInit {
     @Optional() @Inject(FollowupQueueService) private readonly followupQueue?: FollowupQueueService,
     @Optional() @Inject(AssetsService) private readonly assets?: AssetsService,
     @Optional() @Inject(MaterialsService) private readonly materials?: MaterialsService,
+    @Optional() @Inject(RagSearchService) private readonly ragSearch?: RagSearchService,
+    @Optional() @Inject(RagIngestionService) private readonly ragIngestion?: RagIngestionService,
   ) {}
 
   private getAllTools(allowMaterialize = true): ToolSpec[] {
@@ -79,6 +83,7 @@ export class AgentLoopService implements OnModuleInit {
       ...createAtelierNativeTools({
         ...(this.assets ? { assets: this.assets } : {}),
         ...(this.materials ? { materials: this.materials } : {}),
+        ...(this.ragSearch ? { ragSearch: this.ragSearch } : {}),
         allowMaterialize,
       }),
     ]
@@ -456,6 +461,7 @@ export class AgentLoopService implements OnModuleInit {
         resolveTool: toolResolver.resolveTool,
         allowDeliverNotice: toolResolver.allowDeliverNotice,
         emit,
+        onWorkflowMutated: () => this.ragIngestion?.schedulePersonalSync(),
         signal,
       })
 
