@@ -26,6 +26,7 @@ function configFingerprint(cfg: ResolvedEmbeddingSettings): string {
     cfg.baseUrl,
     cfg.apiKey,
     cfg.geminiApiKey,
+    cfg.geminiBaseUrl,
   ])
 }
 
@@ -90,7 +91,11 @@ export class EmbeddingService implements OnModuleDestroy {
         if (!cfg.geminiApiKey) {
           return { provider: null, kind: 'gemini', degradedReason: '未配置 Gemini API Key，已降级为词法检索' }
         }
-        this.cachedProvider = new GeminiEmbedder(cfg.geminiApiKey, cfg.model || 'gemini-embedding-001')
+        this.cachedProvider = new GeminiEmbedder(
+          cfg.geminiApiKey,
+          cfg.model || 'gemini-embedding-001',
+          cfg.geminiBaseUrl,
+        )
       } else if (cfg.provider === 'openai-compat') {
         if (!cfg.baseUrl || !cfg.apiKey) {
           return {

@@ -1,6 +1,7 @@
 import { BadRequestException, Body, Controller, Get, Inject, Post, Query } from '@nestjs/common'
 import { sql } from 'drizzle-orm'
 import type {
+  RagSearchMode,
   RagSearchRequest,
   RagSearchResponse,
   RagSourceStats,
@@ -21,6 +22,8 @@ const ALL_SOURCES: RagSourceType[] = [
   'material_collection',
   'asset_recipe',
 ]
+const VALID_SOURCE_SET = new Set<string>(ALL_SOURCES)
+const VALID_MODE_SET = new Set<string>(['hybrid', 'vector', 'lexical'])
 
 interface SourceCountRow {
   source_type: RagSourceType
@@ -103,10 +106,34 @@ export class RagController {
     if (!query && !imageAssetId) {
       throw new BadRequestException('query 或 imageAssetId 至少需要提供一个')
     }
+    let mode: RagSearchMode | undefined
+    if (body?.mode !== undefined) {
+      if (typeof body.mode !== 'string' || !VALID_MODE_SET.has(body.mode)) {
+        throw new BadRequestException(`无效的检索模式：${String(body.mode)}`)
+      }
+      mode = body.mode as RagSearchMode
+    }
+    let sources: RagSourceType[] | undefined
+    if (body?.sources !== undefined) {
+      if (!Array.isArray(body.sources) || body.sources.some(s => typeof s !== 'string' || !VALID_SOURCE_SET.has(s))) {
+        throw new BadRequestException('sources 必须为合法的知识来源类型数组')
+      }
+      sources = body.sources
+    }
+    let limit: number | undefined
+    if (body?.limit !== undefined) {
+      if (typeof body.limit !== 'number' || !Number.isFinite(body.limit) || body.limit < 1 || body.limit > 30) {
+        throw new BadRequestException('limit 必须为 1～30 之间的有限数字')
+      }
+      limit = Math.floor(body.limit)
+    }
     return this.searchService.search({
       ...body,
       query,
       ...(imageAssetId ? { imageAssetId } : {}),
+      ...(mode ? { mode } : {}),
+      ...(sources ? { sources } : {}),
+      ...(limit !== undefined ? { limit } : {}),
     })
   }
 

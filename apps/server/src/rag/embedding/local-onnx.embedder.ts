@@ -40,6 +40,7 @@ export class LocalOnnxEmbedder implements EmbeddingProvider {
   private readonly logger = new Logger(LocalOnnxEmbedder.name)
   private extractor: ExtractorCallable | null = null
   private initPromise: Promise<ExtractorCallable> | null = null
+  private disposed = false
   private state: EmbeddingModelState = 'unloaded'
   private downloadProgress?: number
   private degradedReason?: string
@@ -61,6 +62,7 @@ export class LocalOnnxEmbedder implements EmbeddingProvider {
   }
 
   private async ensureExtractor(signal?: AbortSignal): Promise<ExtractorCallable> {
+    if (this.disposed) throw new Error('Embedding 实例已释放')
     if (signal?.aborted) throw new Error('Embedding 已中止')
     if (this.extractor) return this.extractor
     if (this.initPromise) return this.initPromise
@@ -78,9 +80,9 @@ export class LocalOnnxEmbedder implements EmbeddingProvider {
         transformers.env.allowRemoteModels = true
 
         const mirror = this.hfMirror?.trim() || process.env.HF_ENDPOINT?.trim()
-        if (mirror) {
-          transformers.env.remoteHost = mirror.endsWith('/') ? mirror : `${mirror}/`
-        }
+        transformers.env.remoteHost = mirror
+          ? (mirror.endsWith('/') ? mirror : `${mirror}/`)
+          : 'https://huggingface.co/'
 
         const createPipeline = transformers.pipeline as unknown as (
           task: 'feature-extraction',
@@ -92,6 +94,7 @@ export class LocalOnnxEmbedder implements EmbeddingProvider {
           dtype: this.dtype,
           device: 'cpu',
           progress_callback: (info: { status?: string; progress?: number }) => {
+            if (this.disposed) return
             if (info?.status === 'progress' && typeof info.progress === 'number') {
               this.state = 'downloading'
               this.downloadProgress = Math.max(0, Math.min(100, Math.round(info.progress)))
@@ -101,6 +104,11 @@ export class LocalOnnxEmbedder implements EmbeddingProvider {
           },
         })
 
+        if (this.disposed) {
+          await extractor.dispose?.().catch(() => {})
+          throw new Error('Embedding 实例已释放')
+        }
+
         this.extractor = extractor
         this.state = 'ready'
         this.downloadProgress = 100
@@ -108,8 +116,10 @@ export class LocalOnnxEmbedder implements EmbeddingProvider {
         return extractor
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err)
-        this.state = 'degraded'
-        this.degradedReason = msg
+        if (!this.disposed) {
+          this.state = 'degraded'
+          this.degradedReason = msg
+        }
         this.initPromise = null
         throw err
       }
@@ -143,6 +153,7 @@ export class LocalOnnxEmbedder implements EmbeddingProvider {
   }
 
   async dispose(): Promise<void> {
+    this.disposed = true
     const current = this.extractor
     this.extractor = null
     this.initPromise = null

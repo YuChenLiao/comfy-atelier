@@ -24,6 +24,7 @@ export interface ResolvedEmbeddingSettings {
   baseUrl: string
   apiKey: string
   geminiApiKey: string
+  geminiBaseUrl: string
 }
 
 export interface ResolvedRuntimeSettings {
@@ -200,6 +201,7 @@ export class SettingsService implements OnModuleInit {
       baseUrl,
       apiKey,
       geminiApiKey: runtime.geminiApiKey,
+      geminiBaseUrl: runtime.geminiBaseUrl,
     }
   }
 
@@ -303,6 +305,11 @@ export class SettingsService implements OnModuleInit {
       }
     }
 
+    // Validate embedding patch BEFORE writing any settings to DB so a 400 error never leaves partial state.
+    const embeddingPatch = input.embedding
+      ? await this.validateEmbeddingPatch(input.embedding)
+      : null
+
     if (input.defaultProvider === 'deepseek' || input.defaultProvider === 'gemini') {
       await this.upsert('defaultProvider', input.defaultProvider)
     }
@@ -326,15 +333,23 @@ export class SettingsService implements OnModuleInit {
     if (normalizedUrls.geminiBaseUrl !== undefined) {
       await this.upsert('geminiBaseUrl', normalizedUrls.geminiBaseUrl)
     }
-    if (input.embedding) {
-      await this.updateEmbedding(input.embedding)
+    if (embeddingPatch) {
+      await this.applyEmbeddingPatch(embeddingPatch)
     }
     return this.getPublic()
   }
 
-  private async updateEmbedding(emb: UpdateEmbeddingSettingsRequest): Promise<void> {
+  private async validateEmbeddingPatch(emb: UpdateEmbeddingSettingsRequest): Promise<{
+    provider?: EmbeddingProviderKind
+    model?: string
+    dtype?: EmbeddingOnnxDtype
+    hfMirror?: string | null
+    baseUrl?: string | null
+    apiKey?: string | null
+  }> {
     const current = await this.resolveEmbedding()
-    const clearingKey = emb.apiKey === null || (typeof emb.apiKey === 'string' && emb.apiKey.trim() === '')
+    // 只有显式 null 才清空密钥；空字符串表示保留旧值（与 DeepSeek/Gemini 一致）
+    const clearingKey = emb.apiKey === null
     const hasNewKey = typeof emb.apiKey === 'string' && emb.apiKey.trim() !== ''
     let normalizedUrl: string | null | undefined
 
@@ -348,8 +363,8 @@ export class SettingsService implements OnModuleInit {
       }
     }
 
-    const effectiveUrl = normalizedUrl === null ? '' : (normalizedUrl ?? current.baseUrl)
-    if (hasNewKey && effectiveUrl === '') {
+    // P0 URL+Key paired binding: saving a new key MUST explicitly include baseUrl in the same request.
+    if (hasNewKey && typeof normalizedUrl !== 'string') {
       throw new BadRequestException('Embedding 保存 API Key 时必须同时提交 Base URL')
     }
     if (typeof normalizedUrl === 'string') {
@@ -364,38 +379,45 @@ export class SettingsService implements OnModuleInit {
       }
     }
 
-    if (emb.provider && EMBEDDING_PROVIDERS.has(emb.provider)) {
-      await this.upsert('embedding_provider', emb.provider)
-    }
-    if (typeof emb.model === 'string') {
-      await this.upsert('embedding_model', emb.model.trim())
-    }
-    if (emb.dtype && EMBEDDING_DTYPES.has(emb.dtype)) {
-      await this.upsert('embedding_dtype', emb.dtype)
-    }
+    let normalizedMirror: string | null | undefined
     if (emb.hfMirror === null) {
-      await this.upsert('embedding_hf_mirror', '')
+      normalizedMirror = null
     } else if (typeof emb.hfMirror === 'string') {
       const trimmed = emb.hfMirror.trim()
       if (trimmed !== '') {
         try {
-          await this.upsert('embedding_hf_mirror', normalizeBaseUrl(trimmed))
+          normalizedMirror = normalizeBaseUrl(trimmed)
         } catch (err) {
           throw new BadRequestException(err instanceof Error ? err.message : String(err))
         }
       } else {
-        await this.upsert('embedding_hf_mirror', '')
+        normalizedMirror = null
       }
     }
-    if (normalizedUrl === null) {
-      await this.upsert('embedding_base_url', '')
-    } else if (typeof normalizedUrl === 'string') {
-      await this.upsert('embedding_base_url', normalizedUrl)
+
+    return {
+      ...(emb.provider && EMBEDDING_PROVIDERS.has(emb.provider) ? { provider: emb.provider } : {}),
+      ...(typeof emb.model === 'string' ? { model: emb.model.trim() } : {}),
+      ...(emb.dtype && EMBEDDING_DTYPES.has(emb.dtype) ? { dtype: emb.dtype } : {}),
+      ...(normalizedMirror !== undefined ? { hfMirror: normalizedMirror } : {}),
+      ...(normalizedUrl !== undefined ? { baseUrl: normalizedUrl } : {}),
+      ...(clearingKey ? { apiKey: null } : hasNewKey ? { apiKey: emb.apiKey!.trim() } : {}),
     }
-    if (clearingKey) {
-      await this.upsert('embedding_api_key', '')
-    } else if (hasNewKey) {
-      await this.upsert('embedding_api_key', emb.apiKey!.trim())
-    }
+  }
+
+  private async applyEmbeddingPatch(patch: {
+    provider?: EmbeddingProviderKind
+    model?: string
+    dtype?: EmbeddingOnnxDtype
+    hfMirror?: string | null
+    baseUrl?: string | null
+    apiKey?: string | null
+  }): Promise<void> {
+    if (patch.provider !== undefined) await this.upsert('embedding_provider', patch.provider)
+    if (patch.model !== undefined) await this.upsert('embedding_model', patch.model)
+    if (patch.dtype !== undefined) await this.upsert('embedding_dtype', patch.dtype)
+    if (patch.hfMirror !== undefined) await this.upsert('embedding_hf_mirror', patch.hfMirror ?? '')
+    if (patch.baseUrl !== undefined) await this.upsert('embedding_base_url', patch.baseUrl ?? '')
+    if (patch.apiKey !== undefined) await this.upsert('embedding_api_key', patch.apiKey ?? '')
   }
 }

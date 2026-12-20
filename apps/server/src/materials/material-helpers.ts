@@ -109,6 +109,49 @@ export function rowToMaterialEntry(row: typeof materialEntries.$inferSelect): Ma
   return out
 }
 
+export interface UploadedSlotImage {
+  slot: string
+  label: string
+  buffer: Buffer
+}
+
+export interface CreatePersonalEntryPayload {
+  id?: string
+  role?: MaterialRole
+  name: string
+  en?: string
+  subtitle?: string
+  description?: string
+  taxonomy?: string[]
+  tags?: string[]
+  prompt?: string
+  negativePrompt?: string
+  adult?: boolean
+  extra?: Record<string, unknown>
+  images?: UploadedSlotImage[]
+  fromAssetId?: string
+  fromAssetSlot?: string
+  fromAssetLabel?: string
+  fromMaterialRef?: string
+  fromMaterialSlot?: string
+}
+
+export interface UpdatePersonalEntryPayload {
+  role?: MaterialRole
+  name?: string
+  en?: string
+  subtitle?: string
+  description?: string
+  taxonomy?: string[]
+  tags?: string[]
+  prompt?: string
+  negativePrompt?: string
+  adult?: boolean
+  extra?: Record<string, unknown>
+  putImages?: UploadedSlotImage[]
+  removeSlots?: string[]
+}
+
 export function rowToMaterialCollection(row: typeof materialCollections.$inferSelect): MaterialCollection {
   const out: MaterialCollection = {
     id: row.id,

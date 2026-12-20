@@ -14,6 +14,8 @@ import { RagChunksBuilder } from './rag-chunks.builder.js'
 import type { RagChunkInput } from './rag-chunks.builder.js'
 
 const VECTOR_BATCH_SIZE = 16
+const LEXICAL_UPSERT_BATCH_SIZE = 64
+const SQL_IN_CHUNK_SIZE = 500
 const DEBOUNCE_MS = 1500
 
 function isAutoSyncEnabled(): boolean {
@@ -28,6 +30,14 @@ function isAutoSyncEnabled(): boolean {
 
 function yieldEventLoop(): Promise<void> {
   return new Promise(resolve => setImmediate(resolve))
+}
+
+function chunkArray<T>(items: readonly T[], size: number): T[][] {
+  const chunks: T[][] = []
+  for (let i = 0; i < items.length; i += size) {
+    chunks.push(items.slice(i, i + size))
+  }
+  return chunks
 }
 
 @Injectable()
@@ -115,18 +125,11 @@ export class RagIngestionService implements OnModuleInit, OnModuleDestroy {
     return this.getSyncProgress()
   }
 
-  /** 启动时两阶段非阻塞引导：先秒级词法入库全量，再自动向量化高价值个人域。 */
-  private async bootstrapSync(): Promise<void> {
-    await this.runSync({ scope: 'all', vectorize: false })
-    if (this.destroyed) return
-    await this.runSync({ scope: 'personal', vectorize: true })
-  }
-
-  startSync(req: RagSyncRequest = {}): Promise<RagSyncProgress> {
+  private trackInFlight(task: () => Promise<RagSyncProgress>): Promise<RagSyncProgress> {
     if (this.inFlightPromise) {
-      return Promise.resolve(this.getSyncProgress())
+      return this.inFlightPromise
     }
-    const promise = this.runSync(req)
+    const promise = task()
     this.inFlightPromise = promise
     void promise.finally(() => {
       if (this.inFlightPromise === promise) {
@@ -136,7 +139,24 @@ export class RagIngestionService implements OnModuleInit, OnModuleDestroy {
     return promise
   }
 
-  async runSync(req: RagSyncRequest = {}): Promise<RagSyncProgress> {
+  /** 启动时两阶段非阻塞引导：全程纳入 inFlightPromise 单飞锁，防止与手动同步或 PGlite 关闭竞态。 */
+  private bootstrapSync(): Promise<RagSyncProgress> {
+    return this.trackInFlight(async () => {
+      await this.executeSync({ scope: 'all', vectorize: false })
+      if (this.destroyed) return this.getSyncProgress()
+      return this.executeSync({ scope: 'personal', vectorize: true })
+    })
+  }
+
+  startSync(req: RagSyncRequest = {}): Promise<RagSyncProgress> {
+    return this.trackInFlight(() => this.executeSync(req))
+  }
+
+  runSync(req: RagSyncRequest = {}): Promise<RagSyncProgress> {
+    return this.startSync(req)
+  }
+
+  private async executeSync(req: RagSyncRequest = {}): Promise<RagSyncProgress> {
     if (this.destroyed) return this.getSyncProgress()
     const scope: RagSyncScope = req.scope ?? 'personal'
     const vectorize = req.vectorize !== false
@@ -225,21 +245,27 @@ export class RagIngestionService implements OnModuleInit, OnModuleDestroy {
     const desiredIds = new Set(desired.map(c => c.id))
 
     const toDelete = inScopeExisting.filter(r => !desiredIds.has(r.id)).map(r => r.id)
-    if (toDelete.length > 0 && !signal.aborted && !this.destroyed) {
-      await this.db.delete(ragChunks).where(inArray(ragChunks.id, toDelete))
+    for (const idBatch of chunkArray(toDelete, SQL_IN_CHUNK_SIZE)) {
+      if (signal.aborted || this.destroyed) return
+      await this.db.delete(ragChunks).where(inArray(ragChunks.id, idBatch))
     }
 
+    const changed: Array<{ chunk: RagChunkInput; existed: boolean }> = []
     for (const chunk of desired) {
-      if (signal.aborted || this.destroyed) break
       const prevHash = existingHashMap.get(chunk.id)
       if (prevHash === chunk.contentHash) {
         this.progress.processed += 1
-        continue
+      } else {
+        changed.push({ chunk, existed: prevHash !== undefined })
       }
+    }
 
+    for (const batch of chunkArray(changed, LEXICAL_UPSERT_BATCH_SIZE)) {
+      if (signal.aborted || this.destroyed) break
+      const now = new Date()
       await this.db
         .insert(ragChunks)
-        .values({
+        .values(batch.map(({ chunk }) => ({
           id: chunk.id,
           sourceType: chunk.sourceType,
           sourceId: chunk.sourceId,
@@ -250,26 +276,31 @@ export class RagIngestionService implements OnModuleInit, OnModuleDestroy {
           metadata: chunk.metadata,
           contentHash: chunk.contentHash,
           embeddingModel: null,
-          updatedAt: new Date(),
-        })
+          updatedAt: now,
+        })))
         .onConflictDoUpdate({
           target: ragChunks.id,
           set: {
-            pack: chunk.pack,
-            title: chunk.title,
-            content: chunk.content,
-            searchText: chunk.searchText,
-            metadata: chunk.metadata,
-            contentHash: chunk.contentHash,
+            pack: sql`excluded.pack`,
+            title: sql`excluded.title`,
+            content: sql`excluded.content`,
+            searchText: sql`excluded.search_text`,
+            metadata: sql`excluded.metadata`,
+            contentHash: sql`excluded.content_hash`,
             embeddingModel: null,
-            updatedAt: new Date(),
+            updatedAt: now,
           },
         })
 
-      if (this.dbMeta.pgvector && prevHash !== undefined) {
-        await this.db.execute(sql`UPDATE rag_chunks SET embedding = NULL WHERE id = ${chunk.id}`)
+      if (this.dbMeta.pgvector) {
+        const updatedExistingIds = batch.filter(item => item.existed).map(item => item.chunk.id)
+        if (updatedExistingIds.length > 0) {
+          const idList = sql.join(updatedExistingIds.map(id => sql`${id}`), sql`, `)
+          await this.db.execute(sql`UPDATE rag_chunks SET embedding = NULL WHERE id IN (${idList})`)
+        }
       }
-      this.progress.processed += 1
+      this.progress.processed += batch.length
+      await yieldEventLoop()
     }
   }
 
@@ -285,15 +316,25 @@ export class RagIngestionService implements OnModuleInit, OnModuleDestroy {
     const scopeIds = desired.map(c => c.id)
     if (scopeIds.length === 0) return
 
-    const existingRows = await this.db
-      .select({
-        id: ragChunks.id,
-        title: ragChunks.title,
-        content: ragChunks.content,
-        embeddingModel: ragChunks.embeddingModel,
-      })
-      .from(ragChunks)
-      .where(inArray(ragChunks.id, scopeIds))
+    const existingRows: Array<{
+      id: string
+      title: string
+      content: string
+      embeddingModel: string | null
+    }> = []
+    for (const idBatch of chunkArray(scopeIds, SQL_IN_CHUNK_SIZE)) {
+      if (signal.aborted || this.destroyed) return
+      const rows = await this.db
+        .select({
+          id: ragChunks.id,
+          title: ragChunks.title,
+          content: ragChunks.content,
+          embeddingModel: ragChunks.embeddingModel,
+        })
+        .from(ragChunks)
+        .where(inArray(ragChunks.id, idBatch))
+      existingRows.push(...rows)
+    }
 
     const pending = existingRows.filter(row => forceReembed || row.embeddingModel !== modelTag)
     if (pending.length === 0) return

@@ -1,8 +1,9 @@
 import fs from 'node:fs/promises'
-import { Inject, Injectable, Logger, Optional } from '@nestjs/common'
+import { BadRequestException, ForbiddenException, Inject, Injectable, Logger, Optional } from '@nestjs/common'
 import { sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import type {
+  AssetItemDto,
   RagSearchHit,
   RagSearchMode,
   RagSearchRequest,
@@ -117,34 +118,71 @@ export class RagSearchService {
   async search(req: RagSearchRequest): Promise<RagSearchResponse> {
     const started = Date.now()
     const requestedMode: RagSearchMode = req.mode ?? 'hybrid'
-    const limit = Math.max(1, Math.min(30, Math.floor(req.limit ?? 8)))
+    const rawLimit = typeof req.limit === 'number' && Number.isFinite(req.limit) ? req.limit : 8
+    const limit = Math.max(1, Math.min(30, Math.floor(rawLimit)))
     let effectiveQuery = (req.query ?? '').trim()
     let degradedReason: string | undefined
+
+    // 0) Resolve & authorize imageAssetId UPFRONT so security/validation errors propagate cleanly
+    //    and lexical-only / pgvector=false / fallback paths always have asset metadata available.
+    let resolvedAsset: AssetItemDto | undefined
+    let assetFallbackText = ''
+    if (req.imageAssetId && req.imageAssetId.trim() !== '') {
+      if (!this.assets) {
+        throw new BadRequestException('资产服务未就绪，无法解析 imageAssetId')
+      }
+      const asset = await this.assets.getById(req.imageAssetId.trim())
+      if (asset.trashedAt) {
+        throw new BadRequestException('引用的资产已移入回收站，拒绝读取')
+      }
+      if (this.workbench && !this.workbench.isAuthorizedPath(asset.filePath)) {
+        throw new ForbiddenException('拒绝读取未授权路径内的图片资产')
+      }
+      resolvedAsset = asset
+      assetFallbackText = [asset.positivePrompt, asset.workflowId, asset.checkpoint]
+        .filter(Boolean)
+        .join(' ')
+        .trim()
+    }
+
+    const mergeFallbackQuery = (): void => {
+      if (!assetFallbackText) return
+      if (!effectiveQuery) {
+        effectiveQuery = assetFallbackText
+      } else if (!effectiveQuery.includes(assetFallbackText)) {
+        effectiveQuery = `${effectiveQuery} ${assetFallbackText}`
+      }
+    }
 
     const filterConditions = this.buildFilterConditions(req)
 
     let denseRows: RawChunkRow[] = []
     let lexicalRows: RawChunkRow[] = []
+    let denseExecuted = false
+    let lexicalExecuted = false
     let activeModelTag: string | null = await this.embedding.getCurrentModelTag()
 
     // 1) Dense Vector Leg
     if (requestedMode !== 'lexical' && this.dbMeta.pgvector && activeModelTag) {
       try {
-        const denseRes = await this.runDenseLeg(effectiveQuery, req.imageAssetId, filterConditions)
+        const denseRes = await this.runDenseLeg(
+          effectiveQuery,
+          resolvedAsset,
+          assetFallbackText,
+          filterConditions,
+        )
         if (denseRes) {
           denseRows = denseRes.rows
+          denseExecuted = true
           activeModelTag = denseRes.modelTag
-          if (denseRes.fallbackQuery) {
-            effectiveQuery = effectiveQuery
-              ? `${effectiveQuery} ${denseRes.fallbackQuery}`
-              : denseRes.fallbackQuery
-          }
+          if (denseRes.usedMetadataFallback) mergeFallbackQuery()
           if (denseRes.note) degradedReason = denseRes.note
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err)
         degradedReason = msg
         this.logger.warn(`RAG 向量检索降级为词法检索: ${msg}`)
+        if (resolvedAsset) mergeFallbackQuery()
       }
     } else if (requestedMode !== 'lexical') {
       if (!this.dbMeta.pgvector) {
@@ -153,18 +191,22 @@ export class RagSearchService {
         const st = await this.embedding.getStatus()
         if (st.degradedReason) degradedReason = st.degradedReason
       }
+      if (resolvedAsset) mergeFallbackQuery()
+    } else if (resolvedAsset) {
+      mergeFallbackQuery()
     }
 
     // 2) Lexical Leg
     if (requestedMode !== 'vector' && effectiveQuery !== '') {
       lexicalRows = await this.runLexicalLeg(effectiveQuery, filterConditions)
+      lexicalExecuted = true
     }
 
     // 3) RRF Fusion
     const hits = this.fuseRrf(denseRows, lexicalRows, limit)
-    const modeUsed: RagSearchMode = denseRows.length > 0 && lexicalRows.length > 0
+    const modeUsed: RagSearchMode = denseExecuted && lexicalExecuted
       ? 'hybrid'
-      : denseRows.length > 0
+      : denseExecuted
         ? 'vector'
         : 'lexical'
 
@@ -201,29 +243,32 @@ export class RagSearchService {
 
   private async runDenseLeg(
     query: string,
-    imageAssetId: string | undefined,
+    resolvedAsset: AssetItemDto | undefined,
+    assetFallbackText: string,
     filterConditions: SQL[],
-  ): Promise<{ rows: RawChunkRow[]; modelTag: string; fallbackQuery?: string; note?: string } | null> {
+  ): Promise<{ rows: RawChunkRow[]; modelTag: string; usedMetadataFallback?: boolean; note?: string } | null> {
     let embedded: { vector: number[]; modelTag: string } | null = null
-    let fallbackQuery: string | undefined
+    let usedMetadataFallback = false
     let note: string | undefined
 
-    if (imageAssetId && this.assets) {
-      const asset = await this.assets.getById(imageAssetId)
-      if (asset.trashedAt) {
-        throw new Error('引用的资产已移入回收站，拒绝读取')
-      }
-      if (this.workbench && !this.workbench.isAuthorizedPath(asset.filePath)) {
-        throw new Error('拒绝读取未授权路径内的图片资产')
-      }
+    if (resolvedAsset) {
       const status = await this.embedding.getStatus()
       if (status.supportsImage) {
-        const bytes = await fs.readFile(asset.filePath)
-        embedded = await this.embedding.embedImage(bytes, asset.mime)
+        try {
+          const bytes = await fs.readFile(resolvedAsset.filePath)
+          embedded = await this.embedding.embedImage(bytes, resolvedAsset.mime)
+        } catch (err) {
+          note = `图片多模态向量失败（${err instanceof Error ? err.message : String(err)}），已自动回退资产元数据检索`
+          usedMetadataFallback = true
+          const combined = [query, assetFallbackText].filter(Boolean).join(' ').trim()
+          if (combined) {
+            embedded = await this.embedding.embedQuery(combined)
+          }
+        }
       } else {
-        fallbackQuery = [asset.positivePrompt, asset.workflowId, asset.checkpoint].filter(Boolean).join(' ')
+        usedMetadataFallback = true
         note = '当前 Embedding 模型不支持原生图片向量，已自动使用该资产的提示词与工作流元数据检索'
-        const combined = [query, fallbackQuery].filter(Boolean).join(' ').trim()
+        const combined = [query, assetFallbackText].filter(Boolean).join(' ').trim()
         if (combined) {
           embedded = await this.embedding.embedQuery(combined)
         }
@@ -252,7 +297,7 @@ export class RagSearchService {
     return {
       rows: extractRows<RawChunkRow>(raw),
       modelTag: embedded.modelTag,
-      fallbackQuery,
+      usedMetadataFallback,
       note,
     }
   }

@@ -6,10 +6,17 @@ import {
 } from './embedding.types.js'
 import type { EmbeddingProvider, EmbeddingProviderStatus } from './embedding.types.js'
 
+function normalizeGeminiBaseUrl(raw?: string): string | undefined {
+  const trimmed = raw?.trim().replace(/\/+$/, '')
+  if (!trimmed) return undefined
+  if (trimmed === 'https://generativelanguage.googleapis.com') return undefined
+  return trimmed.replace(/\/(v1beta|v1)$/i, '')
+}
+
 export class GeminiEmbedder implements EmbeddingProvider {
   readonly kind = 'gemini' as const
   readonly modelTag: string
-  readonly supportsImage = true
+  readonly supportsImage: boolean
 
   private readonly ai: GoogleGenAI
   private state: EmbeddingModelState = 'ready'
@@ -18,9 +25,15 @@ export class GeminiEmbedder implements EmbeddingProvider {
   constructor(
     apiKey: string,
     private readonly modelId: string = 'gemini-embedding-001',
+    baseUrl?: string,
   ) {
-    this.ai = new GoogleGenAI({ apiKey })
+    const customBase = normalizeGeminiBaseUrl(baseUrl)
+    this.ai = new GoogleGenAI({
+      apiKey,
+      ...(customBase ? { httpOptions: { baseUrl: customBase } } : {}),
+    })
     this.modelTag = `gemini:${modelId}:d${CANONICAL_EMBEDDING_DIM}`
+    this.supportsImage = /embedding-2|multimodal/i.test(modelId)
   }
 
   getState(): EmbeddingProviderStatus {
@@ -83,25 +96,33 @@ export class GeminiEmbedder implements EmbeddingProvider {
 
   async embedImage(imageBytes: Buffer, mimeType: string, signal?: AbortSignal): Promise<number[]> {
     if (signal?.aborted) throw new Error('Embedding 已中止')
-    const res = await this.ai.models.embedContent({
-      model: this.modelId,
-      contents: [
-        {
-          inlineData: {
-            data: imageBytes.toString('base64'),
-            mimeType,
+    try {
+      const res = await this.ai.models.embedContent({
+        model: this.modelId,
+        contents: [
+          {
+            inlineData: {
+              data: imageBytes.toString('base64'),
+              mimeType,
+            },
           },
+        ],
+        config: {
+          taskType: 'RETRIEVAL_QUERY',
+          outputDimensionality: CANONICAL_EMBEDDING_DIM,
         },
-      ],
-      config: {
-        taskType: 'RETRIEVAL_QUERY',
-        outputDimensionality: CANONICAL_EMBEDDING_DIM,
-      },
-    })
-    const values = res.embeddings?.[0]?.values
-    if (!values || values.length === 0) {
-      throw new Error('Gemini 图片 Embedding 未返回有效向量')
+      })
+      const values = res.embeddings?.[0]?.values
+      if (!values || values.length === 0) {
+        throw new Error('Gemini 图片 Embedding 未返回有效向量')
+      }
+      this.state = 'ready'
+      this.degradedReason = undefined
+      return normalizeVectorTo768(values, { allowMrlTruncate: true })
+    } catch (err) {
+      this.state = 'degraded'
+      this.degradedReason = err instanceof Error ? err.message : String(err)
+      throw err
     }
-    return normalizeVectorTo768(values, { allowMrlTruncate: true })
   }
 }

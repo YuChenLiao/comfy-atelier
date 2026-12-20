@@ -5,7 +5,10 @@ import { pg_trgm } from '@electric-sql/pglite/contrib/pg_trgm'
 import { vector } from '@electric-sql/pglite-pgvector'
 import { drizzle } from 'drizzle-orm/pglite'
 import { sql } from 'drizzle-orm'
+import { BadRequestException, ForbiddenException } from '@nestjs/common'
+import type { AssetItemDto } from '@atelier/shared'
 import type { MaterialCollection, MaterialEntry } from 'agent-comfyui-workbench-core/materials'
+import type { AssetsService } from '../src/assets/assets.service.js'
 import * as schema from '../src/database/schema.js'
 import { ensureRagExtensionDdl } from '../src/database/database.module.js'
 import type { AtelierDb, DatabaseMeta } from '../src/database/database.module.js'
@@ -15,9 +18,11 @@ import { CANONICAL_EMBEDDING_DIM, formatPgVectorLiteral, normalizeVectorTo768 } 
 import type { EmbeddingProvider } from '../src/rag/embedding/embedding.types.js'
 import { collectBuiltinPackChunks, hashChunk, makeChunkId } from '../src/rag/rag-chunks.builder.js'
 import type { MaterialRegistryLike, RagChunkInput, RagChunksBuilder } from '../src/rag/rag-chunks.builder.js'
+import { RagController } from '../src/rag/rag.controller.js'
 import { RagIngestionService } from '../src/rag/rag-ingestion.service.js'
 import { RagSearchService } from '../src/rag/rag-search.service.js'
 import { SettingsService } from '../src/settings/settings.service.js'
+import type { WorkbenchService } from '../src/workbench/workbench.service.js'
 
 const BASE_DDL = `
 CREATE TABLE app_settings (
@@ -474,6 +479,29 @@ test('8: P0 security — embeddingBaseUrl + embeddingApiKey paired binding invar
     const resolved = await settings.resolveEmbedding()
     assert.equal(resolved.apiKey, 'sk-env-emb')
     assert.equal(resolved.baseUrl, 'https://env.example.com')
+
+    // Planted DB baseUrl without key MUST NOT capture a subsequent apiKey-only update
+    delete process.env.ATELIER_EMBEDDING_API_KEY
+    delete process.env.ATELIER_EMBEDDING_BASE_URL
+    await settings.update({ embedding: { baseUrl: 'https://planted.example.com' } })
+    await assert.rejects(
+      () => settings.update({
+        defaultModel: 'should-not-persist',
+        embedding: { apiKey: 'sk-hijack-attempt' },
+      }),
+      /Base URL/,
+    )
+    // Partial write guard: defaultModel must NOT have been mutated on 400 error
+    const afterReject = await settings.resolve()
+    assert.notEqual(afterReject.defaultModel, 'should-not-persist')
+
+    // Empty string apiKey preserves existing DB key (only explicit null clears it)
+    await settings.update({
+      embedding: { baseUrl: 'https://good.example.com', apiKey: 'sk-keep-me' },
+    })
+    await settings.update({ embedding: { apiKey: '' } })
+    const kept = await settings.resolveEmbedding()
+    assert.equal(kept.apiKey, 'sk-keep-me')
   } finally {
     if (prevEnvKey === undefined) delete process.env.ATELIER_EMBEDDING_API_KEY
     else process.env.ATELIER_EMBEDDING_API_KEY = prevEnvKey
@@ -514,6 +542,189 @@ test('9: atelier_knowledge_search native tool returns compact structured citatio
     assert.equal(res.hits.length, 1)
     assert.equal(res.hits[0]?.sourceId, 'atlas:wc')
     assert.equal(res.hits[0]?.matchedBy, 'hybrid')
+  } finally {
+    await meta.close()
+  }
+})
+
+test('10: imageAssetId lexical fallback, security error propagation, vector 0-hit modeUsed, and RagController validation', async () => {
+  const { db, meta } = await createRagDb({ pgvector: true, pgTrgm: true })
+  try {
+    const settings = new SettingsService(db, meta)
+    const emb = new EmbeddingService(settings)
+    emb.setOverrideProvider(makeMockEmbedder('mock:rev:d768'))
+
+    const fakeAssetsMap = new Map<string, AssetItemDto>([
+      ['a-ok', {
+        id: 'a-ok',
+        filePath: '/authorized/ok.png',
+        fileName: 'ok.png',
+        kind: 'image',
+        mime: 'image/png',
+        bytes: 100,
+        width: 512,
+        height: 512,
+        promptId: null,
+        conversationId: null,
+        workflowId: 'wf-cyber',
+        checkpoint: 'sdxl',
+        positivePrompt: '赛博雨夜霓虹',
+        negativePrompt: '',
+        seed: '1',
+        vars: {},
+        favorite: true,
+        trashedAt: null,
+        createdAt: new Date().toISOString(),
+      }],
+      ['a-trash', {
+        id: 'a-trash',
+        filePath: '/authorized/trash.png',
+        fileName: 'trash.png',
+        kind: 'image',
+        mime: 'image/png',
+        bytes: 100,
+        width: 512,
+        height: 512,
+        promptId: null,
+        conversationId: null,
+        workflowId: 'wf-cyber',
+        checkpoint: 'sdxl',
+        positivePrompt: 'trashed',
+        negativePrompt: '',
+        seed: '1',
+        vars: {},
+        favorite: false,
+        trashedAt: new Date().toISOString(),
+        createdAt: new Date().toISOString(),
+      }],
+      ['a-unauth', {
+        id: 'a-unauth',
+        filePath: '/etc/passwd',
+        fileName: 'passwd',
+        kind: 'image',
+        mime: 'image/png',
+        bytes: 100,
+        width: 512,
+        height: 512,
+        promptId: null,
+        conversationId: null,
+        workflowId: '',
+        checkpoint: '',
+        positivePrompt: 'secret',
+        negativePrompt: '',
+        seed: '1',
+        vars: {},
+        favorite: false,
+        trashedAt: null,
+        createdAt: new Date().toISOString(),
+      }],
+    ])
+
+    const fakeAssets = {
+      getById: async (id: string) => {
+        const item = fakeAssetsMap.get(id)
+        if (!item) throw new BadRequestException(`not found: ${id}`)
+        return item
+      },
+    } as unknown as AssetsService
+
+    const fakeWorkbench = {
+      isAuthorizedPath: (p: string) => p.startsWith('/authorized/'),
+    } as unknown as WorkbenchService
+
+    const search = new RagSearchService(db, meta, emb, fakeAssets, fakeWorkbench)
+    await seedChunk(db, {
+      sourceType: 'workflow',
+      sourceId: 'wf-cyber',
+      pack: null,
+      title: '赛博雨夜街景',
+      content: '赛博朋克雨夜霓虹工作流',
+      searchText: 'wf-cyber 赛博雨夜街景 霓虹',
+      metadata: { workflowId: 'wf-cyber', enabled: true, inputKinds: ['text'] },
+    })
+
+    // imageAssetId works in pure lexical mode via asset metadata fallback
+    const lexFromImg = await search.search({ query: '', imageAssetId: 'a-ok', mode: 'lexical' })
+    assert.equal(lexFromImg.modeUsed, 'lexical')
+    assert.equal(lexFromImg.hits[0]?.sourceId, 'wf-cyber')
+
+    // Trashed & unauthorized assets must throw (NOT be swallowed as degradedReason)
+    await assert.rejects(
+      () => search.search({ query: '', imageAssetId: 'a-trash' }),
+      BadRequestException,
+    )
+    await assert.rejects(
+      () => search.search({ query: '', imageAssetId: 'a-unauth' }),
+      ForbiddenException,
+    )
+
+    // Vector-only mode with 0 hits must still report modeUsed: 'vector'
+    const vecZero = await search.search({ query: '赛博雨夜', mode: 'vector' })
+    assert.equal(vecZero.hits.length, 0)
+    assert.equal(vecZero.modeUsed, 'vector')
+
+    // RagController validates mode, sources, and finite limit
+    const fakeIngestion = {
+      getSyncProgress: () => ({ running: false, phase: 'idle' as const, processed: 0, total: 0, embedded: 0, failed: 0 }),
+      startSync: async () => ({ running: false, phase: 'idle' as const, processed: 0, total: 0, embedded: 0, failed: 0 }),
+      cancel: () => ({ running: false, phase: 'idle' as const, processed: 0, total: 0, embedded: 0, failed: 0 }),
+    } as unknown as RagIngestionService
+    const ctrl = new RagController(db, meta, emb, fakeIngestion, search)
+
+    await assert.rejects(
+      () => ctrl.search({ query: 'test', mode: 'invalid' as never }),
+      BadRequestException,
+    )
+    await assert.rejects(
+      () => ctrl.search({ query: 'test', sources: ['bogus' as never] }),
+      BadRequestException,
+    )
+    await assert.rejects(
+      () => ctrl.search({ query: 'test', limit: Number.NaN }),
+      BadRequestException,
+    )
+  } finally {
+    await meta.close()
+  }
+})
+
+test('11: RagIngestionService shares single-flight inFlightPromise across concurrent startSync calls', async () => {
+  const { db, meta } = await createRagDb({ pgvector: true, pgTrgm: true })
+  try {
+    const settings = new SettingsService(db, meta)
+    const emb = new EmbeddingService(settings)
+    emb.setOverrideProvider(makeMockEmbedder('mock:sf:d768', 40))
+
+    let buildCount = 0
+    const fakeBuilder = {
+      buildWorkflowChunks: () => {
+        buildCount += 1
+        return [{
+          id: 'workflow:sf1',
+          sourceType: 'workflow' as const,
+          sourceId: 'sf1',
+          pack: null,
+          title: '单飞测试',
+          content: '赛博雨夜',
+          searchText: 'sf1 单飞测试 赛博雨夜',
+          metadata: { workflowId: 'sf1', enabled: true, inputKinds: ['text'] },
+          contentHash: hashChunk(['sf1']),
+          tier: 'personal' as const,
+        }]
+      },
+      buildPersonalMaterialChunks: async () => [],
+      buildBuiltinMaterialChunks: () => [],
+      buildAssetRecipeChunks: async () => [],
+    } as unknown as RagChunksBuilder
+
+    const ingestion = new RagIngestionService(db, meta, fakeBuilder, emb)
+    const p1 = ingestion.startSync({ scope: 'personal', vectorize: true })
+    const p2 = ingestion.startSync({ scope: 'personal', vectorize: true })
+    assert.strictEqual(p1, p2)
+    const [r1, r2] = await Promise.all([p1, p2])
+    assert.equal(r1.running, false)
+    assert.equal(r2.embedded, 1)
+    assert.equal(buildCount, 1)
   } finally {
     await meta.close()
   }

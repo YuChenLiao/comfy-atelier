@@ -40,6 +40,11 @@ import {
   rowToMaterialEntry,
   validateImageBuffer,
 } from './material-helpers.js'
+import type {
+  CreatePersonalEntryPayload,
+  UpdatePersonalEntryPayload,
+  UploadedSlotImage,
+} from './material-helpers.js'
 import {
   createPgPersonalProvider,
   executeInspectMaterial,
@@ -47,47 +52,10 @@ import {
   resolvePersonalEntryInlineImage,
 } from './material-inspect.js'
 
-export interface UploadedSlotImage {
-  slot: string
-  label: string
-  buffer: Buffer
-}
-
-export interface CreatePersonalEntryPayload {
-  id?: string
-  role?: MaterialRole
-  name: string
-  en?: string
-  subtitle?: string
-  description?: string
-  taxonomy?: string[]
-  tags?: string[]
-  prompt?: string
-  negativePrompt?: string
-  adult?: boolean
-  extra?: Record<string, unknown>
-  images?: UploadedSlotImage[]
-  fromAssetId?: string
-  fromAssetSlot?: string
-  fromAssetLabel?: string
-  fromMaterialRef?: string
-  fromMaterialSlot?: string
-}
-
-export interface UpdatePersonalEntryPayload {
-  role?: MaterialRole
-  name?: string
-  en?: string
-  subtitle?: string
-  description?: string
-  taxonomy?: string[]
-  tags?: string[]
-  prompt?: string
-  negativePrompt?: string
-  adult?: boolean
-  extra?: Record<string, unknown>
-  putImages?: UploadedSlotImage[]
-  removeSlots?: string[]
+export type {
+  CreatePersonalEntryPayload,
+  UpdatePersonalEntryPayload,
+  UploadedSlotImage,
 }
 
 function resolveDefaultMaterialsDir(): string {
