@@ -77,6 +77,10 @@ export const api = {
     requestJson<RunStatusDto>(`/api/runs/${encodeURIComponent(promptId)}/recheck`, {
       method: 'POST',
     }),
+  cancelRun: (promptId: string) =>
+    requestJson<RunStatusDto>(`/api/runs/${encodeURIComponent(promptId)}/cancel`, {
+      method: 'POST',
+    }),
   toggleStar: (promptId: string, starred?: boolean) =>
     requestJson<GenerationRunDto>(`/api/runs/${encodeURIComponent(promptId)}/star`, {
       method: 'POST',

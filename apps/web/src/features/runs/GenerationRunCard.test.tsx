@@ -155,4 +155,45 @@ describe('GenerationRunCard polling state machine', () => {
     expect(getStatusSpy).not.toHaveBeenCalled()
     expect(screen.getByText('oom')).toBeInTheDocument()
   })
+
+  it('cancels an active run when clicking 取消 and stops polling', async () => {
+    const getStatusSpy = vi.spyOn(api, 'getRunStatus').mockResolvedValue({
+      promptId: 'pid-cancel',
+      state: 'running',
+      progress: { value: 3, max: 20 },
+    })
+    const cancelSpy = vi.spyOn(api, 'cancelRun').mockResolvedValue({
+      promptId: 'pid-cancel',
+      state: 'cancelled',
+      error: { code: 'execution_interrupted', message: '任务已被用户手动取消' },
+    })
+
+    render(
+      <GenerationRunCard
+        promptId="pid-cancel"
+        onOpenLightbox={vi.fn()}
+        onRerun={vi.fn()}
+        onStarToggle={vi.fn()}
+      />,
+    )
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(getStatusSpy).toHaveBeenCalledTimes(1)
+
+    const cancelBtn = screen.getByRole('button', { name: '取消' })
+    await act(async () => {
+      fireEvent.click(cancelBtn)
+      await Promise.resolve()
+    })
+
+    expect(cancelSpy).toHaveBeenCalledWith('pid-cancel')
+    expect(screen.getByText('已取消')).toBeInTheDocument()
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000)
+    })
+    expect(getStatusSpy).toHaveBeenCalledTimes(1)
+  })
 })

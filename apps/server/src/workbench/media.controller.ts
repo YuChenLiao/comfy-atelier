@@ -65,6 +65,13 @@ export class MediaController {
     return status
   }
 
+  @Post('runs/:promptId/cancel')
+  async cancelRun(@Param('promptId') promptId: string): Promise<RunStatusDto> {
+    const status = await this.runSync.cancelRun(promptId)
+    if (!status) throw new NotFoundException(`找不到运行记录：${promptId}`)
+    return status
+  }
+
   @Get('runs/:promptId/preview')
   runPreview(@Param('promptId') promptId: string, @Res() res: Response): void {
     const preview = this.workbench.getRunPreview(promptId)

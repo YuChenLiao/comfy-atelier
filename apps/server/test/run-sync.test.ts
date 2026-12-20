@@ -214,3 +214,51 @@ test('RunSyncService starts and cleans up its periodic interval on module lifecy
   sync.onModuleDestroy()
   sync.onModuleDestroy() // idempotent
 })
+
+test('cancelRun cancels active runs via driver, marks DB cancelled, and is idempotent on terminal runs', async () => {
+  await db.insert(schema.generationRuns).values([
+    { promptId: 'cancel-active', conversationId: convId, workflowId: 'wf', state: 'running', artifacts: [] },
+    {
+      promptId: 'cancel-done',
+      conversationId: convId,
+      workflowId: 'wf',
+      state: 'done',
+      artifacts: [{ path: '/out/done.png' }],
+      finishedAt: new Date(),
+    },
+  ])
+
+  const cancelledIds: string[] = []
+  const memMap = new Map<string, Record<string, unknown>>([
+    ['cancel-active', { state: 'running' }],
+    ['cancel-done', { state: 'done', artifacts: [{ path: '/out/done.png' }] }],
+  ])
+
+  const wb = makeWorkbench(memMap)
+  const runsObj = (wb.runtime as unknown as { driver: { runs: Record<string, unknown> } }).driver.runs
+  runsObj.cancel = async (pid: string) => {
+    cancelledIds.push(pid)
+    return true
+  }
+  runsObj.recordUpdate = (pid: string, patch: Record<string, unknown>) => {
+    const cur = memMap.get(pid)
+    if (cur) Object.assign(cur, patch)
+  }
+
+  const sync = new RunSyncService(db, wb)
+  assert.equal(await sync.cancelRun('cancel-missing'), null)
+
+  // Terminal run is not cancelled
+  const doneRes = await sync.cancelRun('cancel-done')
+  assert.equal(doneRes?.state, 'done')
+  assert.deepEqual(cancelledIds, [])
+
+  // Active run is cancelled in driver, mem, and DB
+  const activeRes = await sync.cancelRun('cancel-active')
+  assert.deepEqual(cancelledIds, ['cancel-active'])
+  assert.equal(activeRes?.state, 'cancelled')
+
+  const [dbRow] = await db.select().from(schema.generationRuns).where(eq(schema.generationRuns.promptId, 'cancel-active'))
+  assert.equal(dbRow?.state, 'cancelled')
+  assert.ok(dbRow?.finishedAt instanceof Date)
+})

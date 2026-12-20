@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { AlertCircle, CheckCircle2, Loader2, Maximize2, RefreshCw, Star } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { AlertCircle, CheckCircle2, Loader2, Maximize2, RefreshCw, Square, Star } from 'lucide-react'
 import type { GenerationRunDto, RunArtifact, RunStatusDto } from '@atelier/shared'
 import { api, ApiError } from '../../api/client.js'
 import { nextPollDelayMs, RUN_POLL_STOP_STATES, shouldAutoPollInitial } from './run-poll-policy.js'
@@ -33,7 +33,9 @@ export function GenerationRunCard({
   const [pollError, setPollError] = useState<string | null>(null)
   const [isNotFound, setIsNotFound] = useState(false)
   const [isRechecking, setIsRechecking] = useState(false)
+  const [isCancelling, setIsCancelling] = useState(false)
   const [pollEpoch, setPollEpoch] = useState(0)
+  const stopPollingRef = useRef<(() => void) | null>(null)
 
   useEffect(() => {
     if (pollEpoch === 0 && !shouldAutoPollInitial(initialRun)) {
@@ -85,13 +87,36 @@ export function GenerationRunCard({
       }
     }
 
-    void poll()
-    return () => {
+    const stop = (): void => {
       cancelled = true
       ac.abort()
       if (timer) clearTimeout(timer)
     }
+    stopPollingRef.current = stop
+
+    void poll()
+    return () => {
+      if (stopPollingRef.current === stop) stopPollingRef.current = null
+      stop()
+    }
   }, [promptId, pollEpoch])
+
+  const handleCancel = async (): Promise<void> => {
+    if (isCancelling) return
+    setIsCancelling(true)
+    setPollError(null)
+    try {
+      const next = await api.cancelRun(promptId)
+      if (RUN_POLL_STOP_STATES.has(next.state)) {
+        stopPollingRef.current?.()
+      }
+      setStatus(prev => ({ ...prev, ...next }))
+    } catch (err) {
+      setPollError(err instanceof Error ? err.message : '取消任务失败')
+    } finally {
+      setIsCancelling(false)
+    }
+  }
 
   const handleRecheck = async (): Promise<void> => {
     if (isRechecking) return
@@ -149,7 +174,20 @@ export function GenerationRunCard({
           </span>
         </div>
 
-        <span className="font-mono text-[10px] text-[var(--at-ink-muted)]">{promptId.slice(0, 8)}</span>
+        <div className="flex items-center gap-2">
+          {isActive && (
+            <button
+              type="button"
+              disabled={isCancelling}
+              onClick={() => void handleCancel()}
+              className="inline-flex items-center gap-1 rounded-md border border-rose-500/35 bg-rose-500/10 px-2 py-0.5 text-[10px] font-medium text-rose-600 transition hover:bg-rose-500/20 disabled:cursor-not-allowed disabled:opacity-50 dark:text-rose-200"
+            >
+              <Square className="h-2.5 w-2.5 fill-current" />
+              {isCancelling ? '取消中…' : '取消'}
+            </button>
+          )}
+          <span className="font-mono text-[10px] text-[var(--at-ink-muted)]">{promptId.slice(0, 8)}</span>
+        </div>
       </div>
 
       {/* 采样进度条 */}

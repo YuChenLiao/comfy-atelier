@@ -1,6 +1,7 @@
 import { Inject, Injectable, Logger } from '@nestjs/common'
 import type { OnModuleDestroy, OnModuleInit } from '@nestjs/common'
 import { eq, inArray } from 'drizzle-orm'
+import { markInterrupted, stopWatcher } from 'agent-comfyui-workbench-core'
 import type { RunArtifact, RunState, RunStatusDto } from '@atelier/shared'
 import { DRIZZLE } from '../database/database.module.js'
 import type { AtelierDb } from '../database/database.module.js'
@@ -13,6 +14,11 @@ const ACTIVE_OR_UNKNOWN_STATES: RunState[] = ['queued', 'running', 'unknown']
 export const UNCONFIRMED_AFTER_RESTART_ERROR = {
   code: 'unconfirmed_after_restart',
   message: '服务重启后尚未确认任务状态，请重新核对',
+} as const
+
+export const CANCELLED_BY_USER_ERROR = {
+  code: 'execution_interrupted',
+  message: '任务已被用户手动取消',
 } as const
 
 interface MemRunLike {
@@ -261,6 +267,59 @@ export class RunSyncService implements OnModuleInit, OnModuleDestroy {
           })
         }
       }
+    }
+
+    return this.workbench.getRunStatus(promptId)
+  }
+
+  async cancelRun(promptId: string): Promise<RunStatusDto | null> {
+    const [row] = await this.db
+      .select()
+      .from(generationRuns)
+      .where(eq(generationRuns.promptId, promptId))
+    const memBefore = this.workbench.runtime.driver.runs.get(promptId) as MemRunLike | undefined
+
+    if (!row && !memBefore) return null
+
+    const currentState = (row?.state ?? memBefore?.state ?? 'unknown') as RunState
+    if (TERMINAL_RUN_STATES.has(currentState)) {
+      return this.workbench.getRunStatus(promptId)
+    }
+
+    const now = Date.now()
+    markInterrupted(promptId)
+    stopWatcher(promptId, { cancelled: true })
+
+    const runsOps = this.workbench.runtime.driver.runs
+    try {
+      if (typeof runsOps.cancel === 'function') {
+        await runsOps.cancel(promptId)
+      } else if (typeof runsOps.interrupt === 'function') {
+        await runsOps.interrupt()
+      }
+    } catch (err) {
+      this.logger.warn(`cancelRun(${promptId}) upstream interrupt failed: ${err instanceof Error ? err.message : String(err)}`)
+    }
+
+    if (typeof runsOps.recordUpdate === 'function') {
+      runsOps.recordUpdate(promptId, {
+        state: 'cancelled',
+        finishedAt: now,
+        queuePosition: undefined,
+        progress: undefined,
+        error: { ...CANCELLED_BY_USER_ERROR },
+      })
+    }
+
+    if (row && canApplyRunState(row.state, 'cancelled')) {
+      await this.db
+        .update(generationRuns)
+        .set({
+          state: 'cancelled',
+          finishedAt: new Date(now),
+          error: { ...CANCELLED_BY_USER_ERROR },
+        })
+        .where(eq(generationRuns.promptId, promptId))
     }
 
     return this.workbench.getRunStatus(promptId)
