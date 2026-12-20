@@ -40,7 +40,7 @@ function extractRows<T>(res: unknown): T[] {
   return []
 }
 
-@Controller('rag')
+@Controller('api/rag')
 export class RagController {
   constructor(
     @Inject(DRIZZLE) private readonly db: AtelierDb,

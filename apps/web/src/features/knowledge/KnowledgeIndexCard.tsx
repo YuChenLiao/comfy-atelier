@@ -108,10 +108,23 @@ export function KnowledgeIndexCard({
       )}
 
       {!status ? (
-        <div className="flex items-center gap-2 py-2 text-[11px] text-[var(--at-ink-muted)]">
-          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          <span>正在读取知识库状态…</span>
-        </div>
+        loading ? (
+          <div className="flex items-center gap-2 py-2 text-[11px] text-[var(--at-ink-muted)]">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            <span>正在读取知识库状态…</span>
+          </div>
+        ) : (
+          <div className="flex items-center justify-between py-1.5 text-[11px] text-[var(--at-ink-muted)]">
+            <span>未能获取知识库状态</span>
+            <button
+              type="button"
+              onClick={onRefresh}
+              className="rounded-md border border-[var(--at-border-strong)] bg-[var(--at-elevated)] px-2 py-0.5 text-[11px] text-[var(--at-accent)] transition hover:border-[var(--at-accent)]"
+            >
+              重试
+            </button>
+          </div>
+        )
       ) : (
         <>
           <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-lg bg-[var(--at-elevated)] px-2.5 py-1.5">

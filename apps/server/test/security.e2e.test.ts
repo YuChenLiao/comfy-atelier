@@ -445,3 +445,14 @@ test('changing a URL together with an explicit new key is accepted as a bound pa
   })
   assert.equal(unpairedChange.status, 400)
 })
+
+test('RAG controller mounts at /api/rag/status and responds 200', async () => {
+  const res = await fetch(`${baseUrl}/api/rag/status`)
+  assert.equal(res.status, 200)
+  const body = (await res.json()) as {
+    pgvector: boolean
+    bySource: unknown[]
+  }
+  assert.equal(typeof body.pgvector, 'boolean')
+  assert.equal(Array.isArray(body.bySource), true)
+})
