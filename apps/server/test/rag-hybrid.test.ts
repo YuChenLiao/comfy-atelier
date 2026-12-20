@@ -739,3 +739,105 @@ test('11: RagIngestionService shares single-flight inFlightPromise across concur
     await meta.close()
   }
 })
+
+test('12: non-blocking lexical fallback while ONNX downloading/timeout & read-priority waitForQueryIdle', async () => {
+  const { db, meta } = await createRagDb({ pgvector: true, pgTrgm: true })
+  const prevTimeout = process.env.ATELIER_RAG_QUERY_TIMEOUT_MS
+  try {
+    const settings = new SettingsService(db, meta)
+    const emb = new EmbeddingService(settings)
+    const search = new RagSearchService(db, meta, emb)
+
+    await seedChunk(db, {
+      sourceType: 'workflow',
+      sourceId: 'wf-cyber-fallback',
+      pack: null,
+      title: '赛博雨夜街景',
+      content: '赛博朋克霓虹雨夜文生图',
+      searchText: 'wf-cyber-fallback 赛博雨夜街景 霓虹',
+      metadata: { workflowId: 'wf-cyber-fallback', enabled: true, inputKinds: ['text'] },
+    })
+
+    // 1) Local ONNX downloading -> skips dense leg immediately without awaiting embedQuery
+    let embedQueryCalled = false
+    emb.setOverrideProvider({
+      kind: 'local-onnx',
+      modelTag: 'mock:downloading:d768',
+      supportsImage: false,
+      getState: () => ({ state: 'downloading', downloadProgress: 42 }),
+      embedDocuments: async () => [],
+      embedQuery: async () => {
+        embedQueryCalled = true
+        await new Promise(r => setTimeout(r, 5_000))
+        return normalizeVectorTo768([1])
+      },
+    })
+
+    const t0 = Date.now()
+    const resLoading = await search.search({ query: '赛博雨夜', mode: 'hybrid' })
+    assert.ok(Date.now() - t0 < 500)
+    assert.equal(embedQueryCalled, false)
+    assert.equal(resLoading.modeUsed, 'lexical')
+    assert.equal(resLoading.hits[0]?.sourceId, 'wf-cyber-fallback')
+    assert.match(resLoading.degradedReason ?? '', /下载\/加载中/)
+
+    // 2) Slow ready provider exceeds hybrid query timeout -> degrades cleanly without poisoning status
+    process.env.ATELIER_RAG_QUERY_TIMEOUT_MS = '60'
+    let releaseSlowQuery!: () => void
+    const slowQueryGate = new Promise<void>(r => { releaseSlowQuery = r })
+    emb.setOverrideProvider({
+      kind: 'local-onnx',
+      modelTag: 'mock:slow-query:d768',
+      supportsImage: false,
+      getState: () => ({ state: 'ready' }),
+      embedDocuments: async () => [],
+      embedQuery: async (_text, sig) => {
+        await new Promise<void>(resolve => {
+          const onAbort = () => resolve()
+          sig?.addEventListener('abort', onAbort, { once: true })
+          void slowQueryGate.then(() => {
+            sig?.removeEventListener('abort', onAbort)
+            resolve()
+          })
+        })
+        return normalizeVectorTo768([1])
+      },
+    })
+
+    const resTimeout = await search.search({ query: '赛博雨夜', mode: 'hybrid' })
+    assert.equal(resTimeout.modeUsed, 'lexical')
+    assert.equal(resTimeout.hits[0]?.sourceId, 'wf-cyber-fallback')
+    assert.match(resTimeout.degradedReason ?? '', /超时/)
+    const statusAfterTimeout = await emb.getStatus()
+    assert.equal(statusAfterTimeout.degradedReason, undefined)
+    releaseSlowQuery()
+
+    // 3) waitForQueryIdle blocks while a foreground embedQuery is active, then wakes immediately
+    let finishForeground!: () => void
+    emb.setOverrideProvider({
+      kind: 'local-onnx',
+      modelTag: 'mock:idle-gate:d768',
+      supportsImage: false,
+      getState: () => ({ state: 'ready' }),
+      embedDocuments: async () => [],
+      embedQuery: async () => {
+        await new Promise<void>(r => { finishForeground = r })
+        return normalizeVectorTo768([1])
+      },
+    })
+
+    const fgPromise = emb.embedQuery('foreground')
+    await new Promise(r => setTimeout(r, 15))
+    let idleResolved = false
+    const idlePromise = emb.waitForQueryIdle().then(() => { idleResolved = true })
+    await new Promise(r => setTimeout(r, 15))
+    assert.equal(idleResolved, false)
+    finishForeground()
+    await Promise.all([fgPromise, idlePromise])
+    assert.equal(idleResolved, true)
+  } finally {
+    if (prevTimeout === undefined) delete process.env.ATELIER_RAG_QUERY_TIMEOUT_MS
+    else process.env.ATELIER_RAG_QUERY_TIMEOUT_MS = prevTimeout
+    await meta.close()
+  }
+})

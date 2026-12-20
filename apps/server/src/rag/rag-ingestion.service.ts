@@ -351,6 +351,9 @@ export class RagIngestionService implements OnModuleInit, OnModuleDestroy {
 
     for (let i = 0; i < pending.length; i += VECTOR_BATCH_SIZE) {
       if (signal.aborted || this.destroyed) break
+      // 写让位于读：若前台正在算查询向量，等待查询结束后再提交下一批 ONNX/远程推理
+      await this.embedding.waitForQueryIdle(signal)
+      if (signal.aborted || this.destroyed) break
       const batch = pending.slice(i, i + VECTOR_BATCH_SIZE)
       const texts = batch.map(r => `${r.title}\n${r.content}`.slice(0, 2000))
       try {

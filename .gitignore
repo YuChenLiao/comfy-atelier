@@ -2,7 +2,7 @@ node_modules
 dist
 .test-dist
 __pycache__/
-data/pgdata
+data/
 .env
 .env.local
 *.log

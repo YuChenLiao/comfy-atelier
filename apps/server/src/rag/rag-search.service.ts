@@ -15,11 +15,19 @@ import { DB_META, DRIZZLE } from '../database/database.module.js'
 import type { AtelierDb, DatabaseMeta } from '../database/database.module.js'
 import { WorkbenchService } from '../workbench/workbench.service.js'
 import { EmbeddingService } from './embedding/embedding.service.js'
-import { formatPgVectorLiteral } from './embedding/embedding.types.js'
+import { EmbeddingBusyError, formatPgVectorLiteral } from './embedding/embedding.types.js'
+import type { EmbedQueryOptions } from './embedding/embedding.types.js'
 
 const RRF_K = 60
 const CANDIDATE_LIMIT = 30
 const MAX_TERMS = 10
+const DEFAULT_HYBRID_QUERY_TIMEOUT_MS = 1_500
+const VECTOR_ONLY_QUERY_TIMEOUT_MS = 8_000
+
+function resolveHybridQueryTimeoutMs(): number {
+  const raw = Number(process.env.ATELIER_RAG_QUERY_TIMEOUT_MS)
+  return Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_HYBRID_QUERY_TIMEOUT_MS
+}
 
 interface RawChunkRow {
   id: string
@@ -164,12 +172,19 @@ export class RagSearchService {
 
     // 1) Dense Vector Leg
     if (requestedMode !== 'lexical' && this.dbMeta.pgvector && activeModelTag) {
+      const queryOpts: EmbedQueryOptions = {
+        skipIfLoading: true,
+        timeoutMs: requestedMode === 'vector'
+          ? VECTOR_ONLY_QUERY_TIMEOUT_MS
+          : resolveHybridQueryTimeoutMs(),
+      }
       try {
         const denseRes = await this.runDenseLeg(
           effectiveQuery,
           resolvedAsset,
           assetFallbackText,
           filterConditions,
+          queryOpts,
         )
         if (denseRes) {
           denseRows = denseRes.rows
@@ -181,7 +196,11 @@ export class RagSearchService {
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err)
         degradedReason = msg
-        this.logger.warn(`RAG 向量检索降级为词法检索: ${msg}`)
+        if (err instanceof EmbeddingBusyError) {
+          this.logger.debug(`RAG 向量检索快速降级为词法检索: ${msg}`)
+        } else {
+          this.logger.warn(`RAG 向量检索降级为词法检索: ${msg}`)
+        }
         if (resolvedAsset) mergeFallbackQuery()
       }
     } else if (requestedMode !== 'lexical') {
@@ -246,6 +265,7 @@ export class RagSearchService {
     resolvedAsset: AssetItemDto | undefined,
     assetFallbackText: string,
     filterConditions: SQL[],
+    queryOpts: EmbedQueryOptions,
   ): Promise<{ rows: RawChunkRow[]; modelTag: string; usedMetadataFallback?: boolean; note?: string } | null> {
     let embedded: { vector: number[]; modelTag: string } | null = null
     let usedMetadataFallback = false
@@ -262,7 +282,7 @@ export class RagSearchService {
           usedMetadataFallback = true
           const combined = [query, assetFallbackText].filter(Boolean).join(' ').trim()
           if (combined) {
-            embedded = await this.embedding.embedQuery(combined)
+            embedded = await this.embedding.embedQuery(combined, undefined, queryOpts)
           }
         }
       } else {
@@ -270,11 +290,11 @@ export class RagSearchService {
         note = '当前 Embedding 模型不支持原生图片向量，已自动使用该资产的提示词与工作流元数据检索'
         const combined = [query, assetFallbackText].filter(Boolean).join(' ').trim()
         if (combined) {
-          embedded = await this.embedding.embedQuery(combined)
+          embedded = await this.embedding.embedQuery(combined, undefined, queryOpts)
         }
       }
     } else if (query !== '') {
-      embedded = await this.embedding.embedQuery(query)
+      embedded = await this.embedding.embedQuery(query, undefined, queryOpts)
     }
 
     if (!embedded) return null

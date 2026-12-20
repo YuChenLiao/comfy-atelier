@@ -3,7 +3,8 @@ import type { OnModuleDestroy } from '@nestjs/common'
 import type { EmbeddingModelState, EmbeddingProviderKind } from '@atelier/shared'
 import { SettingsService } from '../../settings/settings.service.js'
 import type { ResolvedEmbeddingSettings } from '../../settings/settings.service.js'
-import type { EmbeddingProvider } from './embedding.types.js'
+import { EmbeddingBusyError } from './embedding.types.js'
+import type { EmbeddingProvider, EmbedQueryOptions } from './embedding.types.js'
 import { GeminiEmbedder } from './gemini.embedder.js'
 import { LocalOnnxEmbedder } from './local-onnx.embedder.js'
 import { OpenAiCompatEmbedder } from './openai-compat.embedder.js'
@@ -37,10 +38,40 @@ export class EmbeddingService implements OnModuleDestroy {
   private cachedProvider: EmbeddingProvider | null = null
   private overrideProvider: EmbeddingProvider | null = null
   private lastDegradedReason?: string
+  private activeQueryCount = 0
+  private readonly idleWaiters = new Set<() => void>()
 
   constructor(
     @Inject(SettingsService) private readonly settings: SettingsService,
   ) {}
+
+  /** 供后台批向量化调用：若有前台检索正在算查询向量，让出当前批次直至查询结束。 */
+  waitForQueryIdle(signal?: AbortSignal): Promise<void> {
+    if (this.activeQueryCount === 0 || signal?.aborted) {
+      return Promise.resolve()
+    }
+    return new Promise<void>(resolve => {
+      const done = () => {
+        this.idleWaiters.delete(done)
+        signal?.removeEventListener('abort', done)
+        resolve()
+      }
+      this.idleWaiters.add(done)
+      signal?.addEventListener('abort', done, { once: true })
+    })
+  }
+
+  private async runWithQuerySlot<T>(fn: () => Promise<T>): Promise<T> {
+    this.activeQueryCount += 1
+    try {
+      return await fn()
+    } finally {
+      this.activeQueryCount = Math.max(0, this.activeQueryCount - 1)
+      if (this.activeQueryCount === 0 && this.idleWaiters.size > 0) {
+        for (const wake of [...this.idleWaiters]) wake()
+      }
+    }
+  }
 
   /** 供离线单元测试与 Eval CLI 注入确定性 Provider，避免加载原生 ONNX 或发起外网请求。 */
   setOverrideProvider(provider: EmbeddingProvider | null): void {
@@ -166,17 +197,59 @@ export class EmbeddingService implements OnModuleDestroy {
   async embedQuery(
     text: string,
     signal?: AbortSignal,
+    opts?: EmbedQueryOptions,
   ): Promise<{ vector: number[]; modelTag: string } | null> {
     const { provider } = await this.resolveProvider()
     if (!provider) return null
-    try {
-      const vector = await provider.embedQuery(text, signal)
-      this.lastDegradedReason = undefined
-      return { vector, modelTag: provider.modelTag }
-    } catch (err) {
-      this.lastDegradedReason = err instanceof Error ? err.message : String(err)
-      throw err
+
+    if (opts?.skipIfLoading && provider.kind === 'local-onnx') {
+      const st = provider.getState().state
+      if (st === 'downloading' || st === 'loading') {
+        throw new EmbeddingBusyError('本地向量模型正在下载/加载中，本次已自动使用词法检索')
+      }
     }
+
+    return this.runWithQuerySlot(async () => {
+      const timeoutMs = opts?.timeoutMs
+      let timer: ReturnType<typeof setTimeout> | undefined
+      let childController: AbortController | undefined
+      const onOuterAbort = () => childController?.abort()
+
+      try {
+        let vector: number[]
+        if (timeoutMs && timeoutMs > 0) {
+          childController = new AbortController()
+          if (signal?.aborted) childController.abort()
+          else signal?.addEventListener('abort', onOuterAbort, { once: true })
+
+          const queryPromise = provider.embedQuery(text, childController.signal)
+          // Suppress late rejection if timeout wins the race
+          void queryPromise.catch(() => {})
+
+          vector = await Promise.race([
+            queryPromise,
+            new Promise<never>((_, reject) => {
+              timer = setTimeout(() => {
+                childController?.abort()
+                reject(new EmbeddingBusyError('向量查询超时（后台计算繁忙），本次已自动使用词法检索'))
+              }, timeoutMs)
+            }),
+          ])
+        } else {
+          vector = await provider.embedQuery(text, signal)
+        }
+        this.lastDegradedReason = undefined
+        return { vector, modelTag: provider.modelTag }
+      } catch (err) {
+        if (!(err instanceof EmbeddingBusyError)) {
+          this.lastDegradedReason = err instanceof Error ? err.message : String(err)
+        }
+        throw err
+      } finally {
+        if (timer) clearTimeout(timer)
+        if (childController) signal?.removeEventListener('abort', onOuterAbort)
+      }
+    })
   }
 
   async embedImage(
@@ -186,7 +259,9 @@ export class EmbeddingService implements OnModuleDestroy {
   ): Promise<{ vector: number[]; modelTag: string } | null> {
     const { provider } = await this.resolveProvider()
     if (!provider || !provider.supportsImage || !provider.embedImage) return null
-    const vector = await provider.embedImage(imageBytes, mimeType, signal)
-    return { vector, modelTag: provider.modelTag }
+    return this.runWithQuerySlot(async () => {
+      const vector = await provider.embedImage!(imageBytes, mimeType, signal)
+      return { vector, modelTag: provider.modelTag }
+    })
   }
 }

@@ -9,6 +9,18 @@ export class EmbeddingDimensionError extends Error {
   }
 }
 
+export class EmbeddingBusyError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'EmbeddingBusyError'
+  }
+}
+
+export interface EmbedQueryOptions {
+  skipIfLoading?: boolean
+  timeoutMs?: number
+}
+
 export interface EmbeddingProviderStatus {
   state: EmbeddingModelState
   downloadProgress?: number
