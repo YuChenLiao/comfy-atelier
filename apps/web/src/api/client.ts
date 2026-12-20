@@ -81,6 +81,11 @@ export const api = {
     requestJson<RunStatusDto>(`/api/runs/${encodeURIComponent(promptId)}/cancel`, {
       method: 'POST',
     }),
+  rerunRun: (promptId: string, artifactPath?: string) =>
+    requestJson<GenerationRunDto>(`/api/runs/${encodeURIComponent(promptId)}/rerun`, {
+      method: 'POST',
+      body: JSON.stringify(artifactPath ? { artifactPath } : {}),
+    }),
   toggleStar: (promptId: string, starred?: boolean) =>
     requestJson<GenerationRunDto>(`/api/runs/${encodeURIComponent(promptId)}/star`, {
       method: 'POST',

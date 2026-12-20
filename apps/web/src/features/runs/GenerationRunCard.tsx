@@ -9,7 +9,7 @@ interface GenerationRunCardProps {
   initialRun?: GenerationRunDto
   disabled?: boolean
   onOpenLightbox: (artifact: RunArtifact, run: RunStatusDto) => void
-  onRerun: (artifact: RunArtifact) => void
+  onRerun: (artifact: RunArtifact, promptId: string) => void
   onStarToggle: (promptId: string, starred: boolean) => void
 }
 
@@ -244,7 +244,7 @@ export function GenerationRunCard({
                       onClick={e => {
                         e.stopPropagation()
                         if (disabled) return
-                        onRerun(art)
+                        onRerun(art, promptId)
                       }}
                       className="rounded-md bg-black/50 p-1.5 text-zinc-200 backdrop-blur transition hover:bg-black/75 disabled:cursor-not-allowed disabled:opacity-40"
                     >

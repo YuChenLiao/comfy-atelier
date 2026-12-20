@@ -321,9 +321,21 @@ export function App() {
     setLightbox(prev => (prev && prev.run.promptId === promptId ? { ...prev, run: { ...prev.run, starred } } : prev))
   }
 
-  const handleRerun = (artifact: RunArtifact): void => {
-    if (isBusyRef.current) return
-    void sendMessage(`请基于这张图换一个随机 seed 重跑一张变体：${artifact.path}`, [])
+  const handleRerun = (artifact: RunArtifact, promptId: string): void => {
+    void (async () => {
+      try {
+        setErrorBanner('')
+        const nextRun = await api.rerunRun(promptId, artifact.path)
+        setRunsByPromptId(prev => {
+          const next = new Map(prev)
+          next.set(nextRun.promptId, nextRun)
+          return next
+        })
+        void api.getWorkbenchStatus().then(setWorkbench).catch(() => {})
+      } catch (err) {
+        setErrorBanner(`重跑失败：${err instanceof Error ? err.message : String(err)}`)
+      }
+    })()
   }
 
   return (

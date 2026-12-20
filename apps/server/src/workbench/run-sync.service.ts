@@ -1,8 +1,8 @@
-import { Inject, Injectable, Logger } from '@nestjs/common'
+import { BadRequestException, Inject, Injectable, Logger } from '@nestjs/common'
 import type { OnModuleDestroy, OnModuleInit } from '@nestjs/common'
 import { eq, inArray } from 'drizzle-orm'
 import { markInterrupted, stopWatcher } from 'agent-comfyui-workbench-core'
-import type { RunArtifact, RunState, RunStatusDto } from '@atelier/shared'
+import type { GenerationRunDto, RunArtifact, RunState, RunStatusDto } from '@atelier/shared'
 import { DRIZZLE } from '../database/database.module.js'
 import type { AtelierDb } from '../database/database.module.js'
 import { generationRuns } from '../database/schema.js'
@@ -323,5 +323,135 @@ export class RunSyncService implements OnModuleInit, OnModuleDestroy {
     }
 
     return this.workbench.getRunStatus(promptId)
+  }
+
+  async rerunFromRun(
+    promptId: string,
+    opts?: { artifactPath?: string },
+  ): Promise<GenerationRunDto | null> {
+    const [sourceRow] = await this.db
+      .select()
+      .from(generationRuns)
+      .where(eq(generationRuns.promptId, promptId))
+    if (!sourceRow) return null
+
+    let fromPath = sourceRow.artifacts[0]?.path
+    if (typeof opts?.artifactPath === 'string' && opts.artifactPath.trim() !== '') {
+      const requested = opts.artifactPath.trim()
+      const belongsToRun = sourceRow.artifacts.some(a => a.path === requested)
+      if (!belongsToRun && !this.workbench.isAuthorizedPath(requested)) {
+        throw new BadRequestException('指定的重跑产物路径未通过授权校验')
+      }
+      fromPath = requested
+    }
+
+    const allTools = this.workbench.getTools('full')
+    const rerunTool = allTools.find(t => t.name === 'comfyui_rerun')
+    const runTool = allTools.find(t => t.name === 'comfyui_run')
+
+    let toolResult: unknown
+    if (fromPath && rerunTool) {
+      toolResult = await rerunTool.execute(
+        { from: fromPath, seed: 'random', wait: false },
+        {
+          callId: `rerun-${promptId}`,
+          sessionId: sourceRow.conversationId,
+          outputDir: this.workbench.outputDir,
+        },
+      )
+    }
+
+    const isRerunOk = Boolean(
+      toolResult
+      && typeof toolResult === 'object'
+      && (toolResult as { ok?: unknown }).ok !== false
+      && typeof (toolResult as { promptId?: unknown }).promptId === 'string',
+    )
+
+    if (!isRerunOk && runTool && sourceRow.workflowId) {
+      const nextVars: Record<string, unknown> = { ...(sourceRow.vars ?? {}) }
+      const randomSeed = Math.floor(Math.random() * 2_147_483_647)
+      if ('seed' in nextVars) nextVars.seed = randomSeed
+      if ('noise_seed' in nextVars) nextVars.noise_seed = randomSeed
+      toolResult = await runTool.execute(
+        { workflow: { id: sourceRow.workflowId }, vars: nextVars, wait: false },
+        {
+          callId: `rerun-${promptId}`,
+          sessionId: sourceRow.conversationId,
+          outputDir: this.workbench.outputDir,
+        },
+      )
+    }
+
+    const bag = toolResult && typeof toolResult === 'object' ? (toolResult as Record<string, unknown>) : {}
+    const newPromptId = typeof bag.promptId === 'string' ? bag.promptId.trim() : ''
+    if (!newPromptId || bag.ok === false) {
+      const reason = typeof bag.error === 'string'
+        ? bag.error
+        : typeof bag.message === 'string'
+          ? bag.message
+          : '确定性重跑提交失败'
+      throw new BadRequestException(reason)
+    }
+
+    const nextWorkflowId = typeof bag.workflowId === 'string' && bag.workflowId !== ''
+      ? bag.workflowId
+      : sourceRow.workflowId
+    const nextWorkflowHash = typeof bag.workflowHash === 'string'
+      ? bag.workflowHash
+      : sourceRow.workflowHash
+    const nextVars = (bag.effective && typeof bag.effective === 'object' && !Array.isArray(bag.effective))
+      ? (bag.effective as Record<string, unknown>)
+      : (bag.effectiveVars && typeof bag.effectiveVars === 'object' && !Array.isArray(bag.effectiveVars))
+        ? (bag.effectiveVars as Record<string, unknown>)
+        : sourceRow.vars
+    const nextArtifacts = normalizeArtifacts(bag.artifacts)
+    const memState = this.workbench.runtime.driver.runs.get(newPromptId)?.state as RunState | undefined
+    const initialState: RunState = memState ?? (nextArtifacts.length > 0 ? 'done' : 'queued')
+
+    const inserted = await this.db
+      .insert(generationRuns)
+      .values({
+        promptId: newPromptId,
+        conversationId: sourceRow.conversationId,
+        messageId: null,
+        toolCallId: `rerun:${promptId}`,
+        workflowId: nextWorkflowId,
+        workflowHash: nextWorkflowHash,
+        state: initialState,
+        vars: nextVars,
+        artifacts: nextArtifacts,
+        finishedAt: initialState === 'done' ? new Date() : null,
+      })
+      .onConflictDoNothing({ target: generationRuns.promptId })
+      .returning()
+
+    let runRow = inserted[0]
+    if (!runRow) {
+      const existing = await this.db
+        .select()
+        .from(generationRuns)
+        .where(eq(generationRuns.promptId, newPromptId))
+      runRow = existing[0]
+    }
+    if (!runRow) {
+      throw new BadRequestException('重跑记录写入失败')
+    }
+
+    return {
+      promptId: runRow.promptId,
+      conversationId: runRow.conversationId,
+      messageId: runRow.messageId,
+      toolCallId: runRow.toolCallId,
+      workflowId: runRow.workflowId,
+      workflowHash: runRow.workflowHash,
+      state: runRow.state,
+      vars: runRow.vars,
+      artifacts: runRow.artifacts,
+      starred: runRow.starred,
+      error: runRow.error ?? null,
+      submittedAt: runRow.submittedAt.toISOString(),
+      finishedAt: runRow.finishedAt ? runRow.finishedAt.toISOString() : null,
+    }
   }
 }

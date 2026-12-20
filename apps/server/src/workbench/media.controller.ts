@@ -3,6 +3,7 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import {
   BadRequestException,
+  Body,
   Controller,
   ForbiddenException,
   Get,
@@ -18,7 +19,7 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express'
 import type { Response } from 'express'
 import { memoryStorage } from 'multer'
-import type { RunStatusDto, WorkbenchStatusDto } from '@atelier/shared'
+import type { GenerationRunDto, RunStatusDto, WorkbenchStatusDto } from '@atelier/shared'
 import { detectMediaType } from './image-upload.js'
 import { RunSyncService } from './run-sync.service.js'
 import { WorkbenchService } from './workbench.service.js'
@@ -70,6 +71,18 @@ export class MediaController {
     const status = await this.runSync.cancelRun(promptId)
     if (!status) throw new NotFoundException(`找不到运行记录：${promptId}`)
     return status
+  }
+
+  @Post('runs/:promptId/rerun')
+  async rerunRun(
+    @Param('promptId') promptId: string,
+    @Body() body?: { artifactPath?: string },
+  ): Promise<GenerationRunDto> {
+    const run = await this.runSync.rerunFromRun(promptId, {
+      ...(typeof body?.artifactPath === 'string' ? { artifactPath: body.artifactPath } : {}),
+    })
+    if (!run) throw new NotFoundException(`找不到运行记录：${promptId}`)
+    return run
   }
 
   @Get('runs/:promptId/preview')

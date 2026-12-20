@@ -262,3 +262,64 @@ test('cancelRun cancels active runs via driver, marks DB cancelled, and is idemp
   assert.equal(dbRow?.state, 'cancelled')
   assert.ok(dbRow?.finishedAt instanceof Date)
 })
+
+test('rerunFromRun invokes comfyui_rerun deterministically with zero LLM calls and persists new run in same conversation', async () => {
+  await db.insert(schema.generationRuns).values({
+    promptId: 'rerun-src-1',
+    conversationId: convId,
+    workflowId: 'wf-sdxl',
+    workflowHash: 'hash-1',
+    state: 'done',
+    vars: { prompt: 'sakura girl', seed: 100 },
+    artifacts: [{ path: '/atelier/output/src-1.png', width: 1024, height: 1024 }],
+    finishedAt: new Date(),
+  })
+
+  const calls: Array<{ name: string; args: unknown; outputDir?: string }> = []
+  const tools: ToolSpec[] = [
+    {
+      name: 'comfyui_rerun',
+      description: 'rerun',
+      parameters: { type: 'object', properties: {} },
+      execute: async (args, exec) => {
+        calls.push({ name: 'comfyui_rerun', args, outputDir: exec?.outputDir })
+        return {
+          ok: true,
+          promptId: 'rerun-child-1',
+          workflowId: 'wf-sdxl',
+          effectiveVars: { prompt: 'sakura girl', seed: 98765 },
+        }
+      },
+    },
+  ]
+
+  const memMap = new Map<string, Record<string, unknown>>([
+    ['rerun-child-1', { state: 'queued' }],
+  ])
+  const wb = makeWorkbench(memMap, tools, '/atelier/output')
+  wb.isAuthorizedPath = () => false
+
+  const sync = new RunSyncService(db, wb)
+  assert.equal(await sync.rerunFromRun('rerun-missing'), null)
+
+  // Rejects unauthorized arbitrary path not belonging to source run
+  await assert.rejects(
+    () => sync.rerunFromRun('rerun-src-1', { artifactPath: '/etc/passwd' }),
+    /授权/,
+  )
+
+  const created = await sync.rerunFromRun('rerun-src-1', { artifactPath: '/atelier/output/src-1.png' })
+  assert.ok(created)
+  assert.equal(created.promptId, 'rerun-child-1')
+  assert.equal(created.conversationId, convId)
+  assert.equal(created.toolCallId, 'rerun:rerun-src-1')
+  assert.equal(created.state, 'queued')
+  assert.deepEqual(created.vars, { prompt: 'sakura girl', seed: 98765 })
+  assert.equal(calls.length, 1)
+  assert.deepEqual(calls[0]?.args, { from: '/atelier/output/src-1.png', seed: 'random', wait: false })
+  assert.equal(calls[0]?.outputDir, '/atelier/output')
+
+  const [dbRow] = await db.select().from(schema.generationRuns).where(eq(schema.generationRuns.promptId, 'rerun-child-1'))
+  assert.equal(dbRow?.conversationId, convId)
+  assert.equal(dbRow?.toolCallId, 'rerun:rerun-src-1')
+})

@@ -14,7 +14,7 @@ interface ChatTimelineProps {
   isStreaming: boolean
   disabled?: boolean
   onOpenLightbox: (artifact: RunArtifact, run: RunStatusDto) => void
-  onRerun: (artifact: RunArtifact) => void
+  onRerun: (artifact: RunArtifact, promptId: string) => void
   onStarToggle: (promptId: string, starred: boolean) => void
   onSuggestionClick: (text: string) => void
 }
@@ -59,7 +59,20 @@ export function ChatTimeline({
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [messages.length, streamingText, streamingReasoning, activeToolCalls.length])
 
-  if (messages.length === 0 && !isStreaming && !streamingText && !streamingReasoning) {
+  const renderedPromptIds = new Set<string>()
+  for (const msg of messages) {
+    if (msg.role !== 'tool') continue
+    for (const part of msg.parts) {
+      if (part.type === 'tool_result' && part.promptIds) {
+        for (const pid of part.promptIds) renderedPromptIds.add(pid)
+      }
+    }
+  }
+  const standaloneRuns = [...runsByPromptId.values()]
+    .filter(run => !renderedPromptIds.has(run.promptId))
+    .sort((a, b) => a.submittedAt.localeCompare(b.submittedAt))
+
+  if (messages.length === 0 && standaloneRuns.length === 0 && !isStreaming && !streamingText && !streamingReasoning) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
         <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--at-accent-soft)] ring-1 ring-[var(--at-accent-border)]">
@@ -196,6 +209,26 @@ export function ChatTimeline({
 
           return null
         })}
+
+        {standaloneRuns.length > 0 && (
+          <div className="space-y-3 pl-10">
+            {standaloneRuns.map(run => (
+              <div key={run.promptId}>
+                {run.toolCallId?.startsWith('rerun:') && (
+                  <div className="mb-1 text-[11px] text-[var(--at-ink-muted)]">确定性同参换种重跑（0 Token）</div>
+                )}
+                <GenerationRunCard
+                  promptId={run.promptId}
+                  initialRun={run}
+                  disabled={disabled}
+                  onOpenLightbox={onOpenLightbox}
+                  onRerun={onRerun}
+                  onStarToggle={onStarToggle}
+                />
+              </div>
+            ))}
+          </div>
+        )}
 
         {(isStreaming || streamingText || streamingReasoning) && (streamingText || streamingReasoning || activeToolCalls.length > 0) && (
           <div className="flex gap-3">

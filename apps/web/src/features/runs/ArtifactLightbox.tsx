@@ -8,7 +8,7 @@ interface ArtifactLightboxProps {
   disabled?: boolean
   onClose: () => void
   onStarToggle: (promptId: string, starred: boolean) => void
-  onRerun: (artifact: RunArtifact) => void
+  onRerun: (artifact: RunArtifact, promptId: string) => void
 }
 
 export function ArtifactLightbox({
@@ -121,7 +121,7 @@ export function ArtifactLightbox({
               disabled={disabled}
               onClick={() => {
                 if (disabled) return
-                onRerun(artifact)
+                onRerun(artifact, run.promptId)
                 onClose()
               }}
               className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[var(--at-accent)] px-3 py-2 text-xs font-semibold text-[var(--at-accent-fg)] transition hover:bg-[var(--at-accent-hover)] disabled:cursor-not-allowed disabled:opacity-45"
