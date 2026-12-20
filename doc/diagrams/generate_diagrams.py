@@ -402,19 +402,19 @@ def figure_overview() -> Diagram:
         ], "orange", body_size=25, item_gap=1,
     )
     d.box(
-        500, y2, 455, h2, "两份状态存储 + 后台同步", [
+        500, y2, 455, h2, "两份状态存储 + 事件同步", [
             "• 内存 RunRegistry：读取优先",
             "• runs.json：节流落盘",
             "• Atelier DB：generation_runs",
-            ("• RunSyncService 每秒投影 + 启动对账", "#0F6B40"),
+            ("• 订阅 subscribe() 实时投影 + 对账", "#0F6B40"),
         ], "slate", body_size=24, item_gap=1,
     )
     d.box(
-        985, y2, 385, h2, "状态查询与核对 API", [
-            "• GET /api/runs/:id/status",
-            "• 严格只读（mem 优先，否则 DB）",
-            "• POST /api/runs/:id/recheck",
-            "• 手动续查 unknown 并收敛 DB",
+        985, y2, 385, h2, "状态查询与控制 API", [
+            "• GET /status（严格只读）",
+            "• POST /recheck（手动续查）",
+            "• POST /cancel（主动取消）",
+            "• POST /rerun（0-Token 重跑）",
         ], "teal", body_size=23, item_gap=1,
     )
     d.box(
@@ -430,8 +430,8 @@ def figure_overview() -> Diagram:
     d.arrow([(1370, 760), (1393, 760)], color="#A33E08", width=4.5, head=15)
     d.pill(
         66, 902, 1660, 42,
-        "后续演进（M2–M5）：后台完成后自动唤醒 Agent · 常驻 SSE 多标签同步 · 确定性同参重跑与完整参数溯源",
-        fill="#EAF8F0", outline="#86EFAC", color="#0F6B40", size=24,
+        "已接入 @cwb/core 0.11.3：事件驱动投影 · 卡片取消与 0-Token 重跑 · 按需工具加载 · 多会话流式隔离（后续 M2+：自动唤醒 / SSE 推送）",
+        fill="#EAF8F0", outline="#86EFAC", color="#0F6B40", size=22,
     )
     return d
 
@@ -662,8 +662,8 @@ def figure_state_sync_gaps() -> Diagram:
     d.box(
         650, 200, 480, 210, "Atelier DB · generation_runs", [
             "• 启动对账：活跃缺失/stale → unknown",
-            "• RunSyncService 每秒单调投影写回",
-            "• 页面关闭期间仍随后台 watcher 收敛",
+            "• 订阅 Core 事件实时单调投影写回",
+            "• 批量出图逐条落库 effectiveVars",
             "• 删除会话受回合锁保护（活跃返 409）",
         ], "slate", title_size=30, body_size=23, item_gap=2,
     )
@@ -691,9 +691,9 @@ def figure_state_sync_gaps() -> Diagram:
     d.box(
         650, 470, 480, 200, "Workbench + RunSyncService", [
             "• getRunStatus 严格只读不写 DB",
-            "• syncOnce 每秒单调投影 mem→DB",
-            "• recheckRun 续查 wait:false",
-            "• mem 缺失时直接消费结果收敛",
+            "• subscribe() 实时投影 + 30s 兜底",
+            "• cancel / rerun / recheck 全闭环",
+            "• 续查直调 Core upsert 补建收敛",
         ], "teal", title_size=26, body_size=21, item_gap=0,
     )
 
@@ -707,7 +707,7 @@ def figure_state_sync_gaps() -> Diagram:
     d.arrow([(1131, 570), (1308, 570)], color="#0E8B83", width=4.5, head=15)
     d.label(1219, 570, "只读返回", size=23, fg="#0A665F", bg=BG)
     d.arrow([(930, 470), (930, 412)], color="#148A52", width=4.5, head=15)
-    d.label(1030, 441, "后台 1s 单调同步", size=23, fg="#0F6B40", bg=BG)
+    d.label(1030, 441, "事件驱动实时投影", size=23, fg="#0F6B40", bg=BG)
 
     # 已修复收敛保障：2×2 绿卡片
     d._text(52, 697, "已修复的状态收敛保障", 27, "#0F6B40", bold=True)
@@ -721,11 +721,11 @@ def figure_state_sync_gaps() -> Diagram:
             ],
         ),
         (
-            "② 后台同步 + 启动对账",
+            "② 事件驱动同步 + 启动对账",
             [
-                "• RunSyncService 每秒将 Core 运行态单调写回 DB",
-                "• 页面关闭期间 DB 照常推进，不再依赖前端轮询",
-                "• 重启对账将缺失/stale 活跃任务标为 unknown（无 finishedAt）",
+                "• 订阅 @cwb/core 0.11.3 RunRegistry.subscribe() 实时写库",
+                "• 页面关闭期间 DB 照常推进，30s 低频兜底对账",
+                "• 支持卡片取消（/cancel）与 0-Token 确定性重跑（/rerun）",
             ],
         ),
         (

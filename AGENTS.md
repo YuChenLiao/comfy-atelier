@@ -17,8 +17,9 @@ Comfy Atelier 是基于 `agent-comfyui-workbench-core` 构建的对话式多模�
 2. **双向体积红线（防巨石，也防碎片）**
    - **硬性上限**：单文件超过 500 行发出 ESLint `warn`，超过 800 行直接 `error`（由 `eslint.config.mjs` 强制门禁）。当单文件或单组件承担了两个以上独立变化原因时，按正交职责拆分。
    - **禁止过度拆碎**：不为单次使用的辅助函数单独建 <30 行碎片文件；仅当前模块内部使用的私有 helper 直接留在同文件内，保证控制流上下滚动即可读通。
-3. **显式契约、单一真源**
-   - 前后端共享 DTO、SSE 事件、状态枚举**只允许定义在 `packages/shared`**，严禁前后端各自抄写类型。
+3. **显式契约、合理分层**
+   - **仅跨端/跨层共享的通信契约**（HTTP DTO、SSE 事件、前后端共同消费的状态枚举）定义在 `packages/shared`，避免前后端各自抄写同一份接口类型；
+   - **单一业务域或模块内部专用的类型与枚举**（如前端某个 feature 的 Tab 枚举、本地 UI 状态，或后端某个 Service 的内部结构）**留在所属模块内部就近定义**，严禁强行抽到 `packages/shared` 制造无谓耦合。
    - 不允许静默吞错或模糊降级；状态迁移必须显式定义允许/禁止规则并配齐自动化测试。
 
 ---
@@ -82,7 +83,7 @@ comfy-atelier/
    - `/chat` 必须在打开 SSE 响应头前完成 `parseChatRequest` 校验；已接受的 SSE 回合恰好发送一次 `turn_end`。
    - 同一会话由 `ConversationTurnLock` 串行化，活跃回合期间并发 `/chat` 返回 `turn_in_progress`、`DELETE` 返回 `409`。
    - 取消聊天回合不取消已提交的 ComfyUI 任务，但必须为所有未执行的 `tool_call`（含流式阶段与工具循环中途 abort）补写 `cancelled` `tool_result`，且 `messages` 按单调 `seq` 排序。
-   - `generation_runs` 遵守 `canApplyRunState` 单调迁移，由 `RunSyncService` 后台每秒投影 + 启动对账收敛；`GET /api/runs/:promptId/status` 保持严格只读，`unknown` 停止前端自动轮询并提供 `POST /api/runs/:promptId/recheck` 手动核对。
+   - `generation_runs` 遵守 `canApplyRunState` 单调迁移，由 `RunSyncService` 订阅 `@cwb/core` `RunRegistry.subscribe()` 事件实时投影（30s 低频兜底）+ 启动对账收敛；`GET /api/runs/:promptId/status` 保持严格只读，`unknown` 停止前端自动轮询并提供 `POST /api/runs/:promptId/recheck`、`POST /api/runs/:promptId/cancel`、`POST /api/runs/:promptId/rerun`。
 
 ---
 
