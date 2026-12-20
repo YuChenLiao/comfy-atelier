@@ -5,6 +5,13 @@ import type { AssetRefPart, GenerationRunDto, MaterialRefPart, MessageDto, RunAr
 import { api } from '../../api/client.js'
 import { cropViewportStyle, MATERIAL_ROLE_LABELS, materialRefKey } from '../materials/index.js'
 import { GenerationRunCard } from '../runs/index.js'
+import { parseRagToolResult, RagCitationsDrawer } from './RagCitationsDrawer.js'
+import type { ParsedRagCitationResult } from './RagCitationsDrawer.js'
+
+function formatToolDisplayName(name: string): string {
+  if (name === 'atelier_knowledge_search') return '知识库检索'
+  return name
+}
 
 interface ChatTimelineProps {
   messages: MessageDto[]
@@ -18,7 +25,10 @@ interface ChatTimelineProps {
   disabled?: boolean
   onOpenLightbox: (artifact: RunArtifact, run: RunStatusDto) => void
   onOpenAssetRef?: (refPart: AssetRefPart) => void
+  onOpenAssetById?: (assetId: string) => void
   onOpenMaterialRef?: (refPart: MaterialRefPart) => void
+  onOpenMaterialByRef?: (ref: string, kind: 'entry' | 'collection') => void
+  onUseWorkflow?: (workflowId: string) => void
   onAddRunArtifactToChat?: (promptId: string, artifact: RunArtifact) => void
   onRerun: (artifact: RunArtifact, promptId: string) => void
   onStarToggle: (promptId: string, starred: boolean) => void
@@ -58,7 +68,10 @@ export function ChatTimeline({
   disabled,
   onOpenLightbox,
   onOpenAssetRef,
+  onOpenAssetById,
   onOpenMaterialRef,
+  onOpenMaterialByRef,
+  onUseWorkflow,
   onAddRunArtifactToChat,
   onRerun,
   onStarToggle,
@@ -71,7 +84,21 @@ export function ChatTimeline({
   }, [messages.length, streamingText, streamingReasoning, activeToolCalls.length])
 
   const renderedPromptIds = new Set<string>()
+  const toolCallQueryById = new Map<string, string>()
   for (const msg of messages) {
+    if (msg.role === 'assistant') {
+      for (const part of msg.parts) {
+        if (part.type === 'tool_call' && part.name === 'atelier_knowledge_search') {
+          const q = typeof part.args.query === 'string' && part.args.query.trim()
+            ? part.args.query.trim()
+            : typeof part.args.imageAssetId === 'string' && part.args.imageAssetId.trim()
+              ? '以图检索'
+              : ''
+          if (q) toolCallQueryById.set(part.callId, q)
+        }
+      }
+      continue
+    }
     if (msg.role !== 'tool') continue
     for (const part of msg.parts) {
       if (part.type === 'tool_result' && part.promptIds) {
@@ -295,10 +322,11 @@ export function ChatTimeline({
                       {calls.map(c => (
                         <span
                           key={c.callId}
+                          title={c.name}
                           className="inline-flex items-center gap-1 rounded-full border border-[var(--at-border)] bg-[var(--at-elevated)] px-2 py-0.5 text-[11px] text-[var(--at-ink-secondary)]"
                         >
                           <Wrench className="h-3 w-3 text-[var(--at-accent)]" />
-                          {c.name}
+                          {formatToolDisplayName(c.name)}
                         </span>
                       ))}
                     </div>
@@ -315,9 +343,26 @@ export function ChatTimeline({
 
           if (msg.role === 'tool') {
             const promptIds = msg.parts.flatMap(p => (p.type === 'tool_result' ? (p.promptIds ?? []) : []))
-            if (promptIds.length === 0) return null
+            const ragResults: ParsedRagCitationResult[] = []
+            for (const p of msg.parts) {
+              if (p.type === 'tool_result') {
+                const parsed = parseRagToolResult(p)
+                if (parsed) ragResults.push(parsed)
+              }
+            }
+            if (promptIds.length === 0 && ragResults.length === 0) return null
             return (
               <div key={msg.id} className="pl-10">
+                {ragResults.map(citation => (
+                  <RagCitationsDrawer
+                    key={citation.callId}
+                    citation={citation}
+                    query={toolCallQueryById.get(citation.callId)}
+                    onUseWorkflow={onUseWorkflow}
+                    onOpenAssetById={onOpenAssetById}
+                    onOpenMaterialByRef={onOpenMaterialByRef}
+                  />
+                ))}
                 {promptIds.map(pid => (
                   <GenerationRunCard
                     key={pid}
@@ -380,7 +425,7 @@ export function ChatTimeline({
                       className="inline-flex items-center gap-1.5 rounded-full border border-[var(--at-accent-border)] bg-[var(--at-accent-soft)] px-2.5 py-0.5 text-[11px] text-[var(--at-accent)]"
                     >
                       <Wrench className="h-3 w-3 animate-pulse" />
-                      {tc.name}
+                      {formatToolDisplayName(tc.name)}
                       {tc.progress && tc.progress.max > 0 ? ` ${Math.round((tc.progress.value / tc.progress.max) * 100)}%` : '…'}
                     </span>
                   ))}

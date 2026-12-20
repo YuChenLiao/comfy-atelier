@@ -13,6 +13,7 @@ import { api } from './api/client.js'
 import { AssetsPanel } from './features/assets/index.js'
 import { ChatTimeline, Composer, useChatSession } from './features/chat/index.js'
 import type { ComposerHandle } from './features/chat/index.js'
+import { KnowledgePanel } from './features/knowledge/index.js'
 import { RightPanelSlot, Sidebar, TopStatusBar } from './features/layout/index.js'
 import type { AtelierTheme, RightPanelTab } from './features/layout/index.js'
 import {
@@ -25,6 +26,7 @@ import {
 import type { MaterialRefSelection } from './features/materials/index.js'
 import { ArtifactLightbox } from './features/runs/index.js'
 import { SettingsModal } from './features/settings/index.js'
+import type { SettingsModalTab } from './features/settings/index.js'
 import { WorkflowsPanel } from './features/workflows/index.js'
 
 function readStorage(key: string): string | null {
@@ -38,6 +40,7 @@ type LightboxState =
 export function App() {
   const session = useChatSession()
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [settingsTab, setSettingsTab] = useState<SettingsModalTab>('llm')
   const [lightbox, setLightbox] = useState<LightboxState | null>(null)
   const [theme, setTheme] = useState<AtelierTheme>(() => (readStorage('atelier-theme') === 'dark' ? 'dark' : 'light'))
   const [rightPanelOpen, setRightPanelOpen] = useState<boolean>(() => readStorage('atelier-right-panel') !== 'closed')
@@ -45,6 +48,7 @@ export function App() {
   const [galleryExpanded, setGalleryExpanded] = useState(false)
   const [materialsRefreshVersion, setMaterialsRefreshVersion] = useState(0)
   const [workflowsRefreshVersion, setWorkflowsRefreshVersion] = useState(0)
+  const [ragRefreshVersion, setRagRefreshVersion] = useState(0)
   const [saveAssetTarget, setSaveAssetTarget] = useState<AssetItemDto | null>(null)
   const [materialDetail, setMaterialDetail] = useState<{
     entry?: MaterialHitDto
@@ -90,20 +94,24 @@ export function App() {
     if (galleryExpanded) setGalleryExpanded(false)
   }
 
-  const handleOpenMaterialRef = (refPart: MaterialRefPart): void => {
-    if (refPart.kind === 'collection') {
-      void api.getMaterialCollection(refPart.ref).then(res => {
+  const handleOpenMaterialByRef = (ref: string, kind: 'entry' | 'collection'): void => {
+    if (kind === 'collection') {
+      void api.getMaterialCollection(ref).then(res => {
         setMaterialDetail({ collection: res.collection })
       }).catch(err => {
         session.setErrorBanner(`无法打开合集详情：${err instanceof Error ? err.message : String(err)}`)
       })
       return
     }
-    void api.getMaterialEntry(refPart.ref).then(res => {
+    void api.getMaterialEntry(ref).then(res => {
       setMaterialDetail({ entry: res.entry })
     }).catch(err => {
       session.setErrorBanner(`无法打开素材详情：${err instanceof Error ? err.message : String(err)}`)
     })
+  }
+
+  const handleOpenMaterialRef = (refPart: MaterialRefPart): void => {
+    handleOpenMaterialByRef(refPart.ref, refPart.kind)
   }
 
   const handleAddRunArtifactToChat = (promptId: string, artifact: RunArtifact): void => {
@@ -122,8 +130,8 @@ export function App() {
     })()
   }
 
-  const handleOpenAssetRef = (refPart: AssetRefPart): void => {
-    void api.inspectAsset(refPart.assetId).then(inspected => {
+  const handleOpenAssetById = (assetId: string): void => {
+    void api.inspectAsset(assetId).then(inspected => {
       setLightbox({
         kind: 'asset',
         asset: {
@@ -153,6 +161,10 @@ export function App() {
     })
   }
 
+  const handleOpenAssetRef = (refPart: AssetRefPart): void => {
+    handleOpenAssetById(refPart.assetId)
+  }
+
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-[var(--at-canvas)] text-[var(--at-ink)]">
       <Sidebar
@@ -162,7 +174,10 @@ export function App() {
         onSelect={session.selectConversation}
         onCreate={() => void session.createConversation(false)}
         onDelete={id => void session.deleteConversation(id)}
-        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenSettings={() => {
+          setSettingsTab('llm')
+          setSettingsOpen(true)
+        }}
       />
 
       <main
@@ -231,7 +246,10 @@ export function App() {
           disabled={session.isBusy}
           onOpenLightbox={(artifact, run) => setLightbox({ kind: 'run', artifact, run })}
           onOpenAssetRef={handleOpenAssetRef}
+          onOpenAssetById={handleOpenAssetById}
           onOpenMaterialRef={handleOpenMaterialRef}
+          onOpenMaterialByRef={handleOpenMaterialByRef}
+          onUseWorkflow={handleUseWorkflowInChat}
           onAddRunArtifactToChat={handleAddRunArtifactToChat}
           onRerun={session.rerunRun}
           onStarToggle={(pid, s) => void handleStarToggle(pid, s)}
@@ -302,17 +320,34 @@ export function App() {
               onWorkflowsChanged={session.refreshWorkbench}
             />
           )}
+          knowledgeSlot={(
+            <KnowledgePanel
+              active={rightPanelTab === 'knowledge'}
+              expanded={galleryExpanded}
+              refreshVersion={ragRefreshVersion}
+              onToggleExpand={() => setGalleryExpanded(v => !v)}
+              onOpenEmbeddingSettings={() => {
+                setSettingsTab('embedding')
+                setSettingsOpen(true)
+              }}
+              onUseWorkflow={handleUseWorkflowInChat}
+              onOpenAssetById={handleOpenAssetById}
+              onOpenMaterialByRef={handleOpenMaterialByRef}
+            />
+          )}
         />
       )}
 
       {settingsOpen && session.settings && (
         <SettingsModal
           settings={session.settings}
+          initialTab={settingsTab}
           onClose={() => setSettingsOpen(false)}
           onSaved={next => {
             session.setSettings(next)
             session.setProvider(next.defaultProvider)
             session.setModel(next.defaultModel)
+            setRagRefreshVersion(v => v + 1)
             void session.refreshModels()
           }}
         />

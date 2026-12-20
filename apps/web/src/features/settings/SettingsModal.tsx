@@ -2,9 +2,19 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Check, Database, Loader2, RefreshCw, X } from 'lucide-react'
 import type { LlmProviderId, ModelInfo, PublicSettings, ReactiveFollowupMode } from '@atelier/shared'
 import { api } from '../../api/client.js'
+import {
+  buildEmbeddingUpdatePayload,
+  createEmbeddingDraft,
+  EmbeddingSettingsTab,
+  isEmbeddingFreshKeyRequired,
+} from './EmbeddingSettingsTab.js'
+import type { EmbeddingDraft } from './EmbeddingSettingsTab.js'
+
+export type SettingsModalTab = 'llm' | 'embedding'
 
 interface SettingsModalProps {
   settings: PublicSettings
+  initialTab?: SettingsModalTab
   onClose: () => void
   onSaved: (next: PublicSettings) => void
 }
@@ -20,10 +30,13 @@ function normalizedUrl(raw: string): string {
   return raw.trim().replace(/\/+$/, '')
 }
 
-export function SettingsModal({ settings, onClose, onSaved }: SettingsModalProps) {
+export function SettingsModal({ settings, initialTab = 'llm', onClose, onSaved }: SettingsModalProps) {
+  const [activeTab, setActiveTab] = useState<SettingsModalTab>(initialTab)
   const [provider, setProvider] = useState<LlmProviderId>(settings.defaultProvider)
   const [defaultModel, setDefaultModel] = useState(settings.defaultModel)
   const [reactiveFollowup, setReactiveFollowup] = useState<ReactiveFollowupMode>(settings.reactiveFollowup)
+  const [embeddingDraft, setEmbeddingDraft] = useState<EmbeddingDraft>(() => createEmbeddingDraft(settings.embedding))
+  const [embeddingDirty, setEmbeddingDirty] = useState(false)
 
   const [urls, setUrls] = useState<Record<LlmProviderId, string>>({
     deepseek: settings.providers.deepseek.baseUrl ?? 'https://api.deepseek.com',
@@ -58,6 +71,7 @@ export function SettingsModal({ settings, onClose, onSaved }: SettingsModalProps
   const activeStatus = settings.providers[provider]
   const urlChanged = normalizedUrl(activeUrl) !== normalizedUrl(activeStatus.baseUrl ?? '')
   const needsFreshKey = activeStatus.hasApiKey && urlChanged && activeKeyDraft.trim() === ''
+  const needsFreshEmbKey = embeddingDirty && isEmbeddingFreshKeyRequired(embeddingDraft, settings.embedding)
   const hasUsableKey = activeKeyDraft.trim() !== '' || (activeStatus.hasApiKey && !urlChanged)
 
   const runDiscover = useCallback(
@@ -144,6 +158,7 @@ export function SettingsModal({ settings, onClose, onSaved }: SettingsModalProps
         ...(keys.deepseek.trim() ? { deepseekApiKey: keys.deepseek.trim() } : {}),
         ...(urls.gemini.trim() ? { geminiBaseUrl: urls.gemini.trim() } : {}),
         ...(keys.gemini.trim() ? { geminiApiKey: keys.gemini.trim() } : {}),
+        ...(embeddingDirty ? { embedding: buildEmbeddingUpdatePayload(embeddingDraft, settings.embedding) } : {}),
       })
       onSaved(updated)
       onClose()
@@ -160,15 +175,53 @@ export function SettingsModal({ settings, onClose, onSaved }: SettingsModalProps
         className="w-full max-w-lg rounded-2xl border border-[var(--at-border-strong)] bg-[var(--at-surface)] p-5 text-[var(--at-ink)] shadow-2xl"
         onClick={e => e.stopPropagation()}
       >
-        <div className="mb-4 flex items-center justify-between">
+        <div className="mb-3 flex items-center justify-between">
           <div>
             <h2 className="text-sm font-semibold text-[var(--at-ink)]">模型与环境设置</h2>
-            <p className="mt-0.5 text-[11px] text-[var(--at-ink-muted)]">填写 Base URL 与 API Key 后自动拉取可用模型</p>
+            <p className="mt-0.5 text-[11px] text-[var(--at-ink-muted)]">配置对话模型与知识库 Embedding 引擎</p>
           </div>
           <button type="button" onClick={onClose} className="rounded-lg p-1 text-[var(--at-ink-muted)] hover:bg-[var(--at-hover)] hover:text-[var(--at-ink)]">
             <X className="h-4 w-4" />
           </button>
         </div>
+
+        <div className="mb-4 grid grid-cols-2 gap-1 rounded-lg border border-[var(--at-border)] bg-[var(--at-elevated)] p-1 text-xs">
+          <button
+            type="button"
+            onClick={() => setActiveTab('llm')}
+            className={`rounded-md px-2.5 py-1.5 font-medium transition ${
+              activeTab === 'llm'
+                ? 'bg-[var(--at-surface)] text-[var(--at-accent)] shadow-2xs'
+                : 'text-[var(--at-ink-secondary)] hover:text-[var(--at-ink)]'
+            }`}
+          >
+            模型与对话
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('embedding')}
+            className={`rounded-md px-2.5 py-1.5 font-medium transition ${
+              activeTab === 'embedding'
+                ? 'bg-[var(--at-surface)] text-[var(--at-accent)] shadow-2xs'
+                : 'text-[var(--at-ink-secondary)] hover:text-[var(--at-ink)]'
+            }`}
+          >
+            Embedding 引擎
+          </button>
+        </div>
+
+        {activeTab === 'embedding' ? (
+          <EmbeddingSettingsTab
+            draft={embeddingDraft}
+            saved={settings.embedding}
+            dirty={embeddingDirty}
+            onChange={next => {
+              setEmbeddingDraft(next)
+              setEmbeddingDirty(true)
+            }}
+          />
+        ) : (
+          <>
 
         {/* 数据库状态条（防折行） */}
         <div className="mb-4 flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded-lg border border-[var(--at-border)] bg-[var(--at-elevated)] px-3 py-2 text-xs text-[var(--at-ink-secondary)]">
@@ -324,6 +377,8 @@ export function SettingsModal({ settings, onClose, onSaved }: SettingsModalProps
             </select>
           </label>
         </div>
+          </>
+        )}
 
         {error && <div className="mt-3 rounded-lg bg-rose-500/15 px-3 py-2 text-xs text-rose-700 dark:text-rose-200">{error}</div>}
 
@@ -338,7 +393,7 @@ export function SettingsModal({ settings, onClose, onSaved }: SettingsModalProps
           <button
             type="button"
             onClick={save}
-            disabled={saving || needsFreshKey}
+            disabled={saving || needsFreshKey || needsFreshEmbKey}
             className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--at-accent)] px-4 py-2 text-xs font-semibold text-[var(--at-accent-fg)] transition hover:bg-[var(--at-accent-hover)] disabled:opacity-50"
           >
             <Check className="h-3.5 w-3.5" />

@@ -27,6 +27,7 @@ import type {
   WorkbenchStatusDto,
 } from '@atelier/shared'
 
+import { ragApi } from './rag.js'
 import { workflowApi, WorkflowExistsError } from './workflows.js'
 
 export { WorkflowExistsError }
@@ -293,5 +294,6 @@ export const api = {
     if (opts.v) qs.set('v', opts.v)
     return `/api/materials/image?${qs.toString()}`
   },
+  ...ragApi,
   ...workflowApi,
 }

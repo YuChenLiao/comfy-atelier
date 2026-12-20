@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
-import { FolderKanban, Images, PanelRightClose, Workflow } from 'lucide-react'
+import { BookOpen, FolderKanban, Images, PanelRightClose, Workflow } from 'lucide-react'
 import type { WorkbenchStatusDto } from '@atelier/shared'
 import { useResizableWidth } from './useResizableWidth.js'
 
-export type RightPanelTab = 'gallery' | 'materials' | 'workflows'
+export type RightPanelTab = 'gallery' | 'materials' | 'workflows' | 'knowledge'
 
 interface RightPanelSlotProps {
   workbench: WorkbenchStatusDto | null
@@ -14,6 +14,7 @@ interface RightPanelSlotProps {
   gallerySlot?: ReactNode
   materialsSlot?: ReactNode
   workflowsSlot?: ReactNode
+  knowledgeSlot?: ReactNode
   onTabChange?: (tab: RightPanelTab) => void
   onCollapseExpand?: () => void
   onClose: () => void
@@ -23,6 +24,7 @@ const TABS: Array<{ id: RightPanelTab; label: string; icon: typeof Workflow }> =
   { id: 'gallery', label: '资产库', icon: Images },
   { id: 'materials', label: '素材库', icon: FolderKanban },
   { id: 'workflows', label: '工作流', icon: Workflow },
+  { id: 'knowledge', label: '知识库', icon: BookOpen },
 ]
 
 export function RightPanelSlot({
@@ -33,6 +35,7 @@ export function RightPanelSlot({
   gallerySlot,
   materialsSlot,
   workflowsSlot,
+  knowledgeSlot,
   onTabChange,
   onClose,
 }: RightPanelSlotProps) {
@@ -41,11 +44,13 @@ export function RightPanelSlot({
   const [mountedGallery, setMountedGallery] = useState(tab === 'gallery')
   const [mountedMaterials, setMountedMaterials] = useState(tab === 'materials')
   const [mountedWorkflows, setMountedWorkflows] = useState(tab === 'workflows')
+  const [mountedKnowledge, setMountedKnowledge] = useState(tab === 'knowledge')
 
   useEffect(() => {
     if (tab === 'gallery') setMountedGallery(true)
     if (tab === 'materials') setMountedMaterials(true)
     if (tab === 'workflows') setMountedWorkflows(true)
+    if (tab === 'knowledge') setMountedKnowledge(true)
   }, [tab])
 
   const selectTab = (next: RightPanelTab): void => {
@@ -106,7 +111,7 @@ export function RightPanelSlot({
         </button>
       </div>
 
-      <div className="grid grid-cols-3 gap-1 border-b border-[var(--at-border)] p-2">
+      <div className="grid grid-cols-4 gap-1 border-b border-[var(--at-border)] p-2">
         {TABS.map(item => {
           const Icon = item.icon
           const active = tab === item.id
@@ -115,13 +120,13 @@ export function RightPanelSlot({
               key={item.id}
               type="button"
               onClick={() => selectTab(item.id)}
-              className={`flex items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium transition ${
+              className={`flex items-center justify-center gap-1 whitespace-nowrap rounded-lg px-1.5 py-1.5 text-[11px] font-medium transition ${
                 active
                   ? 'bg-[var(--at-accent-soft)] text-[var(--at-accent)] ring-1 ring-[var(--at-accent-border)]'
                   : 'text-[var(--at-ink-secondary)] hover:bg-[var(--at-hover)] hover:text-[var(--at-ink)]'
               }`}
             >
-              <Icon className="h-3.5 w-3.5" />
+              <Icon className="h-3.5 w-3.5 shrink-0" />
               {item.label}
             </button>
           )
@@ -147,7 +152,13 @@ export function RightPanelSlot({
         </div>
       )}
 
-      {((tab === 'gallery' && !gallerySlot) || (tab === 'materials' && !materialsSlot) || (tab === 'workflows' && !workflowsSlot)) && (
+      {knowledgeSlot && mountedKnowledge && (
+        <div className={tab === 'knowledge' ? 'min-h-0 flex-1 overflow-hidden' : 'hidden'}>
+          {knowledgeSlot}
+        </div>
+      )}
+
+      {((tab === 'gallery' && !gallerySlot) || (tab === 'materials' && !materialsSlot) || (tab === 'workflows' && !workflowsSlot) || (tab === 'knowledge' && !knowledgeSlot)) && (
         <div className="flex-1 overflow-y-auto p-3.5 text-xs">
           {tab === 'workflows' && !workflowsSlot && (
             <div className="space-y-3">
