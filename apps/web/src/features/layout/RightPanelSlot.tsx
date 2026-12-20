@@ -13,6 +13,7 @@ interface RightPanelSlotProps {
   expanded?: boolean
   gallerySlot?: ReactNode
   materialsSlot?: ReactNode
+  workflowsSlot?: ReactNode
   onTabChange?: (tab: RightPanelTab) => void
   onCollapseExpand?: () => void
   onClose: () => void
@@ -31,29 +32,28 @@ export function RightPanelSlot({
   expanded = false,
   gallerySlot,
   materialsSlot,
+  workflowsSlot,
   onTabChange,
-  onCollapseExpand,
   onClose,
 }: RightPanelSlotProps) {
   const [internalTab, setInternalTab] = useState<RightPanelTab>('gallery')
   const tab = activeTab ?? internalTab
   const [mountedGallery, setMountedGallery] = useState(tab === 'gallery')
   const [mountedMaterials, setMountedMaterials] = useState(tab === 'materials')
+  const [mountedWorkflows, setMountedWorkflows] = useState(tab === 'workflows')
 
   useEffect(() => {
     if (tab === 'gallery') setMountedGallery(true)
     if (tab === 'materials') setMountedMaterials(true)
+    if (tab === 'workflows') setMountedWorkflows(true)
   }, [tab])
 
   const selectTab = (next: RightPanelTab): void => {
     if (activeTab === undefined) setInternalTab(next)
     onTabChange?.(next)
-    if (next === 'workflows' && expanded) {
-      onCollapseExpand?.()
-    }
   }
 
-  const isWide = expanded && (tab === 'gallery' || tab === 'materials')
+  const isWide = expanded
 
   const { width, isResizing, handleProps } = useResizableWidth({
     storageKey: 'atelier-right-panel-width',
@@ -141,9 +141,15 @@ export function RightPanelSlot({
         </div>
       )}
 
-      {((tab === 'gallery' && !gallerySlot) || (tab === 'materials' && !materialsSlot) || tab === 'workflows') && (
+      {workflowsSlot && mountedWorkflows && (
+        <div className={tab === 'workflows' ? 'min-h-0 flex-1 overflow-hidden' : 'hidden'}>
+          {workflowsSlot}
+        </div>
+      )}
+
+      {((tab === 'gallery' && !gallerySlot) || (tab === 'materials' && !materialsSlot) || (tab === 'workflows' && !workflowsSlot)) && (
         <div className="flex-1 overflow-y-auto p-3.5 text-xs">
-          {tab === 'workflows' && (
+          {tab === 'workflows' && !workflowsSlot && (
             <div className="space-y-3">
               <div className="rounded-xl border border-dashed border-[var(--at-border-strong)] bg-[var(--at-surface)] p-4">
                 <div className="font-medium text-[var(--at-ink)]">工作流管理槽位</div>

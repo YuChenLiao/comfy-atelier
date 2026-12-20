@@ -111,6 +111,8 @@ export interface WorkbenchStatusDto {
   mode: 'local' | 'cloud' | 'remote'
   serviceState: string
   baseUrl: string
+  activeCloudName?: string
+  serviceManaged?: boolean
   workflowCount: number
   enabledWorkflowCount: number
   activeRuns: number

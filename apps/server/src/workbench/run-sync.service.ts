@@ -10,6 +10,7 @@ import { ConversationEventBus } from '../events/conversation-event-bus.service.j
 import {
   CANCELLED_BY_USER_ERROR,
   executeCancelRun,
+  executeInterruptRunningRuns,
   executeRecheckRun,
   executeRerunFromRun,
   normalizeArtifacts,
@@ -418,6 +419,10 @@ export class RunSyncService implements OnModuleInit, OnApplicationBootstrap, OnM
 
   async cancelRun(promptId: string): Promise<RunStatusDto | null> {
     return executeCancelRun(this.actionDeps(), promptId)
+  }
+
+  async interruptRunningRuns(): Promise<{ ok: boolean; cancelledCount: number; message?: string }> {
+    return executeInterruptRunningRuns(this.actionDeps())
   }
 
   async rerunFromRun(

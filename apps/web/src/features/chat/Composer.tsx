@@ -21,6 +21,7 @@ export interface ComposerHandle {
   addFiles: (files: FileList | File[] | null) => Promise<void>
   addAssetRef: (asset: AssetItemDto) => void
   addMaterialRef: (mat: MaterialRefSelection) => void
+  insertText: (snippet: string) => void
 }
 
 interface ComposerProps {
@@ -61,6 +62,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const [uploadError, setUploadError] = useState('')
   const [isDragOver, setIsDragOver] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
 
   const handleFiles = async (files: FileList | File[] | null): Promise<void> => {
     if (!files || files.length === 0) return
@@ -107,6 +109,21 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           return prev
         }
         return [...prev, mat]
+      })
+    },
+    insertText: (snippet: string) => {
+      const clean = snippet.trim()
+      if (!clean) return
+      setText(prev => {
+        if (!prev.trim()) return snippet
+        return prev.includes(clean) ? prev : `${snippet}\n${prev}`
+      })
+      requestAnimationFrame(() => {
+        const el = textareaRef.current
+        if (!el) return
+        el.focus()
+        const end = el.value.length
+        el.setSelectionRange(end, end)
       })
     },
   }))
@@ -202,6 +219,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         />
 
         <textarea
+          ref={textareaRef}
           rows={2}
           value={text}
           onChange={e => setText(e.target.value)}

@@ -25,6 +25,7 @@ import {
 import type { MaterialRefSelection } from './features/materials/index.js'
 import { ArtifactLightbox } from './features/runs/index.js'
 import { SettingsModal } from './features/settings/index.js'
+import { WorkflowsPanel } from './features/workflows/index.js'
 
 function readStorage(key: string): string | null {
   try { return localStorage.getItem(key) } catch { return null }
@@ -43,6 +44,7 @@ export function App() {
   const [rightPanelTab, setRightPanelTab] = useState<RightPanelTab>('gallery')
   const [galleryExpanded, setGalleryExpanded] = useState(false)
   const [materialsRefreshVersion, setMaterialsRefreshVersion] = useState(0)
+  const [workflowsRefreshVersion, setWorkflowsRefreshVersion] = useState(0)
   const [saveAssetTarget, setSaveAssetTarget] = useState<AssetItemDto | null>(null)
   const [materialDetail, setMaterialDetail] = useState<{
     entry?: MaterialHitDto
@@ -80,6 +82,11 @@ export function App() {
 
   const handleAddMaterialToChat = (selection: MaterialRefSelection): void => {
     composerRef.current?.addMaterialRef(selection)
+    if (galleryExpanded) setGalleryExpanded(false)
+  }
+
+  const handleUseWorkflowInChat = (workflowId: string): void => {
+    composerRef.current?.insertText(`请使用工作流 ${workflowId}：`)
     if (galleryExpanded) setGalleryExpanded(false)
   }
 
@@ -202,6 +209,8 @@ export function App() {
             setRightPanelOpen(prev => !prev)
             setGalleryExpanded(false)
           }}
+          onRefreshWorkbench={session.refreshWorkbench}
+          onWorkflowsBootstrapped={() => setWorkflowsRefreshVersion(v => v + 1)}
         />
 
         {session.errorBanner && (
@@ -281,6 +290,16 @@ export function App() {
               refreshVersion={materialsRefreshVersion}
               onToggleExpand={() => setGalleryExpanded(v => !v)}
               onAddMaterialToChat={handleAddMaterialToChat}
+            />
+          )}
+          workflowsSlot={(
+            <WorkflowsPanel
+              expanded={galleryExpanded}
+              refreshVersion={workflowsRefreshVersion}
+              workflowBundleCap={session.workbench?.capabilities.workflowBundle !== false}
+              onToggleExpand={() => setGalleryExpanded(v => !v)}
+              onUseInChat={handleUseWorkflowInChat}
+              onWorkflowsChanged={session.refreshWorkbench}
             />
           )}
         />

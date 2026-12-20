@@ -72,6 +72,10 @@ export function useChatSession() {
     if (convList) setConversations(convList.conversations)
   }, [])
 
+  const refreshWorkbench = useCallback(() => {
+    void api.getWorkbenchStatus().then(setWorkbench).catch(() => {})
+  }, [])
+
   useEffect(() => {
     void (async () => {
       try {
@@ -311,7 +315,7 @@ export function useChatSession() {
 
   return {
     settings, setSettings,
-    workbench,
+    workbench, refreshWorkbench,
     models, refreshModels,
     conversations,
     activeId,

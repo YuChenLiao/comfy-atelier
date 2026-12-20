@@ -27,6 +27,10 @@ import type {
   WorkbenchStatusDto,
 } from '@atelier/shared'
 
+import { workflowApi, WorkflowExistsError } from './workflows.js'
+
+export { WorkflowExistsError }
+
 export class ApiError extends Error {
   readonly status: number
 
@@ -289,4 +293,5 @@ export const api = {
     if (opts.v) qs.set('v', opts.v)
     return `/api/materials/image?${qs.toString()}`
   },
+  ...workflowApi,
 }

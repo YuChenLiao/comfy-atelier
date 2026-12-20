@@ -9,6 +9,7 @@ Comfy Atelier 是基于 `agent-comfyui-workbench-core` 构建的对话式多模�
 - 资产库与引用计划：[doc/m2-assets-and-references-plan.md](doc/m2-assets-and-references-plan.md)
 - 素材库移植计划：[doc/m2-materials-plan.md](doc/m2-materials-plan.md)
 - 上下文与按需工具加载：[doc/m2-context-and-tool-loading-plan.md](doc/m2-context-and-tool-loading-plan.md)
+- 工作流面板与算力状态细化：[doc/m2-workflows-panel-plan.md](doc/m2-workflows-panel-plan.md)
 - 调度与状态流转图：[doc/diagrams/README.md](doc/diagrams/README.md)
 
 ---
@@ -43,16 +44,18 @@ comfy-atelier/
 │       ├── llm/               # LlmRouter 与 DeepSeek/Gemini 适配器（NoticePart 连续 user 合并）、安全 URL 校验
 │       ├── materials/         # @Global() MaterialsModule：PG 个人素材/合集持久化、内置包桥接、dsh ZIP/JSON 双向导入导出、按需素材引用解析
 │       ├── settings/          # 模型/密钥/环境配置管理（含 reactiveFollowup 同步内存缓存）
-│       └── workbench/         # @cwb/core 挂载（隔离 toggles）、RunSyncService 实时事件扇出、媒体网关与魔数校验
+│       ├── workbench/         # @cwb/core 挂载（隔离 toggles）、RunSyncService、WorkbenchController（服务状态/启停/显存/中断/自检）、媒体网关
+│       └── workflows/         # WorkflowsModule：复用 runtime.workflowsDir，列表/详情/启停/Skill 乐观锁/JSON·PNG·.cwb.zip 导入导出/体检/Bootstrap
 └── apps/web/                  # React 19 + Vite 8 + Tailwind v4 前端
     └── src/
         ├── api/               # HTTP / SSE 客户端与错误类型（ApiError / StreamInterruptedError）
         ├── app.css            # 日间（白底蓝调）/ 黑夜（黑底琥珀金）语义化 CSS 变量
         ├── App.tsx            # 顶层会话编排壳（仅负责装配，不堆具体业务细节）
         └── features/          # 按具体业务域划分的前端模块（高内聚、低耦合）
-            ├── layout/        # 界面壳：Sidebar、TopStatusBar、RightPanelSlot（资产库 / 素材库 / 工作流槽位 + 宽屏展开）
+            ├── layout/        # 界面壳：Sidebar、TopStatusBar（可点击算力气泡 + ServiceStatusPopover + DoctorModal）、RightPanelSlot（资产库/素材库/工作流槽位）
             ├── assets/        # 资产库域：AssetsPanel、AssetMasonryGrid（不裁剪瀑布流）、AssetCard（含存为个人素材）、AssetTrashModal
             ├── materials/     # 素材库域：MaterialsPanel、MaterialCard（统一加入对话）、CollectionGrid、详情/个人素材/合集弹窗、dsh 导入导出
+            ├── workflows/     # 工作流域：WorkflowsPanel、grouping、WorkflowCard（无运行设置/云端映射）、WorkflowImportModal
             ├── chat/          # 对话域：ChatTimeline、Composer（附件拖放、资产/素材引用芯片、模型选择）、useChatSession/Events/Streams
             ├── runs/          # 生图任务域：GenerationRunCard（可展开参数面板）、RunParamsPanel、ArtifactLightbox、轮询状态机
             └── settings/      # 配置域：SettingsModal（API 协议、Key、Base URL、高级环境项）

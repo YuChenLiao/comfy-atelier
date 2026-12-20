@@ -1,5 +1,5 @@
 import { BadRequestException, Logger } from '@nestjs/common'
-import { eq } from 'drizzle-orm'
+import { eq, inArray } from 'drizzle-orm'
 import { markInterrupted, stopWatcher } from 'agent-comfyui-workbench-core'
 import type { GenerationRunDto, RunArtifact, RunState, RunStatusDto } from '@atelier/shared'
 import type { AtelierDb } from '../database/database.module.js'
@@ -213,6 +213,89 @@ export async function executeCancelRun(
     })
   }
   return status
+}
+
+export async function executeInterruptRunningRuns(
+  deps: RunActionDeps,
+): Promise<{ ok: boolean; cancelledCount: number; message?: string }> {
+  const runsOps = deps.workbench.runtime.driver.runs
+  const includeQueued = !deps.workbench.runtime.driver.capabilities.objectInfo
+  const targetStates: RunState[] = includeQueued ? ['running', 'queued'] : ['running']
+  const targetStateSet = new Set<string>(targetStates)
+
+  const candidateIds = new Set<string>()
+  const memList = (runsOps.list({ limit: 50 }) ?? []) as Array<{ promptId?: unknown; state?: unknown }>
+  for (const item of memList) {
+    if (typeof item.promptId === 'string' && item.promptId && targetStateSet.has(String(item.state))) {
+      candidateIds.add(item.promptId)
+    }
+  }
+  const dbRows = await deps.db
+    .select()
+    .from(generationRuns)
+    .where(inArray(generationRuns.state, targetStates))
+  const rowByPromptId = new Map(dbRows.map(r => [r.promptId, r]))
+  for (const row of dbRows) {
+    candidateIds.add(row.promptId)
+  }
+
+  let sent = false
+  let errorMessage: string | undefined
+  try {
+    sent = await runsOps.interrupt()
+  } catch (err) {
+    errorMessage = err instanceof Error ? err.message : String(err)
+    deps.logger.warn(`interruptRunningRuns upstream interrupt failed: ${errorMessage}`)
+  }
+
+  if (!sent) {
+    return {
+      ok: false,
+      cancelledCount: 0,
+      message: errorMessage ?? '中断请求未发出：ComfyUI 未连接或拒绝',
+    }
+  }
+
+  const now = Date.now()
+  let cancelledCount = 0
+  for (const promptId of candidateIds) {
+    markInterrupted(promptId)
+    stopWatcher(promptId, { cancelled: true })
+    if (typeof runsOps.recordUpdate === 'function') {
+      runsOps.recordUpdate(promptId, {
+        state: 'cancelled',
+        finishedAt: now,
+        queuePosition: undefined,
+        progress: undefined,
+        error: { ...CANCELLED_BY_USER_ERROR },
+      })
+    }
+    const row = rowByPromptId.get(promptId)
+    if (row && canApplyRunState(row.state, 'cancelled')) {
+      await deps.db
+        .update(generationRuns)
+        .set({
+          state: 'cancelled',
+          finishedAt: new Date(now),
+          error: { ...CANCELLED_BY_USER_ERROR },
+        })
+        .where(eq(generationRuns.promptId, promptId))
+      cancelledCount += 1
+      const status = await deps.workbench.getRunStatus(promptId)
+      if (status) {
+        deps.eventBus?.publish(row.conversationId, {
+          type: 'run_updated',
+          conversationId: row.conversationId,
+          run: status,
+          previewDropped: true,
+        })
+      }
+    } else if (!row) {
+      cancelledCount += 1
+    }
+  }
+
+  return { ok: true, cancelledCount }
 }
 
 export async function executeRerunFromRun(

@@ -8,6 +8,7 @@ import { LlmModule } from './llm/llm.module.js'
 import { MaterialsModule } from './materials/materials.module.js'
 import { SettingsModule } from './settings/settings.module.js'
 import { WorkbenchModule } from './workbench/workbench.module.js'
+import { WorkflowsModule } from './workflows/workflows.module.js'
 
 @Module({
   imports: [
@@ -15,6 +16,7 @@ import { WorkbenchModule } from './workbench/workbench.module.js'
     EventsModule,
     SettingsModule,
     WorkbenchModule,
+    WorkflowsModule,
     AssetsModule,
     MaterialsModule,
     LlmModule,

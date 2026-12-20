@@ -9,6 +9,7 @@ import {
   type StandaloneRuntime,
   type ToolSpec,
 } from 'agent-comfyui-workbench-core'
+import { cloudProfilesPath, readCloudProfiles } from 'agent-comfyui-workbench-core/foundation'
 import {
   createToolDepsFromDriver,
   rerunTool,
@@ -41,6 +42,7 @@ export class WorkbenchService implements OnModuleDestroy {
   readonly runtime: StandaloneRuntime
   private readonly mediaRoots: string[]
   private readonly uploadsById = new Map<string, RegisteredUpload>()
+  private readonly pluginDir?: string
 
   private readonly tools: ToolSpec[]
 
@@ -49,6 +51,7 @@ export class WorkbenchService implements OnModuleDestroy {
     @Optional() @Inject(SettingsService) private readonly settings?: SettingsService,
   ) {
     const pluginDir = process.env.CWB_PLUGIN_DIR?.trim()
+    this.pluginDir = pluginDir || undefined
     const logger = {
       info: (msg: unknown) => this.logger.log(String(msg)),
       warn: (msg: unknown) => this.logger.warn(String(msg)),
@@ -143,6 +146,20 @@ export class WorkbenchService implements OnModuleDestroy {
     return this.isAuthorizedPath(upload.path) ? upload : undefined
   }
 
+  getActiveCloudName(): string | undefined {
+    if (this.runtime.driver.mode !== 'cloud') return undefined
+    try {
+      const store = readCloudProfiles(cloudProfilesPath(this.pluginDir))
+      if (store.activeProfileId) {
+        const matched = store.profiles.find(p => p.id === store.activeProfileId)
+        if (matched?.name) return matched.name
+      }
+    } catch {
+      // fall through to configured provider label
+    }
+    return this.runtime.settings.cloud?.provider || undefined
+  }
+
   async getStatus(): Promise<WorkbenchStatusDto> {
     const listed = await this.runtime.driver.workflows.list().catch(() => ({
       entries: [],
@@ -151,11 +168,14 @@ export class WorkbenchService implements OnModuleDestroy {
     }))
     const svc = this.runtime.driver.nodes.status()
     const enabledCount = listed.entries.filter(e => e.surface.enabled).length
+    const activeCloudName = this.getActiveCloudName()
     return {
       ok: true,
       mode: this.runtime.driver.mode,
       serviceState: svc.state,
       baseUrl: svc.baseUrl,
+      ...(activeCloudName ? { activeCloudName } : {}),
+      ...(typeof svc.managed === 'boolean' ? { serviceManaged: svc.managed } : {}),
       workflowCount: listed.entries.length,
       enabledWorkflowCount: enabledCount,
       activeRuns: this.runtime.driver.runs.activeCount(),
