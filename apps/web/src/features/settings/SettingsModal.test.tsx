@@ -13,7 +13,6 @@ afterEach(() => {
 const SETTINGS: PublicSettings = {
   defaultProvider: 'deepseek',
   defaultModel: 'deepseek-chat',
-  defaultToolset: 'lite',
   reactiveFollowup: 'done-only',
   providers: {
     deepseek: {

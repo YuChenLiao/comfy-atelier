@@ -9,7 +9,6 @@ import type {
   PublicSettings,
   RunArtifact,
   RunStatusDto,
-  ToolsetMode,
   WorkbenchStatusDto,
 } from '@atelier/shared'
 import { api } from '../../api/client.js'
@@ -48,7 +47,6 @@ export function useChatSession() {
 
   const [provider, setProvider] = useState<LlmProviderId>('deepseek')
   const [model, setModel] = useState('deepseek-chat')
-  const [toolset, setToolset] = useState<ToolsetMode>('lite')
   const [isLoadingConversation, setIsLoadingConversation] = useState(false)
   const [errorBanner, setErrorBanner] = useState('')
 
@@ -85,7 +83,6 @@ export function useChatSession() {
         setSettings(cfg)
         setProvider(cfg.defaultProvider)
         setModel(cfg.defaultModel)
-        setToolset(cfg.defaultToolset)
         setConversations(convList.conversations)
         setWorkbench(wb)
         if (convList.conversations.length > 0) setActiveId(convList.conversations[0]!.id)
@@ -119,7 +116,6 @@ export function useChatSession() {
         setMessages(detail.messages)
         setProvider(detail.conversation.provider)
         setModel(detail.conversation.model)
-        setToolset(detail.conversation.toolset)
         setRunsByPromptId(new Map(detail.runs.map(r => [r.promptId, r])))
         if (detail.activeTurn && !ownTurnIdsRef.current.has(detail.activeTurn.turnId)) {
           streams.beginRemoteStream(activeId)
@@ -167,7 +163,7 @@ export function useChatSession() {
   })
 
   const createConversation = async (skipInitialLoad = false): Promise<ConversationDto | null> => {
-    const conv = await api.createConversation({ provider, model, toolset })
+    const conv = await api.createConversation({ provider, model })
     if (skipInitialLoad) skipNextLoadIdRef.current = conv.id
     setConversations(prev => [conv, ...prev])
     setActiveId(conv.id)
@@ -238,7 +234,6 @@ export function useChatSession() {
           ...(materialRefs && materialRefs.length > 0 ? { materialRefs } : {}),
           provider,
           model,
-          toolset,
           clientTurnId,
         },
         ev => {
@@ -325,7 +320,6 @@ export function useChatSession() {
     latestAsset,
     provider, setProvider,
     model, setModel,
-    setToolset,
     errorBanner, setErrorBanner,
     streams, isBusy,
     sseConnected, liveStatusByPromptId,

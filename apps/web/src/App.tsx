@@ -294,7 +294,6 @@ export function App() {
             session.setSettings(next)
             session.setProvider(next.defaultProvider)
             session.setModel(next.defaultModel)
-            session.setToolset(next.defaultToolset)
             void session.refreshModels()
           }}
         />

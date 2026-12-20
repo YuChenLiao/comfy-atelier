@@ -1,7 +1,5 @@
 export type LlmProviderId = 'deepseek' | 'gemini'
 
-export type ToolsetMode = 'lite' | 'core' | 'full'
-
 export type RunState = 'queued' | 'running' | 'done' | 'failed' | 'cancelled' | 'unknown'
 
 export type ReactiveFollowupMode = 'off' | 'done-only' | 'all'
@@ -30,7 +28,6 @@ export interface ProviderStatus {
 export interface PublicSettings {
   defaultProvider: LlmProviderId
   defaultModel: string
-  defaultToolset: ToolsetMode
   reactiveFollowup: ReactiveFollowupMode
   providers: Record<LlmProviderId, ProviderStatus>
   database: {
@@ -43,7 +40,6 @@ export interface PublicSettings {
 export interface UpdateSettingsInput {
   defaultProvider?: LlmProviderId
   defaultModel?: string
-  defaultToolset?: ToolsetMode
   reactiveFollowup?: ReactiveFollowupMode
   deepseekApiKey?: string
   deepseekBaseUrl?: string

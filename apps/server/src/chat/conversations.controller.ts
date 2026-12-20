@@ -35,7 +35,6 @@ function toConversationDto(row: typeof conversations.$inferSelect): Conversation
     title: row.title,
     provider: row.provider,
     model: row.model,
-    toolset: row.toolset,
     contextEpoch: row.contextEpoch,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -89,7 +88,6 @@ export class ConversationsController {
         title: body?.title?.trim() || '新画室对话',
         provider: body?.provider ?? cfg.defaultProvider,
         model: body?.model?.trim() || cfg.defaultModel,
-        toolset: body?.toolset ?? cfg.defaultToolset,
       })
       .returning()
     return toConversationDto(row!)
@@ -158,7 +156,6 @@ export class ConversationsController {
         ...(body.title !== undefined ? { title: body.title.trim() || existing.title } : {}),
         ...(body.provider !== undefined ? { provider: body.provider } : {}),
         ...(body.model !== undefined ? { model: body.model } : {}),
-        ...(body.toolset !== undefined ? { toolset: body.toolset } : {}),
         updatedAt: new Date(),
       })
       .where(eq(conversations.id, id))

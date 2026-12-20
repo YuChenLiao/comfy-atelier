@@ -8,6 +8,7 @@ Comfy Atelier 是基于 `agent-comfyui-workbench-core` 构建的对话式多模�
 - M2 执行计划：[doc/m2-execution-plan.md](doc/m2-execution-plan.md)
 - 资产库与引用计划：[doc/m2-assets-and-references-plan.md](doc/m2-assets-and-references-plan.md)
 - 素材库移植计划：[doc/m2-materials-plan.md](doc/m2-materials-plan.md)
+- 上下文与按需工具加载：[doc/m2-context-and-tool-loading-plan.md](doc/m2-context-and-tool-loading-plan.md)
 - 调度与状态流转图：[doc/diagrams/README.md](doc/diagrams/README.md)
 
 ---
@@ -34,7 +35,7 @@ comfy-atelier/
 ├── packages/shared/           # 纯 TypeScript 共享契约（DTO、SSE 事件、消息与运行状态类型）
 ├── apps/server/               # NestJS 12 + Drizzle + PGlite/PG + @cwb/core 后端
 │   └── src/
-│       ├── agent/             # AgentLoop（用户/Reactive 回合）、ConversationTurnLock、FollowupQueue、原生工具（atelier_inspect_asset / atelier_inspect_material）
+│       ├── agent/             # AgentLoop（用户/Reactive 前缀对齐回合）、ConversationTurnLock、FollowupQueue、单调按需 tool-loader、水位线 context-compactor、原生工具（atelier_inspect_asset / atelier_inspect_material）
 │       ├── assets/            # @Global() AssetsModule：PG assets 表自动入库、筛选、缩略图、收藏联动、软删除回收站、资产重跑
 │       ├── chat/              # ChatController（/chat、/events、/abort）、ConversationsController、请求校验
 │       ├── database/          # Drizzle Schema、PGlite/PG 初始化与增量 DDL
@@ -74,7 +75,7 @@ comfy-atelier/
 
 1. **主界面只保留创作必需元素**
    - 输入框内仅保留**附件图标**（支持图片、视频、音频多模态拖入/粘贴/选择）与**模型选择**、发送/停止按钮。
-   - 底层工程细节（API 兼容协议、工具集档位 `lite/core/full`、数据库连接状态 `pglite/pgvector` 等）**一律隐藏进「模型与环境设置」弹窗**，不暴露在主画布或侧栏。
+   - 底层工程细节（API 兼容协议、数据库连接状态 `pglite/pgvector` 等）**一律隐藏进「模型与环境设置」弹窗**，不暴露在主画布或侧栏；工具采用会话级单调按需加载，不再暴露手动 `lite/core/full` 档位。
 2. **右侧工作台槽位**
    - 右侧 `RightPanelSlot` 为后续复用 `dsh-comfyui-workbench` 插件侧工作流、素材库、画廊面板的专用挂载区，保持可折叠与低耦合接入。
 
@@ -92,7 +93,8 @@ comfy-atelier/
    - 同一会话由 `ConversationTurnLock` 串行化，活跃回合期间并发 `/chat` 返回 `turn_in_progress`、`DELETE` 返回 `409`。
    - 取消聊天回合不取消已提交的 ComfyUI 任务，但必须为所有未执行的 `tool_call`（含流式阶段与工具循环中途 abort）补写 `cancelled` `tool_result`，且 `messages` 按单调 `seq` 排序。
    - `generation_runs` 遵守 `canApplyRunState` 单调迁移，由 `RunSyncService` 订阅 `@cwb/core` `RunRegistry.subscribe()` 事件实时投影（30s 低频兜底）+ 零 DB 节流扇出 `run_updated` 到 `ConversationEventBus`；`GET /api/conversations/:id/events` 提供会话常驻 SSE，前端卡片在线时零轮询、断线自动降级轮询；`POST /api/conversations/:id/abort` 统一中止用户或 Reactive 回合。
-   - 后台出图完成通过 `FollowupQueueService`（300ms 防抖合并 + `ConversationTurnLock.onRelease` 异步排空）触发只读白名单 Reactive 简评回合，严禁在 Reactive 回合提交新出图任务；`0-token` 重跑不传 `deliverNotice`。
+   - 后台出图完成通过 `FollowupQueueService`（300ms 防抖合并 + `ConversationTurnLock.onRelease` 异步排空）触发 Reactive 简评回合（复用会话 `systemPrompt` / `tools[]` / `compactBeforeSeq` 对齐 Prefix Cache，执行层按 `REACTIVE_ALLOWED_TOOLS` 硬拦截写工具与 `atelier_enable_tools`）；`0-token` 重跑不传 `deliverNotice`。
+   - 新会话默认仅挂载 5 个工具（4 核心 + 固定第 5 位 `atelier_enable_tools`），扩展组按引用信号自动挂载或按需申领并持久化至 `conversations.enabled_tool_groups`（单调纯尾部追加）；历史重型 `tool_result` 与 Gemini 旧图 `inlineData` 按 `conversations.compact_before_seq` 水位线式只读投影折叠（DB 原文不变，保留最近 2 个非 `notice` 用户回合）。
 
 ---
 

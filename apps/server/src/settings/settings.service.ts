@@ -5,7 +5,6 @@ import type {
   ProviderStatus,
   PublicSettings,
   ReactiveFollowupMode,
-  ToolsetMode,
   UpdateSettingsInput,
 } from '@atelier/shared'
 import { DB_META, DRIZZLE } from '../database/database.module.js'
@@ -16,7 +15,6 @@ import { normalizeBaseUrl } from '../llm/llm-target.js'
 export interface ResolvedRuntimeSettings {
   defaultProvider: LlmProviderId
   defaultModel: string
-  defaultToolset: ToolsetMode
   reactiveFollowup: ReactiveFollowupMode
   deepseekApiKey: string
   deepseekBaseUrl: string
@@ -106,9 +104,6 @@ export class SettingsService implements OnModuleInit {
           ? 'gemini'
           : 'deepseek'
 
-    const rawToolset = str('defaultToolset') || process.env.DEFAULT_TOOLSET?.trim() || 'lite'
-    const defaultToolset: ToolsetMode = rawToolset === 'full' || rawToolset === 'core' ? rawToolset : 'lite'
-
     const rawFollowup = str('reactiveFollowup') || process.env.REACTIVE_FOLLOWUP?.trim() || 'done-only'
     const reactiveFollowup = parseReactiveFollowup(rawFollowup)
     this.cachedReactiveFollowup = reactiveFollowup
@@ -120,7 +115,6 @@ export class SettingsService implements OnModuleInit {
     return {
       defaultProvider,
       defaultModel,
-      defaultToolset,
       reactiveFollowup,
       deepseekApiKey,
       deepseekBaseUrl,
@@ -159,7 +153,6 @@ export class SettingsService implements OnModuleInit {
     return {
       defaultProvider: resolved.defaultProvider,
       defaultModel: resolved.defaultModel,
-      defaultToolset: resolved.defaultToolset,
       reactiveFollowup: resolved.reactiveFollowup,
       providers: {
         deepseek: dsStatus,
@@ -222,9 +215,6 @@ export class SettingsService implements OnModuleInit {
     }
     if (typeof input.defaultModel === 'string' && input.defaultModel.trim() !== '') {
       await this.upsert('defaultModel', input.defaultModel.trim())
-    }
-    if (input.defaultToolset === 'lite' || input.defaultToolset === 'core' || input.defaultToolset === 'full') {
-      await this.upsert('defaultToolset', input.defaultToolset)
     }
     if (input.reactiveFollowup === 'off' || input.reactiveFollowup === 'done-only' || input.reactiveFollowup === 'all') {
       await this.upsert('reactiveFollowup', input.reactiveFollowup)

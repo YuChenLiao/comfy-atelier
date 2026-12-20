@@ -72,7 +72,6 @@ before(
     process.env.DEEPSEEK_API_KEY = SAVED_KEY
     process.env.DEFAULT_PROVIDER = 'deepseek'
     process.env.DEFAULT_MODEL = 'fake-model'
-    process.env.DEFAULT_TOOLSET = 'lite'
     process.env.ATELIER_ALLOWED_ORIGINS = 'http://127.0.0.1:5173'
 
     savedUpstream = http.createServer(async (req, res) => {
@@ -294,7 +293,7 @@ test('chat rejects invalid request payloads with HTTP 400 JSON and zero LLM call
     { label: 'blank text without images', body: { text: '   ' } },
     { label: 'blank text with empty images', body: { text: '', images: [] } },
     { label: 'invalid provider', body: { text: 'hi', provider: 'openai' } },
-    { label: 'invalid toolset', body: { text: 'hi', toolset: 'ultra' } },
+    { label: 'invalid materialRefs', body: { text: 'hi', materialRefs: [{ ref: '../escape' }] } },
     { label: 'images item missing uploadId', body: { text: 'hi', images: [{}] } },
   ]
 

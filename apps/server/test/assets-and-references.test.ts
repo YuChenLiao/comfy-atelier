@@ -30,6 +30,8 @@ CREATE TABLE conversations (
   provider text NOT NULL DEFAULT 'deepseek',
   model text NOT NULL DEFAULT 'deepseek-chat',
   toolset text NOT NULL DEFAULT 'lite',
+  enabled_tool_groups jsonb NOT NULL DEFAULT '[]'::jsonb,
+  compact_before_seq bigint NOT NULL DEFAULT 0,
   context_epoch integer NOT NULL DEFAULT 0,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
@@ -244,7 +246,6 @@ test('AgentLoopService resolves assetIds to AssetRefPart, sanitizes stale histor
       resolve: async () => ({
         defaultProvider: 'deepseek' as const,
         defaultModel: 'deepseek-chat',
-        defaultToolset: 'lite' as const,
         reactiveFollowup: 'off' as const,
         deepseekApiKey: 'k',
         deepseekBaseUrl: 'https://api.deepseek.com',

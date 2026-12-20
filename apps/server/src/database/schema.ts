@@ -1,4 +1,5 @@
 import {
+  bigint,
   bigserial,
   boolean,
   integer,
@@ -8,14 +9,15 @@ import {
   timestamp,
   uuid,
 } from 'drizzle-orm/pg-core'
-import type { AssetKind, LlmProviderId, MaterialMediaDto, MaterialRole, MessagePart, MessageRole, RunArtifact, RunState, ToolsetMode } from '@atelier/shared'
+import type { AssetKind, LlmProviderId, MaterialMediaDto, MaterialRole, MessagePart, MessageRole, RunArtifact, RunState } from '@atelier/shared'
 
 export const conversations = pgTable('conversations', {
   id: uuid('id').defaultRandom().primaryKey(),
   title: text('title').notNull().default('新画室对话'),
   provider: text('provider').$type<LlmProviderId>().notNull().default('deepseek'),
   model: text('model').notNull().default('deepseek-chat'),
-  toolset: text('toolset').$type<ToolsetMode>().notNull().default('lite'),
+  enabledToolGroups: jsonb('enabled_tool_groups').$type<string[]>().notNull().default([]),
+  compactBeforeSeq: bigint('compact_before_seq', { mode: 'number' }).notNull().default(0),
   contextEpoch: integer('context_epoch').notNull().default(0),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),

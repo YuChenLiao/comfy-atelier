@@ -33,10 +33,14 @@ CREATE TABLE IF NOT EXISTS conversations (
   provider text NOT NULL DEFAULT 'deepseek',
   model text NOT NULL DEFAULT 'deepseek-chat',
   toolset text NOT NULL DEFAULT 'lite',
+  enabled_tool_groups jsonb NOT NULL DEFAULT '[]'::jsonb,
+  compact_before_seq bigint NOT NULL DEFAULT 0,
   context_epoch integer NOT NULL DEFAULT 0,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS enabled_tool_groups jsonb NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS compact_before_seq bigint NOT NULL DEFAULT 0;
 
 CREATE TABLE IF NOT EXISTS messages (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

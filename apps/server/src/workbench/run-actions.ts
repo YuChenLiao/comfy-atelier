@@ -71,7 +71,7 @@ export async function executeRecheckRun(
     return deps.workbench.getRunStatus(promptId)
   }
 
-  const runTool = deps.workbench.getTools('full').find(t => t.name === 'comfyui_run')
+  const runTool = deps.workbench.getTools().find(t => t.name === 'comfyui_run')
   let toolResult: unknown
   if (runTool) {
     try {
@@ -236,7 +236,7 @@ export async function executeRerunFromRun(
     fromPath = requested
   }
 
-  const allTools = deps.workbench.getTools('full')
+  const allTools = deps.workbench.getTools()
   const rerunTool = allTools.find(t => t.name === 'comfyui_rerun')
   const runTool = allTools.find(t => t.name === 'comfyui_run')
   const callId = `rerun-${promptId}-${Date.now()}`

@@ -104,6 +104,7 @@ export async function resolveTurnInputParts(
 export function prepareHistoryMaterialRefs(
   history: MessageDto[],
   materials?: MaterialsService,
+  compactedMessageIds?: ReadonlySet<string>,
 ): {
   history: MessageDto[]
   resolvedMaterialImages: Map<string, { mimeType: string; data: string }>
@@ -111,27 +112,30 @@ export function prepareHistoryMaterialRefs(
   const resolvedMaterialImages = new Map<string, { mimeType: string; data: string }>()
   if (!materials) return { history, resolvedMaterialImages }
 
-  const sanitized = history.map(msg => ({
-    ...msg,
-    parts: msg.parts.map((part): MessagePart => {
-      if (part.type !== 'material_ref') return part
-      if (part.kind === 'entry' && part.packId === PERSONAL_PACK_ID) {
-        const colonIdx = part.ref.indexOf(':')
-        const entryId = colonIdx >= 0 ? part.ref.slice(colonIdx + 1) : part.ref
-        if (!materials.hasPersonalEntry(entryId)) {
-          return { type: 'text', text: '[引用素材已移除，已省略]' }
-        }
-        if (part.hasImage && !part.crop) {
-          const key = `${part.ref}#${part.slot ?? ''}`
-          if (!resolvedMaterialImages.has(key)) {
-            const img = materials.resolveAuthorizedPersonalImage(part.ref, part.slot)
-            if (img) resolvedMaterialImages.set(key, img)
+  const sanitized = history.map(msg => {
+    const skipInline = compactedMessageIds?.has(msg.id) === true
+    return {
+      ...msg,
+      parts: msg.parts.map((part): MessagePart => {
+        if (part.type !== 'material_ref') return part
+        if (part.kind === 'entry' && part.packId === PERSONAL_PACK_ID) {
+          const colonIdx = part.ref.indexOf(':')
+          const entryId = colonIdx >= 0 ? part.ref.slice(colonIdx + 1) : part.ref
+          if (!materials.hasPersonalEntry(entryId)) {
+            return { type: 'text', text: '[引用素材已移除，已省略]' }
+          }
+          if (!skipInline && part.hasImage && !part.crop) {
+            const key = `${part.ref}#${part.slot ?? ''}`
+            if (!resolvedMaterialImages.has(key)) {
+              const img = materials.resolveAuthorizedPersonalImage(part.ref, part.slot)
+              if (img) resolvedMaterialImages.set(key, img)
+            }
           }
         }
-      }
-      return part
-    }),
-  }))
+        return part
+      }),
+    }
+  })
 
   return { history: sanitized, resolvedMaterialImages }
 }

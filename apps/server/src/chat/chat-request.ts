@@ -1,8 +1,7 @@
 import { BadRequestException } from '@nestjs/common'
-import type { ChatRequestInput, LlmProviderId, ToolsetMode } from '@atelier/shared'
+import type { ChatRequestInput, LlmProviderId } from '@atelier/shared'
 
 const ALLOWED_PROVIDERS = new Set<LlmProviderId>(['deepseek', 'gemini'])
-const ALLOWED_TOOLSETS = new Set<ToolsetMode>(['lite', 'core', 'full'])
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const MATERIAL_REF_RE = /^[a-z0-9][a-z0-9_-]{0,48}:[^\r\n\\/]{1,128}$/i
 const MATERIAL_SLOT_RE = /^[^\r\n\\/]{1,64}$/
@@ -137,14 +136,6 @@ export function parseChatRequest(value: unknown): ChatRequestInput {
     if (trimmed !== '') model = trimmed
   }
 
-  let toolset: ToolsetMode | undefined
-  if (raw.toolset !== undefined) {
-    if (typeof raw.toolset !== 'string' || !ALLOWED_TOOLSETS.has(raw.toolset as ToolsetMode)) {
-      throw new BadRequestException('字段 toolset 无效，仅支持 lite、core 或 full')
-    }
-    toolset = raw.toolset as ToolsetMode
-  }
-
   let clientTurnId: string | undefined
   if (raw.clientTurnId !== undefined) {
     if (typeof raw.clientTurnId !== 'string') {
@@ -164,7 +155,6 @@ export function parseChatRequest(value: unknown): ChatRequestInput {
     ...(materialRefs !== undefined && materialRefs.length > 0 ? { materialRefs } : {}),
     ...(provider !== undefined ? { provider } : {}),
     ...(model !== undefined ? { model } : {}),
-    ...(toolset !== undefined ? { toolset } : {}),
     ...(clientTurnId !== undefined ? { clientTurnId } : {}),
   }
 }

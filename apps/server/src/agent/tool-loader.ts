@@ -1,21 +1,22 @@
 import type { ToolSpec } from 'agent-comfyui-workbench-core'
-import type { ToolsetMode } from '@atelier/shared'
+import type { MessagePart } from '@atelier/shared'
 
 export type DynamicToolGroup = 'batch' | 'edit' | 'materials'
+export type AutoToolGroup = 'asset_inspect' | 'material_inspect'
+export type SessionToolGroup = DynamicToolGroup | AutoToolGroup
 
-const BASE_TOOL_NAMES = new Set<string>([
-  'comfyui_doctor',
+export const BASE_TOOL_NAMES = [
   'comfyui_workflow',
   'comfyui_run',
   'comfyui_runs',
   'comfyui_rerun',
-  'atelier_inspect_asset',
-  'atelier_inspect_material',
-])
+] as const
 
-const GROUP_TOOL_NAMES: Record<DynamicToolGroup, readonly string[]> = {
+const DYNAMIC_GROUPS: readonly DynamicToolGroup[] = ['batch', 'edit', 'materials']
+
+export const GROUP_TOOL_NAMES: Record<SessionToolGroup, readonly string[]> = {
   batch: ['comfyui_run_batch'],
-  edit: ['comfyui_workflow_edit', 'comfyui_node_search'],
+  edit: ['comfyui_workflow_edit', 'comfyui_node_search', 'comfyui_doctor'],
   materials: [
     'comfyui_material',
     'comfyui_character',
@@ -25,44 +26,126 @@ const GROUP_TOOL_NAMES: Record<DynamicToolGroup, readonly string[]> = {
     'danbooru_lookup',
     'danbooru_sync',
   ],
+  asset_inspect: ['atelier_inspect_asset'],
+  material_inspect: ['atelier_inspect_material'],
 }
+
+const ALL_GROUPS: readonly SessionToolGroup[] = [
+  'batch',
+  'edit',
+  'materials',
+  'asset_inspect',
+  'material_inspect',
+]
+
+const VALID_GROUP_SET = new Set<string>(ALL_GROUPS)
+
+const TOOL_TO_GROUP = new Map<string, SessionToolGroup>()
+for (const group of ALL_GROUPS) {
+  for (const name of GROUP_TOOL_NAMES[group]) {
+    TOOL_TO_GROUP.set(name, group)
+  }
+}
+
+const KNOWN_CORE_NAMES = new Set<string>([
+  ...BASE_TOOL_NAMES,
+  ...TOOL_TO_GROUP.keys(),
+])
 
 export const ENABLE_TOOLS_NAME = 'atelier_enable_tools'
 
-export interface TurnToolSession {
+export function parseStoredToolGroups(raw: unknown): SessionToolGroup[] {
+  if (!Array.isArray(raw)) return []
+  const seen = new Set<SessionToolGroup>()
+  const out: SessionToolGroup[] = []
+  for (const item of raw) {
+    if (typeof item === 'string' && VALID_GROUP_SET.has(item)) {
+      const group = item as SessionToolGroup
+      if (!seen.has(group)) {
+        seen.add(group)
+        out.push(group)
+      }
+    }
+  }
+  return out
+}
+
+export function detectRequiredGroupsFromHistory(
+  rows: ReadonlyArray<{ parts: MessagePart[] }>,
+): SessionToolGroup[] {
+  const seen = new Set<SessionToolGroup>()
+  const out: SessionToolGroup[] = []
+  const add = (group: SessionToolGroup): void => {
+    if (!seen.has(group)) {
+      seen.add(group)
+      out.push(group)
+    }
+  }
+
+  for (const row of rows) {
+    for (const part of row.parts) {
+      if (part.type === 'asset_ref') {
+        add('asset_inspect')
+      } else if (part.type === 'material_ref') {
+        add('material_inspect')
+      } else if (part.type === 'tool_call') {
+        const owner = TOOL_TO_GROUP.get(part.name)
+        if (owner) add(owner)
+      }
+    }
+  }
+  return out
+}
+
+export interface SessionToolLoader {
   getActiveTools: () => ToolSpec[]
   getActiveToolDefs: () => Array<{ name: string; description: string; parameters: Record<string, unknown> }>
   getTool: (name: string) => ToolSpec | undefined
   resolveToolForExecution: (name: string) => ToolSpec | undefined
-  getEnabledGroups: () => DynamicToolGroup[]
+  enableGroups: (groups: readonly SessionToolGroup[]) => SessionToolGroup[]
+  getEnabledGroups: () => SessionToolGroup[]
+  drainDirtyGroups: () => SessionToolGroup[] | null
 }
 
-export function createTurnToolSession(
+export function createSessionToolLoader(
   allTools: readonly ToolSpec[],
-  initialMode: ToolsetMode = 'lite',
-): TurnToolSession {
+  initialGroups: readonly SessionToolGroup[] = [],
+): SessionToolLoader {
   const byName = new Map(allTools.map(t => [t.name, t]))
-  const enabledGroups = new Set<DynamicToolGroup>()
+  const enabledOrder: SessionToolGroup[] = []
+  const enabledSet = new Set<SessionToolGroup>()
+  let dirty = false
 
-  if (initialMode === 'core') {
-    enabledGroups.add('batch')
-    enabledGroups.add('edit')
-  } else if (initialMode === 'full') {
-    enabledGroups.add('batch')
-    enabledGroups.add('edit')
-    enabledGroups.add('materials')
+  for (const group of initialGroups) {
+    if (VALID_GROUP_SET.has(group) && !enabledSet.has(group)) {
+      enabledSet.add(group)
+      enabledOrder.push(group)
+    }
   }
 
-  const availableGroupList = (Object.keys(GROUP_TOOL_NAMES) as DynamicToolGroup[]).filter(group =>
+  const hasDynamicTools = DYNAMIC_GROUPS.some(group =>
     GROUP_TOOL_NAMES[group].some(name => byName.has(name)),
   )
+
+  const enableGroups = (groups: readonly SessionToolGroup[]): SessionToolGroup[] => {
+    const added: SessionToolGroup[] = []
+    for (const group of groups) {
+      if (VALID_GROUP_SET.has(group) && !enabledSet.has(group)) {
+        enabledSet.add(group)
+        enabledOrder.push(group)
+        added.push(group)
+        dirty = true
+      }
+    }
+    return added
+  }
 
   const enableMetaTool: ToolSpec = {
     name: ENABLE_TOOLS_NAME,
     description:
-      '按需加载额外 ComfyUI 扩展工具组（减少上下文开销）。可用分组：'
+      '按需加载额外 ComfyUI 扩展工具组（会话内单调追加，保持前缀缓存稳定）。可用分组：'
       + 'batch（批量出图与参数网格 comfyui_run_batch）、'
-      + 'edit（修改工作流节点与搜索节点 comfyui_workflow_edit / comfyui_node_search）、'
+      + 'edit（修改工作流节点、搜索节点与环境诊断 comfyui_workflow_edit / comfyui_node_search / comfyui_doctor）、'
       + 'materials（画风/角色/服饰/姿态/Danbooru 标签与提示词拼装素材库）。调用后下一步即可直接使用对应工具。',
     parameters: {
       type: 'object',
@@ -88,8 +171,8 @@ export function createTurnToolSession(
         if (item === 'batch' || item === 'edit' || item === 'materials') {
           const group: DynamicToolGroup = item
           validGroups.push(group)
-          if (!enabledGroups.has(group)) {
-            enabledGroups.add(group)
+          const added = enableGroups([group])
+          if (added.length > 0) {
             for (const toolName of GROUP_TOOL_NAMES[group]) {
               if (byName.has(toolName)) newlyAddedTools.push(toolName)
             }
@@ -107,7 +190,7 @@ export function createTurnToolSession(
 
       return {
         ok: true,
-        enabledGroups: [...enabledGroups],
+        enabledGroups: [...enabledOrder],
         newlyAddedTools,
         hint: newlyAddedTools.length > 0
           ? `已加载工具：${newlyAddedTools.join(', ')}，现在可以直接调用它们。`
@@ -116,32 +199,40 @@ export function createTurnToolSession(
     },
   }
 
+  // Strict append-only ordering for KV Prefix Cache stability:
+  // 1. Fixed Base 4 core tools
+  // 2. Fixed slot 5 meta-tool (never removed once dynamic tools exist)
+  // 3. Any unknown custom tools (test stubs)
+  // 4. Enabled groups in exact activation order, fixed order inside each group
   const computeActiveTools = (): ToolSpec[] => {
-    const allowed = new Set<string>(BASE_TOOL_NAMES)
-    for (const group of enabledGroups) {
-      for (const name of GROUP_TOOL_NAMES[group]) {
-        allowed.add(name)
-      }
-    }
     const list: ToolSpec[] = []
-    for (const tool of allTools) {
-      if (allowed.has(tool.name)) list.push(tool)
-    }
-    // Keep any extra non-core custom tools in tests/stubs visible too
-    const knownCoreNames = new Set<string>([
-      ...BASE_TOOL_NAMES,
-      ...GROUP_TOOL_NAMES.batch,
-      ...GROUP_TOOL_NAMES.edit,
-      ...GROUP_TOOL_NAMES.materials,
-    ])
-    for (const tool of allTools) {
-      if (!knownCoreNames.has(tool.name)) list.push(tool)
+    const pushed = new Set<string>()
+    const pushTool = (tool: ToolSpec | undefined): void => {
+      if (!tool || pushed.has(tool.name)) return
+      pushed.add(tool.name)
+      list.push(tool)
     }
 
-    const hasUnloadedGroups = availableGroupList.some(g => !enabledGroups.has(g))
-    if (hasUnloadedGroups) {
-      list.push(enableMetaTool)
+    for (const name of BASE_TOOL_NAMES) {
+      pushTool(byName.get(name))
     }
+
+    if (hasDynamicTools) {
+      pushTool(enableMetaTool)
+    }
+
+    for (const tool of allTools) {
+      if (!KNOWN_CORE_NAMES.has(tool.name)) {
+        pushTool(tool)
+      }
+    }
+
+    for (const group of enabledOrder) {
+      for (const name of GROUP_TOOL_NAMES[group]) {
+        pushTool(byName.get(name))
+      }
+    }
+
     return list
   }
 
@@ -154,18 +245,23 @@ export function createTurnToolSession(
         parameters: t.parameters as Record<string, unknown>,
       })),
     getTool: (name: string) => {
-      if (name === ENABLE_TOOLS_NAME) return enableMetaTool
+      if (name === ENABLE_TOOLS_NAME && hasDynamicTools) return enableMetaTool
       return computeActiveTools().find(t => t.name === name)
     },
     resolveToolForExecution: (name: string) => {
-      if (name === ENABLE_TOOLS_NAME) return enableMetaTool
+      if (name === ENABLE_TOOLS_NAME && hasDynamicTools) return enableMetaTool
       const tool = byName.get(name)
       if (!tool) return undefined
-      for (const group of Object.keys(GROUP_TOOL_NAMES) as DynamicToolGroup[]) {
-        if (GROUP_TOOL_NAMES[group].includes(name)) enabledGroups.add(group)
-      }
+      const owner = TOOL_TO_GROUP.get(name)
+      if (owner) enableGroups([owner])
       return tool
     },
-    getEnabledGroups: () => [...enabledGroups],
+    enableGroups,
+    getEnabledGroups: () => [...enabledOrder],
+    drainDirtyGroups: () => {
+      if (!dirty) return null
+      dirty = false
+      return [...enabledOrder]
+    },
   }
 }

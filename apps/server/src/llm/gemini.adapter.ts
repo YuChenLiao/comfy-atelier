@@ -3,11 +3,13 @@ import fs from 'node:fs'
 import { GoogleGenAI } from '@google/genai'
 import type { Content, Part } from '@google/genai'
 import type { MessageDto, ModelInfo } from '@atelier/shared'
+import { formatNoticeText } from './llm.types.js'
 import type { LlmAdapter, LlmStreamChunk, LlmTurnInput } from './llm.types.js'
 
 export function buildGeminiContents(
   history: MessageDto[],
   resolvedMaterialImages?: ReadonlyMap<string, { mimeType: string; data: string }>,
+  compactedMessageIds?: ReadonlySet<string>,
 ): Content[] {
   const contents: Content[] = []
 
@@ -23,12 +25,13 @@ export function buildGeminiContents(
 
   for (const msg of history) {
     if (msg.role === 'user') {
+      const skipInline = compactedMessageIds?.has(msg.id) === true
       const parts: Part[] = []
       for (const p of msg.parts) {
         if (p.type === 'text') {
           parts.push({ text: p.text })
         } else if (p.type === 'notice') {
-          parts.push({ text: `[后台任务通知]\n${p.text}` })
+          parts.push({ text: formatNoticeText(p.text) })
         } else if (p.type === 'asset_ref') {
           const dims = p.width && p.height ? ` | 尺寸=${p.width}x${p.height}` : ''
           const wf = p.workflowId ? ` | 工作流=${p.workflowId}` : ''
@@ -39,7 +42,7 @@ export function buildGeminiContents(
               `[引用资产 assetId=${p.assetId} | 文件=${p.name} | 路径=${p.path}${wf}${dims}${seed}${summary}]`
               + `（如需完整正/负提示词与全部参数，请调用 atelier_inspect_asset(assetId="${p.assetId}")）`,
           })
-          if (p.kind === 'image') {
+          if (!skipInline && p.kind === 'image') {
             try {
               if (fs.existsSync(p.path)) {
                 const stat = fs.statSync(p.path)
@@ -66,26 +69,28 @@ export function buildGeminiContents(
               `[引用素材 ref=${p.ref} | 名称="${p.name}"${kind}${role}${slot}${summary}]`
               + `（如需完整提示词、设计要点、组合卡成员或将参考图落盘给图槽，请调用 atelier_inspect_material(ref="${p.ref}", kind="${p.kind}"${p.slot ? `, slot="${p.slot}"` : ''})）`,
           })
-          const inline = resolvedMaterialImages?.get(`${p.ref}#${p.slot ?? ''}`)
+          const inline = !skipInline ? resolvedMaterialImages?.get(`${p.ref}#${p.slot ?? ''}`) : undefined
           if (inline) {
             parts.push({ inlineData: { mimeType: inline.mimeType, data: inline.data } })
           }
         } else if (p.type === 'image') {
           parts.push({ text: `[用户参考图本地路径: ${p.path}${p.name ? ` (${p.name})` : ''}]` })
-          try {
-            if (fs.existsSync(p.path)) {
-              const stat = fs.statSync(p.path)
-              if (stat.size > 0 && stat.size <= 4 * 1024 * 1024) {
-                parts.push({
-                  inlineData: {
-                    mimeType: p.mime || 'image/png',
-                    data: fs.readFileSync(p.path).toString('base64'),
-                  },
-                })
+          if (!skipInline) {
+            try {
+              if (fs.existsSync(p.path)) {
+                const stat = fs.statSync(p.path)
+                if (stat.size > 0 && stat.size <= 4 * 1024 * 1024) {
+                  parts.push({
+                    inlineData: {
+                      mimeType: p.mime || 'image/png',
+                      data: fs.readFileSync(p.path).toString('base64'),
+                    },
+                  })
+                }
               }
+            } catch {
+              // 读图失败仍保留文本路径
             }
-          } catch {
-            // 读图失败仍保留文本路径
           }
         }
       }
@@ -200,7 +205,11 @@ export class GeminiAdapter implements LlmAdapter {
       apiKey: input.apiKey,
       ...(customBase ? { httpOptions: { baseUrl: customBase } } : {}),
     })
-    const contents = buildGeminiContents(input.history, input.resolvedMaterialImages)
+    const contents = buildGeminiContents(
+      input.history,
+      input.resolvedMaterialImages,
+      input.compactedMessageIds,
+    )
 
     const config: Record<string, unknown> = {
       systemInstruction: input.systemPrompt,

@@ -1,5 +1,6 @@
 import crypto from 'node:crypto'
 import type { MessageDto, ModelInfo } from '@atelier/shared'
+import { formatNoticeText } from './llm.types.js'
 import type { LlmAdapter, LlmStreamChunk, LlmTurnInput } from './llm.types.js'
 
 interface OpenAiMessage {
@@ -16,14 +17,22 @@ interface OpenAiMessage {
 
 export function buildDeepSeekMessages(systemPrompt: string, history: MessageDto[]): OpenAiMessage[] {
   const out: OpenAiMessage[] = [{ role: 'system', content: systemPrompt }]
+  let lastUserIdx = -1
+  for (let i = history.length - 1; i >= 0; i -= 1) {
+    if (history[i]!.role === 'user') {
+      lastUserIdx = i
+      break
+    }
+  }
 
-  for (const msg of history) {
+  for (let idx = 0; idx < history.length; idx += 1) {
+    const msg = history[idx]!
     if (msg.role === 'user') {
       const texts: string[] = []
       const imgRefs: string[] = []
       for (const p of msg.parts) {
         if (p.type === 'text') texts.push(p.text)
-        else if (p.type === 'notice') texts.push(`[后台任务通知]\n${p.text}`)
+        else if (p.type === 'notice') texts.push(formatNoticeText(p.text))
         else if (p.type === 'image') imgRefs.push(`[用户参考图本地路径: ${p.path}${p.name ? ` (${p.name})` : ''}]`)
         else if (p.type === 'asset_ref') {
           const dims = p.width && p.height ? ` | 尺寸=${p.width}x${p.height}` : ''
@@ -78,7 +87,7 @@ export function buildDeepSeekMessages(systemPrompt: string, history: MessageDto[
         role: 'assistant',
         content: content || '',
       }
-      if (reasoning !== '') entry.reasoning_content = reasoning
+      if (reasoning !== '' && idx > lastUserIdx) entry.reasoning_content = reasoning
       if (toolCalls.length > 0) entry.tool_calls = toolCalls
       out.push(entry)
       continue

@@ -1,4 +1,4 @@
-import type { AssetKind, LlmProviderId, MaterialCropDto, MaterialRole, ToolsetMode } from './models.js'
+import type { AssetKind, LlmProviderId, MaterialCropDto, MaterialRole } from './models.js'
 
 export type MessageRole = 'system' | 'user' | 'assistant' | 'tool'
 
@@ -90,7 +90,6 @@ export interface ConversationDto {
   title: string
   provider: LlmProviderId
   model: string
-  toolset: ToolsetMode
   contextEpoch: number
   createdAt: string
   updatedAt: string
@@ -113,14 +112,12 @@ export interface CreateConversationInput {
   title?: string
   provider?: LlmProviderId
   model?: string
-  toolset?: ToolsetMode
 }
 
 export interface UpdateConversationInput {
   title?: string
   provider?: LlmProviderId
   model?: string
-  toolset?: ToolsetMode
 }
 
 export interface ChatRequestInput {
@@ -133,7 +130,6 @@ export interface ChatRequestInput {
   materialRefs?: Array<{ ref: string; kind?: 'entry' | 'collection'; slot?: string }>
   provider?: LlmProviderId
   model?: string
-  toolset?: ToolsetMode
   /** Client-generated turn UUID used to deduplicate POST /chat against GET /events. */
   clientTurnId?: string
 }

@@ -15,32 +15,12 @@ import {
   runBatchTool,
   runTool,
 } from 'agent-comfyui-workbench-core/tools'
-import type { RunArtifact, RunState, RunStatusDto, ToolsetMode, WorkbenchStatusDto } from '@atelier/shared'
+import type { RunArtifact, RunState, RunStatusDto, WorkbenchStatusDto } from '@atelier/shared'
 import { DRIZZLE } from '../database/database.module.js'
 import type { AtelierDb } from '../database/database.module.js'
 import { generationRuns } from '../database/schema.js'
 import { SettingsService } from '../settings/settings.service.js'
 import { canApplyRunState } from './run-state.js'
-
-const TOOLSET_NAMES: Record<Exclude<ToolsetMode, 'full'>, ReadonlySet<string>> = {
-  lite: new Set([
-    'comfyui_doctor',
-    'comfyui_workflow',
-    'comfyui_run',
-    'comfyui_runs',
-    'comfyui_rerun',
-  ]),
-  core: new Set([
-    'comfyui_doctor',
-    'comfyui_workflow',
-    'comfyui_run',
-    'comfyui_runs',
-    'comfyui_run_batch',
-    'comfyui_rerun',
-    'comfyui_workflow_edit',
-    'comfyui_node_search',
-  ]),
-}
 
 export interface RegisteredUpload {
   id: string
@@ -117,10 +97,8 @@ export class WorkbenchService implements OnModuleDestroy {
     this.mediaRoots = [this.runtime.outputDir, this.runtime.uploadsDir].map(dir => fs.realpathSync.native(dir))
   }
 
-  getTools(toolset: ToolsetMode = 'lite'): ToolSpec[] {
-    if (toolset === 'full') return this.tools
-    const allowed = TOOLSET_NAMES[toolset]
-    return this.tools.filter(t => allowed.has(t.name))
+  getTools(): ToolSpec[] {
+    return this.tools
   }
 
   get uploadsDir(): string {

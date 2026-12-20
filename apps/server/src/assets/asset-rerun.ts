@@ -54,7 +54,7 @@ export async function executeRerunFromAsset(
     createdConversation = true
   }
 
-  const allTools = deps.workbench.getTools('full')
+  const allTools = deps.workbench.getTools()
   const rerunTool = allTools.find(t => t.name === 'comfyui_rerun')
   const runTool = allTools.find(t => t.name === 'comfyui_run')
   const callId = `asset-rerun-${item.id.slice(0, 8)}-${Date.now()}`

@@ -7,8 +7,6 @@ import type {
   AtelierSseEvent,
   ChatRequestInput,
   LlmProviderId,
-  MessagePart,
-  ToolsetMode,
 } from '@atelier/shared'
 import { AssetsService } from '../assets/assets.service.js'
 import { DRIZZLE } from '../database/database.module.js'
@@ -22,7 +20,7 @@ import { SettingsService } from '../settings/settings.service.js'
 import { RunSyncService } from '../workbench/run-sync.service.js'
 import { WorkbenchService } from '../workbench/workbench.service.js'
 import {
-  buildReactiveSystemPrompt,
+  buildAssistantMessageParts,
   buildSystemPrompt,
   deriveTitle,
   REACTIVE_ALLOWED_TOOLS,
@@ -31,9 +29,16 @@ import {
   toMessageDto,
 } from './agent-prompts.js'
 import { createAtelierNativeTools, wrapCoreMaterialTool } from './atelier-tools.js'
+import { computeNextCompactWatermark, projectHistoryForLlm } from './context-compactor.js'
+import type { SequencedMessage } from './context-compactor.js'
 import { ConversationTurnLock } from './conversation-turn-lock.service.js'
 import { FollowupQueueService } from './followup-queue.service.js'
-import { createTurnToolSession } from './tool-loader.js'
+import {
+  createSessionToolLoader,
+  detectRequiredGroupsFromHistory,
+  parseStoredToolGroups,
+} from './tool-loader.js'
+import type { SessionToolGroup } from './tool-loader.js'
 import { executeToolBatchStep } from './tool-step-runner.js'
 import type { PendingToolCall } from './tool-step-runner.js'
 import { prepareHistoryMaterialRefs, resolveTurnInputParts } from './turn-input-resolver.js'
@@ -45,6 +50,7 @@ interface StepToolResolver {
   getActiveToolDefs: () => LlmToolDef[]
   resolveTool: (name: string) => ToolSpec | undefined
   allowDeliverNotice: boolean
+  onStepComplete?: () => Promise<void>
 }
 
 @Injectable()
@@ -66,7 +72,7 @@ export class AgentLoopService implements OnModuleInit {
 
   private getAllTools(allowMaterialize = true): ToolSpec[] {
     const coreTools = this.workbench
-      .getTools('full')
+      .getTools()
       .map(t => wrapCoreMaterialTool(t, this.materials, this.workbench))
     return [
       ...coreTools,
@@ -76,6 +82,29 @@ export class AgentLoopService implements OnModuleInit {
         allowMaterialize,
       }),
     ]
+  }
+
+  private async loadRawHistory(conversationId: string) {
+    const rows = await this.db
+      .select()
+      .from(messages)
+      .where(eq(messages.conversationId, conversationId))
+      .orderBy(asc(messages.seq))
+    return rows.map(row => ({ ...toMessageDto(row), seq: Number(row.seq) }))
+  }
+
+  private async persistConversationPatch(
+    conversationId: string,
+    patch: { enabledToolGroups?: SessionToolGroup[]; compactBeforeSeq?: number },
+  ): Promise<void> {
+    if (!patch.enabledToolGroups && patch.compactBeforeSeq === undefined) return
+    await this.db
+      .update(conversations)
+      .set({
+        ...(patch.enabledToolGroups ? { enabledToolGroups: patch.enabledToolGroups } : {}),
+        ...(patch.compactBeforeSeq !== undefined ? { compactBeforeSeq: patch.compactBeforeSeq } : {}),
+      })
+      .where(eq(conversations.id, conversationId))
   }
 
   onModuleInit(): void {
@@ -121,21 +150,15 @@ export class AgentLoopService implements OnModuleInit {
     }
 
     try {
-      const [conv] = await this.db
-        .select()
-        .from(conversations)
-        .where(eq(conversations.id, conversationId))
+      const [conv] = await this.db.select().from(conversations).where(eq(conversations.id, conversationId))
       if (!conv) {
         send({ type: 'turn_error', message: `找不到会话：${conversationId}`, code: 'conversation_not_found' })
         emitTerminal()
         return
       }
-
       const cfg = await this.settings.resolve()
       const provider: LlmProviderId = input.provider ?? conv.provider ?? cfg.defaultProvider
       const model: string = input.model?.trim() || conv.model || cfg.defaultModel
-      const toolset: ToolsetMode = input.toolset ?? conv.toolset ?? cfg.defaultToolset
-
       const resolvedInput = await resolveTurnInputParts(input, {
         workbench: this.workbench,
         ...(this.assets ? { assets: this.assets } : {}),
@@ -146,46 +169,48 @@ export class AgentLoopService implements OnModuleInit {
         emitTerminal()
         return
       }
-
       const shouldAutoTitle = conv.title === '新画室对话' && input.text.trim() !== ''
       const nextTitle = shouldAutoTitle ? deriveTitle(input.text) : conv.title
-      await this.db
-        .update(conversations)
-        .set({ provider, model, toolset, title: nextTitle, updatedAt: new Date() })
-        .where(eq(conversations.id, conversationId))
-      if (shouldAutoTitle) {
-        send({ type: 'conversation_updated', conversationId, title: nextTitle })
+      await this.db.update(conversations).set({ provider, model, title: nextTitle, updatedAt: new Date() }).where(eq(conversations.id, conversationId))
+      if (shouldAutoTitle) send({ type: 'conversation_updated', conversationId, title: nextTitle })
+      const [userRow] = await this.db.insert(messages).values({ conversationId, role: 'user', parts: resolvedInput.parts }).returning()
+      const placeholderAssistantId = crypto.randomUUID()
+      send({ type: 'turn_start', conversationId, source: 'user', userMessage: toMessageDto(userRow!), assistantMessageId: placeholderAssistantId })
+
+      const rawHistory = await this.loadRawHistory(conversationId)
+      const toolSession = createSessionToolLoader(
+        this.getAllTools(true),
+        parseStoredToolGroups(conv.enabledToolGroups),
+      )
+      toolSession.enableGroups(detectRequiredGroupsFromHistory(rawHistory))
+      const currentCompactSeq = Number(conv.compactBeforeSeq ?? 0)
+      const nextCompactSeq = computeNextCompactWatermark(rawHistory, currentCompactSeq)
+      const dirtyGroupsBefore = toolSession.drainDirtyGroups()
+      if (dirtyGroupsBefore || nextCompactSeq > currentCompactSeq) {
+        await this.persistConversationPatch(conversationId, {
+          ...(dirtyGroupsBefore ? { enabledToolGroups: dirtyGroupsBefore } : {}),
+          ...(nextCompactSeq > currentCompactSeq ? { compactBeforeSeq: nextCompactSeq } : {}),
+        })
       }
 
-      const [userRow] = await this.db
-        .insert(messages)
-        .values({ conversationId, role: 'user', parts: resolvedInput.parts })
-        .returning()
-      const userMessage = toMessageDto(userRow!)
-
-      const placeholderAssistantId = crypto.randomUUID()
-      send({
-        type: 'turn_start',
-        conversationId,
-        source: 'user',
-        userMessage,
-        assistantMessageId: placeholderAssistantId,
-      })
-
-      const allTools = this.getAllTools()
-      const toolSession = createTurnToolSession(allTools, toolset)
       const completedNaturally = await this.executeModelLoop({
         conversationId,
         contextEpoch: conv.contextEpoch,
         provider,
         model,
-        systemPrompt: buildSystemPrompt(toolset),
+        systemPrompt: buildSystemPrompt(),
+        rawHistory,
+        compactBeforeSeq: nextCompactSeq,
         placeholderAssistantId,
         maxSteps: MAX_TOOL_STEPS,
         toolResolver: {
           getActiveToolDefs: () => toolSession.getActiveToolDefs(),
           resolveTool: name => toolSession.resolveToolForExecution(name),
           allowDeliverNotice: true,
+          onStepComplete: async () => {
+            const dirty = toolSession.drainDirtyGroups()
+            if (dirty) await this.persistConversationPatch(conversationId, { enabledToolGroups: dirty })
+          },
         },
         emit: send,
         signal,
@@ -269,24 +294,30 @@ export class AgentLoopService implements OnModuleInit {
         assistantMessageId: placeholderAssistantId,
       })
 
-      const readOnlyTools = this.getAllTools(false).filter(t => REACTIVE_ALLOWED_TOOLS.has(t.name))
-      const readOnlyByName = new Map(readOnlyTools.map(t => [t.name, t]))
-      const readOnlyDefs: LlmToolDef[] = readOnlyTools.map(t => ({
-        name: t.name,
-        description: t.description,
-        parameters: t.parameters,
-      }))
+      const rawHistory = await this.loadRawHistory(conversationId)
+      const reactiveAllTools = this.getAllTools(false)
+      // Prefix-aligned tool list (read-only; never mutates enabled_tool_groups or watermark).
+      const reactiveToolSession = createSessionToolLoader(
+        reactiveAllTools,
+        parseStoredToolGroups(conv.enabledToolGroups),
+      )
+      reactiveToolSession.enableGroups(detectRequiredGroupsFromHistory(rawHistory))
+      const readOnlyByName = new Map(
+        reactiveAllTools.filter(t => REACTIVE_ALLOWED_TOOLS.has(t.name)).map(t => [t.name, t]),
+      )
 
       await this.executeModelLoop({
         conversationId,
         contextEpoch: conv.contextEpoch,
         provider,
         model,
-        systemPrompt: buildReactiveSystemPrompt(),
+        systemPrompt: buildSystemPrompt(),
+        rawHistory,
+        compactBeforeSeq: Number(conv.compactBeforeSeq ?? 0),
         placeholderAssistantId,
         maxSteps: REACTIVE_MAX_TOOL_STEPS,
         toolResolver: {
-          getActiveToolDefs: () => readOnlyDefs,
+          getActiveToolDefs: () => reactiveToolSession.getActiveToolDefs(),
           resolveTool: name => (REACTIVE_ALLOWED_TOOLS.has(name) ? readOnlyByName.get(name) : undefined),
           allowDeliverNotice: false,
         },
@@ -316,6 +347,8 @@ export class AgentLoopService implements OnModuleInit {
     provider: LlmProviderId
     model: string
     systemPrompt: string
+    rawHistory: SequencedMessage[]
+    compactBeforeSeq: number
     placeholderAssistantId: string
     maxSteps: number
     toolResolver: StepToolResolver
@@ -324,16 +357,16 @@ export class AgentLoopService implements OnModuleInit {
   }): Promise<boolean> {
     const { conversationId, provider, model, systemPrompt, maxSteps, toolResolver, emit, signal } = opts
 
-    const historyRows = await this.db
-      .select()
-      .from(messages)
-      .where(eq(messages.conversationId, conversationId))
-      .orderBy(asc(messages.seq))
+    const { history: projected, compactedMessageIds } = projectHistoryForLlm(opts.rawHistory, opts.compactBeforeSeq)
     const mediaSafeHistory = sanitizeHistoryMedia(
-      historyRows.map(toMessageDto),
+      projected,
       filePath => this.workbench.isAuthorizedPath(filePath),
     )
-    const { history, resolvedMaterialImages } = prepareHistoryMaterialRefs(mediaSafeHistory, this.materials)
+    const { history, resolvedMaterialImages } = prepareHistoryMaterialRefs(
+      mediaSafeHistory,
+      this.materials,
+      compactedMessageIds,
+    )
 
     for (let step = 0; step < maxSteps; step += 1) {
       if (signal.aborted) break
@@ -351,6 +384,7 @@ export class AgentLoopService implements OnModuleInit {
         tools: toolResolver.getActiveToolDefs(),
         signal,
         ...(resolvedMaterialImages.size > 0 ? { resolvedMaterialImages } : {}),
+        ...(compactedMessageIds.size > 0 ? { compactedMessageIds } : {}),
       })) {
         if (signal.aborted) break
         if (chunk.type === 'reasoning_delta') {
@@ -388,26 +422,7 @@ export class AgentLoopService implements OnModuleInit {
         }
       }
 
-      const assistantParts: MessagePart[] = []
-      for (const seg of reasoningSegments) {
-        if (seg.text !== '' || seg.thoughtSignature) {
-          assistantParts.push({
-            type: 'reasoning',
-            text: seg.text,
-            ...(seg.thoughtSignature ? { thoughtSignature: seg.thoughtSignature } : {}),
-          })
-        }
-      }
-      if (textAcc !== '') assistantParts.push({ type: 'text', text: textAcc })
-      for (const call of pendingCalls) {
-        assistantParts.push({
-          type: 'tool_call',
-          callId: call.callId,
-          name: call.name,
-          args: call.args,
-          ...(call.thoughtSignature ? { thoughtSignature: call.thoughtSignature } : {}),
-        })
-      }
+      const assistantParts = buildAssistantMessageParts(reasoningSegments, textAcc, pendingCalls)
 
       if (assistantParts.length > 0) {
         const [aRow] = await this.db
@@ -457,6 +472,7 @@ export class AgentLoopService implements OnModuleInit {
         history.push(tDto)
         emit({ type: 'message_committed', message: tDto })
       }
+      await toolResolver.onStepComplete?.()
 
       if (signal.aborted) break
     }

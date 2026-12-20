@@ -40,6 +40,12 @@ export interface LlmTurnInput {
   baseUrl?: string
   /** Ephemeral in-memory base64 images for authorized personal MaterialRefParts (key: `${ref}#${slot ?? ''}`). */
   resolvedMaterialImages?: ReadonlyMap<string, { mimeType: string; data: string }>
+  /** Message IDs at or below the compaction watermark whose inline base64 images must be omitted. */
+  compactedMessageIds?: ReadonlySet<string>
+}
+
+export function formatNoticeText(text: string): string {
+  return `[后台任务通知]\n${text}\n[提示：以上为后台任务自动通知，仅汇报结果与下一步建议，严禁自行提交新任务]`
 }
 
 export interface LlmAdapter {

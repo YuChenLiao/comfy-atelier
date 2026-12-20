@@ -9,7 +9,6 @@ import * as sseModule from './api/sse.js'
 const SETTINGS: PublicSettings = {
   defaultProvider: 'deepseek',
   defaultModel: 'deepseek-chat',
-  defaultToolset: 'lite',
   reactiveFollowup: 'done-only',
   providers: {
     deepseek: { id: 'deepseek', hasApiKey: true, apiKeyHint: '••••1234', baseUrl: 'https://api.deepseek.com', source: 'env' },
@@ -23,7 +22,6 @@ const CONV_A: ConversationDto = {
   title: '会话 A',
   provider: 'deepseek',
   model: 'deepseek-chat',
-  toolset: 'lite',
   contextEpoch: 0,
   createdAt: '2026-01-01T00:00:00.000Z',
   updatedAt: '2026-01-01T00:00:00.000Z',
@@ -34,7 +32,6 @@ const CONV_B: ConversationDto = {
   title: '会话 B',
   provider: 'deepseek',
   model: 'deepseek-chat',
-  toolset: 'lite',
   contextEpoch: 0,
   createdAt: '2026-01-01T00:01:00.000Z',
   updatedAt: '2026-01-01T00:01:00.000Z',

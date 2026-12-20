@@ -26,6 +26,8 @@ CREATE TABLE conversations (
   provider text NOT NULL DEFAULT 'deepseek',
   model text NOT NULL DEFAULT 'deepseek-chat',
   toolset text NOT NULL DEFAULT 'lite',
+  enabled_tool_groups jsonb NOT NULL DEFAULT '[]'::jsonb,
+  compact_before_seq bigint NOT NULL DEFAULT 0,
   context_epoch integer NOT NULL DEFAULT 0,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
@@ -243,7 +245,6 @@ test('FollowupQueue coalesces notices while busy, enforces read-only whitelist, 
       resolve: async () => ({
         defaultProvider: 'deepseek' as const,
         defaultModel: 'deepseek-chat',
-        defaultToolset: 'lite' as const,
         reactiveFollowup: followupMode,
         deepseekApiKey: 'k',
         deepseekBaseUrl: 'https://api.deepseek.com',
@@ -280,16 +281,21 @@ test('FollowupQueue coalesces notices while busy, enforces read-only whitelist, 
     } as unknown as WorkbenchService
 
     let llmCalls = 0
+    let capturedReactiveSystem = ''
+    let capturedReactiveTools: string[] = []
     const fakeLlm = {
-      async *streamTurn(_provider: string, input: { history: MessageDto[]; tools: Array<{ name: string }>; signal: AbortSignal }): AsyncIterable<LlmStreamChunk> {
+      async *streamTurn(_provider: string, input: { systemPrompt: string; history: MessageDto[]; tools: Array<{ name: string }>; signal: AbortSignal }): AsyncIterable<LlmStreamChunk> {
         llmCalls += 1
-        // Reactive turn must never expose comfyui_run in tools
-        assert.equal(input.tools.some(t => t.name === 'comfyui_run'), false)
+        capturedReactiveSystem = input.systemPrompt
+        capturedReactiveTools = input.tools.map(t => t.name)
+        // Prefix Cache alignment: reactive turn carries the exact same system prompt and tools list as user turns
+        assert.equal(input.tools.some(t => t.name === 'comfyui_run'), true)
         assert.equal(input.tools.some(t => t.name === 'comfyui_runs'), true)
 
         if (llmCalls === 1) {
-          // Model tries to sneakily call comfyui_run despite whitelist
+          // Model tries to sneakily call comfyui_run AND atelier_enable_tools despite read-only guard
           yield { type: 'tool_call', callId: 'rogue-1', name: 'comfyui_run', args: {} }
+          yield { type: 'tool_call', callId: 'rogue-2', name: 'atelier_enable_tools', args: { groups: ['batch'] } }
           return
         }
         yield { type: 'text_delta', delta: '后台 3 张图都已完成！' }
@@ -335,13 +341,20 @@ test('FollowupQueue coalesces notices while busy, enforces read-only whitelist, 
     assert.match((msgs[0]?.parts[0] as { text: string }).text, /图 1 完成[\s\S]*图 2 完成[\s\S]*图 3 完成/)
 
     const toolMsg = msgs.find(m => m.role === 'tool')
-    const toolRes = toolMsg?.parts[0] as ToolResultPart | undefined
-    assert.equal(toolRes?.isError, true)
-    assert.equal((toolRes?.result as { code?: string })?.code, 'tool_not_allowed')
+    const toolResults = (toolMsg?.parts ?? []).filter(p => p.type === 'tool_result') as ToolResultPart[]
+    assert.equal(toolResults.length, 2)
+    assert.equal(toolResults[0]?.isError, true)
+    assert.equal((toolResults[0]?.result as { code?: string })?.code, 'tool_not_allowed')
+    assert.equal(toolResults[1]?.isError, true)
+    assert.equal((toolResults[1]?.result as { code?: string })?.code, 'tool_not_allowed')
 
-    // Reactive turn must NOT overwrite default title
+    // Reactive turn must NOT overwrite default title, enabled_tool_groups, or compact_before_seq
     const [convAfter] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, conv!.id))
     assert.equal(convAfter?.title, '新画室对话')
+    assert.deepEqual(convAfter?.enabledToolGroups, [])
+    assert.equal(Number(convAfter?.compactBeforeSeq), 0)
+    assert.ok(capturedReactiveSystem.includes('后台任务通知'))
+    assert.equal(capturedReactiveTools.includes('comfyui_run'), true)
 
     // 2. When reactiveFollowup === 'off', enqueue is a no-op
     followupMode = 'off'

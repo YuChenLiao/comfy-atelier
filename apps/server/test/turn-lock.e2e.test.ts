@@ -41,7 +41,6 @@ before(async () => {
   process.env.DEEPSEEK_API_KEY = 'test-lock-key'
   process.env.DEFAULT_PROVIDER = 'deepseek'
   process.env.DEFAULT_MODEL = 'fake-model'
-  process.env.DEFAULT_TOOLSET = 'lite'
 
   upstream = http.createServer(async (req, res) => {
     if (req.method === 'POST' && req.url === '/chat/completions') {
