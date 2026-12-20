@@ -1,4 +1,5 @@
 import type {
+  ActiveTurnInfo,
   ConversationDto,
   CreateConversationInput,
   DiscoverModelsInput,
@@ -60,10 +61,20 @@ export const api = {
   createConversation: (input: CreateConversationInput = {}) =>
     requestJson<ConversationDto>('/api/conversations', { method: 'POST', body: JSON.stringify(input) }),
   getConversation: (id: string, signal?: AbortSignal) =>
-    requestJson<{ conversation: ConversationDto; messages: MessageDto[]; runs: GenerationRunDto[] }>(
+    requestJson<{
+      conversation: ConversationDto
+      messages: MessageDto[]
+      runs: GenerationRunDto[]
+      activeTurn?: ActiveTurnInfo | null
+    }>(
       `/api/conversations/${encodeURIComponent(id)}`,
       signal ? { signal } : undefined,
     ),
+  abortConversationTurn: (id: string) =>
+    requestJson<{ ok: true; aborted: boolean }>(`/api/conversations/${encodeURIComponent(id)}/abort`, {
+      method: 'POST',
+    }),
+  conversationEventsUrl: (id: string) => `/api/conversations/${encodeURIComponent(id)}/events`,
   updateConversation: (id: string, input: UpdateConversationInput) =>
     requestJson<ConversationDto>(`/api/conversations/${encodeURIComponent(id)}`, {
       method: 'PATCH',

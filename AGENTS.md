@@ -5,6 +5,7 @@ Comfy Atelier 是基于 `agent-comfyui-workbench-core` 构建的对话式多模�
 相关文档：
 - 长期演进路线图：[doc/roadmap-m1-m5.md](doc/roadmap-m1-m5.md)
 - M1 执行计划：[doc/m1-execution-plan.md](doc/m1-execution-plan.md)
+- M2 执行计划：[doc/m2-execution-plan.md](doc/m2-execution-plan.md)
 - 调度与状态流转图：[doc/diagrams/README.md](doc/diagrams/README.md)
 
 ---
@@ -31,12 +32,13 @@ comfy-atelier/
 ├── packages/shared/           # 纯 TypeScript 共享契约（DTO、SSE 事件、消息与运行状态类型）
 ├── apps/server/               # NestJS 12 + Drizzle + PGlite/PG + @cwb/core 后端
 │   └── src/
-│       ├── agent/             # AgentLoop、ConversationTurnLock、工具批次取消闭合
-│       ├── chat/              # ChatController（SSE）、ConversationsController、请求校验
+│       ├── agent/             # AgentLoop（用户/Reactive 回合）、ConversationTurnLock、FollowupQueue、工具批次
+│       ├── chat/              # ChatController（/chat、/events、/abort）、ConversationsController、请求校验
 │       ├── database/          # Drizzle Schema、PGlite/PG 初始化与增量 DDL
-│       ├── llm/               # LlmRouter 与 DeepSeek/Gemini 适配器、安全 URL 校验
-│       ├── settings/          # 模型/密钥/环境配置管理（密钥与 Base URL 绑定）
-│       └── workbench/         # @cwb/core 挂载、RunSyncService、媒体网关与魔数上传校验
+│       ├── events/            # @Global() EventsModule：ConversationEventBus（会话级常驻 SSE 扇出与心跳）
+│       ├── llm/               # LlmRouter 与 DeepSeek/Gemini 适配器（NoticePart 连续 user 合并）、安全 URL 校验
+│       ├── settings/          # 模型/密钥/环境配置管理（含 reactiveFollowup 同步内存缓存）
+│       └── workbench/         # @cwb/core 挂载（隔离 toggles）、RunSyncService 实时事件扇出、媒体网关与魔数校验
 └── apps/web/                  # React 19 + Vite 8 + Tailwind v4 前端
     └── src/
         ├── api/               # HTTP / SSE 客户端与错误类型（ApiError / StreamInterruptedError）
@@ -83,7 +85,8 @@ comfy-atelier/
    - `/chat` 必须在打开 SSE 响应头前完成 `parseChatRequest` 校验；已接受的 SSE 回合恰好发送一次 `turn_end`。
    - 同一会话由 `ConversationTurnLock` 串行化，活跃回合期间并发 `/chat` 返回 `turn_in_progress`、`DELETE` 返回 `409`。
    - 取消聊天回合不取消已提交的 ComfyUI 任务，但必须为所有未执行的 `tool_call`（含流式阶段与工具循环中途 abort）补写 `cancelled` `tool_result`，且 `messages` 按单调 `seq` 排序。
-   - `generation_runs` 遵守 `canApplyRunState` 单调迁移，由 `RunSyncService` 订阅 `@cwb/core` `RunRegistry.subscribe()` 事件实时投影（30s 低频兜底）+ 启动对账收敛；`GET /api/runs/:promptId/status` 保持严格只读，`unknown` 停止前端自动轮询并提供 `POST /api/runs/:promptId/recheck`、`POST /api/runs/:promptId/cancel`、`POST /api/runs/:promptId/rerun`。
+   - `generation_runs` 遵守 `canApplyRunState` 单调迁移，由 `RunSyncService` 订阅 `@cwb/core` `RunRegistry.subscribe()` 事件实时投影（30s 低频兜底）+ 零 DB 节流扇出 `run_updated` 到 `ConversationEventBus`；`GET /api/conversations/:id/events` 提供会话常驻 SSE，前端卡片在线时零轮询、断线自动降级轮询；`POST /api/conversations/:id/abort` 统一中止用户或 Reactive 回合。
+   - 后台出图完成通过 `FollowupQueueService`（300ms 防抖合并 + `ConversationTurnLock.onRelease` 异步排空）触发只读白名单 Reactive 简评回合，严禁在 Reactive 回合提交新出图任务；`0-token` 重跑不传 `deliverNotice`。
 
 ---
 

@@ -1,15 +1,25 @@
 import type { MessageDto } from './messages.js'
-import type { GenerationRunDto, RunProgress } from './models.js'
+import type { ActiveTurnInfo, GenerationRunDto, RunProgress, RunStatusDto } from './models.js'
 
 export type AtelierSseEvent =
-  | { type: 'turn_start'; conversationId: string; userMessage: MessageDto; assistantMessageId: string }
-  | { type: 'reasoning_delta'; messageId: string; delta: string }
-  | { type: 'text_delta'; messageId: string; delta: string }
-  | { type: 'tool_call_start'; messageId: string; callId: string; name: string; args: Record<string, unknown> }
-  | { type: 'tool_progress'; messageId: string; callId: string; name: string; progress: RunProgress }
-  | { type: 'tool_call_end'; messageId: string; callId: string; name: string; result: unknown; isError: boolean; promptIds?: string[] }
-  | { type: 'run_registered'; run: GenerationRunDto }
-  | { type: 'message_committed'; message: MessageDto }
+  | { type: 'connected'; conversationId: string; activeTurn?: ActiveTurnInfo | null }
+  | {
+    type: 'turn_start'
+    conversationId: string
+    turnId?: string
+    source?: 'user' | 'reactive'
+    userMessage?: MessageDto | null
+    assistantMessageId: string
+  }
+  | { type: 'reasoning_delta'; turnId?: string; messageId: string; delta: string }
+  | { type: 'text_delta'; turnId?: string; messageId: string; delta: string }
+  | { type: 'tool_call_start'; turnId?: string; messageId: string; callId: string; name: string; args: Record<string, unknown> }
+  | { type: 'tool_progress'; turnId?: string; messageId: string; callId: string; name: string; progress: RunProgress }
+  | { type: 'tool_call_end'; turnId?: string; messageId: string; callId: string; name: string; result: unknown; isError: boolean; promptIds?: string[] }
+  | { type: 'run_registered'; turnId?: string; run: GenerationRunDto }
+  | { type: 'run_updated'; conversationId: string; run: RunStatusDto; previewDropped?: boolean }
+  | { type: 'followup_queued'; conversationId: string; pendingCount: number }
+  | { type: 'message_committed'; turnId?: string; message: MessageDto }
   | { type: 'conversation_updated'; conversationId: string; title?: string }
-  | { type: 'turn_error'; message: string; code?: string }
-  | { type: 'turn_end'; conversationId: string; aborted?: boolean }
+  | { type: 'turn_error'; turnId?: string; message: string; code?: string }
+  | { type: 'turn_end'; conversationId: string; turnId?: string; aborted?: boolean }

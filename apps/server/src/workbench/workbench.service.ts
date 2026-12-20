@@ -1,7 +1,7 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import { Inject, Injectable, Logger } from '@nestjs/common'
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common'
 import type { OnModuleDestroy } from '@nestjs/common'
 import { eq } from 'drizzle-orm'
 import {
@@ -9,10 +9,17 @@ import {
   type StandaloneRuntime,
   type ToolSpec,
 } from 'agent-comfyui-workbench-core'
+import {
+  createToolDepsFromDriver,
+  rerunTool,
+  runBatchTool,
+  runTool,
+} from 'agent-comfyui-workbench-core/tools'
 import type { RunArtifact, RunState, RunStatusDto, ToolsetMode, WorkbenchStatusDto } from '@atelier/shared'
 import { DRIZZLE } from '../database/database.module.js'
 import type { AtelierDb } from '../database/database.module.js'
 import { generationRuns } from '../database/schema.js'
+import { SettingsService } from '../settings/settings.service.js'
 import { canApplyRunState } from './run-state.js'
 
 const TOOLSET_NAMES: Record<Exclude<ToolsetMode, 'full'>, ReadonlySet<string>> = {
@@ -55,18 +62,54 @@ export class WorkbenchService implements OnModuleDestroy {
   private readonly mediaRoots: string[]
   private readonly uploadsById = new Map<string, RegisteredUpload>()
 
-  constructor(@Inject(DRIZZLE) private readonly db: AtelierDb) {
+  private readonly tools: ToolSpec[]
+
+  constructor(
+    @Inject(DRIZZLE) private readonly db: AtelierDb,
+    @Optional() @Inject(SettingsService) private readonly settings?: SettingsService,
+  ) {
     const pluginDir = process.env.CWB_PLUGIN_DIR?.trim()
+    const logger = {
+      info: (msg: unknown) => this.logger.log(String(msg)),
+      warn: (msg: unknown) => this.logger.warn(String(msg)),
+      error: (msg: unknown) => this.logger.error(String(msg)),
+    }
     this.runtime = createStandaloneRuntime({
       ...(pluginDir ? { pluginDir } : {}),
-      logger: {
-        info: msg => this.logger.log(String(msg)),
-        warn: msg => this.logger.warn(String(msg)),
-        error: msg => this.logger.error(String(msg)),
-      },
+      logger,
     })
+
+    // Re-bind the 3 generation tools so Atelier owns runWait ('async') and
+    // notifyMode (live SettingsService reactiveFollowup) independently of any
+    // local ~/.dsh-comfyui-workbench/settings.json toggles, while preserving
+    // progressStream/timeouts/workflowSkillGate from runtime.settings.
+    const genDeps = createToolDepsFromDriver(this.runtime.driver, {
+      workflowsDir: this.runtime.workflowsDir,
+      outputDir: this.runtime.outputDir,
+      uploadsDir: () => this.runtime.uploadsDir,
+      ...(this.runtime.client ? { client: this.runtime.client } : {}),
+      index: this.runtime.index,
+      runs: this.runtime.runs,
+      skillGate: this.runtime.skillGate,
+      materialRegistry: this.runtime.materialRegistry,
+      logger,
+      timeoutMs: this.runtime.settings.timeoutMs,
+      pollIntervalMs: this.runtime.settings.pollIntervalMs,
+      runWaitMaxMs: this.runtime.settings.runWaitMaxMs,
+      progressStream: () => this.runtime.settings.progressStream,
+      workflowSkillGate: () => this.runtime.settings.workflowSkillGate,
+      runWait: () => 'async',
+      notifyMode: () => this.settings?.getReactiveFollowupSync() ?? 'done-only',
+    })
+    const overridesByName = new Map<string, ToolSpec>([
+      ['comfyui_run', runTool(genDeps)],
+      ['comfyui_rerun', rerunTool(genDeps)],
+      ['comfyui_run_batch', runBatchTool(genDeps)],
+    ])
+    this.tools = this.runtime.tools.map(t => overridesByName.get(t.name) ?? t)
+
     this.logger.log(
-      `已挂载 @cwb/core（mode=${this.runtime.driver.mode}, tools=${this.runtime.tools.length}, workflowsDir=${this.runtime.workflowsDir}）`,
+      `已挂载 @cwb/core（mode=${this.runtime.driver.mode}, tools=${this.tools.length}, workflowsDir=${this.runtime.workflowsDir}）`,
     )
     // Media requests are limited to Atelier's own generated output and upload
     // directories. Core's default asset roots also include process.cwd(), which
@@ -75,9 +118,9 @@ export class WorkbenchService implements OnModuleDestroy {
   }
 
   getTools(toolset: ToolsetMode = 'lite'): ToolSpec[] {
-    if (toolset === 'full') return this.runtime.tools
+    if (toolset === 'full') return this.tools
     const allowed = TOOLSET_NAMES[toolset]
-    return this.runtime.tools.filter(t => allowed.has(t.name))
+    return this.tools.filter(t => allowed.has(t.name))
   }
 
   get uploadsDir(): string {

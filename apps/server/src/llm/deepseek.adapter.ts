@@ -14,7 +14,7 @@ interface OpenAiMessage {
   tool_call_id?: string
 }
 
-function buildDeepSeekMessages(systemPrompt: string, history: MessageDto[]): OpenAiMessage[] {
+export function buildDeepSeekMessages(systemPrompt: string, history: MessageDto[]): OpenAiMessage[] {
   const out: OpenAiMessage[] = [{ role: 'system', content: systemPrompt }]
 
   for (const msg of history) {
@@ -23,12 +23,20 @@ function buildDeepSeekMessages(systemPrompt: string, history: MessageDto[]): Ope
       const imgRefs: string[] = []
       for (const p of msg.parts) {
         if (p.type === 'text') texts.push(p.text)
+        else if (p.type === 'notice') texts.push(`[后台任务通知]\n${p.text}`)
         else if (p.type === 'image') imgRefs.push(`[用户参考图本地路径: ${p.path}${p.name ? ` (${p.name})` : ''}]`)
       }
-      out.push({
-        role: 'user',
-        content: [...texts, ...imgRefs].join('\n').trim() || '',
-      })
+      const nextContent = [...texts, ...imgRefs].join('\n').trim() || ''
+      const prev = out[out.length - 1]
+      if (prev && prev.role === 'user') {
+        const merged = [prev.content ?? '', nextContent].filter(Boolean).join('\n\n')
+        prev.content = merged
+      } else {
+        out.push({
+          role: 'user',
+          content: nextContent,
+        })
+      }
       continue
     }
 

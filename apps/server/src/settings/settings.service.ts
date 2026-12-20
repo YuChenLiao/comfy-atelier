@@ -1,8 +1,10 @@
 import { BadRequestException, Inject, Injectable } from '@nestjs/common'
+import type { OnModuleInit } from '@nestjs/common'
 import type {
   LlmProviderId,
   ProviderStatus,
   PublicSettings,
+  ReactiveFollowupMode,
   ToolsetMode,
   UpdateSettingsInput,
 } from '@atelier/shared'
@@ -15,10 +17,16 @@ export interface ResolvedRuntimeSettings {
   defaultProvider: LlmProviderId
   defaultModel: string
   defaultToolset: ToolsetMode
+  reactiveFollowup: ReactiveFollowupMode
   deepseekApiKey: string
   deepseekBaseUrl: string
   geminiApiKey: string
   geminiBaseUrl: string
+}
+
+function parseReactiveFollowup(raw: unknown): ReactiveFollowupMode {
+  if (raw === 'off' || raw === 'done-only' || raw === 'all') return raw
+  return 'done-only'
 }
 
 function maskKey(key: string): string {
@@ -29,11 +37,23 @@ function maskKey(key: string): string {
 }
 
 @Injectable()
-export class SettingsService {
+export class SettingsService implements OnModuleInit {
+  private cachedReactiveFollowup: ReactiveFollowupMode = parseReactiveFollowup(
+    process.env.REACTIVE_FOLLOWUP?.trim(),
+  )
+
   constructor(
     @Inject(DRIZZLE) private readonly db: AtelierDb,
     @Inject(DB_META) private readonly dbMeta: DatabaseMeta,
   ) {}
+
+  async onModuleInit(): Promise<void> {
+    await this.resolve()
+  }
+
+  getReactiveFollowupSync(): ReactiveFollowupMode {
+    return this.cachedReactiveFollowup
+  }
 
   private async readDbMap(): Promise<Map<string, unknown>> {
     const rows = await this.db.select().from(appSettings)
@@ -89,6 +109,10 @@ export class SettingsService {
     const rawToolset = str('defaultToolset') || process.env.DEFAULT_TOOLSET?.trim() || 'lite'
     const defaultToolset: ToolsetMode = rawToolset === 'full' || rawToolset === 'core' ? rawToolset : 'lite'
 
+    const rawFollowup = str('reactiveFollowup') || process.env.REACTIVE_FOLLOWUP?.trim() || 'done-only'
+    const reactiveFollowup = parseReactiveFollowup(rawFollowup)
+    this.cachedReactiveFollowup = reactiveFollowup
+
     const defaultModel = str('defaultModel')
       || process.env.DEFAULT_MODEL?.trim()
       || (defaultProvider === 'gemini' ? 'gemini-2.5-flash' : 'deepseek-chat')
@@ -97,6 +121,7 @@ export class SettingsService {
       defaultProvider,
       defaultModel,
       defaultToolset,
+      reactiveFollowup,
       deepseekApiKey,
       deepseekBaseUrl,
       geminiApiKey,
@@ -135,6 +160,7 @@ export class SettingsService {
       defaultProvider: resolved.defaultProvider,
       defaultModel: resolved.defaultModel,
       defaultToolset: resolved.defaultToolset,
+      reactiveFollowup: resolved.reactiveFollowup,
       providers: {
         deepseek: dsStatus,
         gemini: gmStatus,
@@ -199,6 +225,10 @@ export class SettingsService {
     }
     if (input.defaultToolset === 'lite' || input.defaultToolset === 'core' || input.defaultToolset === 'full') {
       await this.upsert('defaultToolset', input.defaultToolset)
+    }
+    if (input.reactiveFollowup === 'off' || input.reactiveFollowup === 'done-only' || input.reactiveFollowup === 'all') {
+      await this.upsert('reactiveFollowup', input.reactiveFollowup)
+      this.cachedReactiveFollowup = input.reactiveFollowup
     }
     // 空字符串表示保留旧值，只有显式传入非空字符串才更新密钥
     if (typeof input.deepseekApiKey === 'string' && input.deepseekApiKey.trim() !== '') {

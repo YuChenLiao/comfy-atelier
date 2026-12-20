@@ -14,27 +14,33 @@ import type {
 } from '@atelier/shared'
 import { api } from './api/client.js'
 import { streamChatTurn } from './api/sse.js'
-import { ChatTimeline, Composer, useConversationStreams } from './features/chat/index.js'
+import { ChatTimeline, Composer, useConversationEvents, useConversationStreams } from './features/chat/index.js'
 import type { AttachedMedia, ComposerHandle } from './features/chat/index.js'
 import { RightPanelSlot, Sidebar, TopStatusBar } from './features/layout/index.js'
 import type { AtelierTheme } from './features/layout/index.js'
 import { ArtifactLightbox } from './features/runs/index.js'
 import { SettingsModal } from './features/settings/index.js'
 
-function readInitialTheme(): AtelierTheme {
-  try {
-    return localStorage.getItem('atelier-theme') === 'dark' ? 'dark' : 'light'
-  } catch {
-    return 'light'
-  }
+function readStorage(key: string): string | null {
+  try { return localStorage.getItem(key) } catch { return null }
 }
 
-function readInitialRightPanel(): boolean {
-  try {
-    return localStorage.getItem('atelier-right-panel') !== 'closed'
-  } catch {
-    return true
-  }
+function appendUniqueMessage(prev: MessageDto[], msg: MessageDto): MessageDto[] {
+  return prev.some(m => m.id === msg.id) ? prev : [...prev, msg]
+}
+
+function mergeRunStatus(prev: Map<string, GenerationRunDto>, run: RunStatusDto): Map<string, GenerationRunDto> {
+  const existing = prev.get(run.promptId)
+  if (!existing) return prev
+  const next = new Map(prev)
+  next.set(run.promptId, {
+    ...existing,
+    state: run.state,
+    ...(run.artifacts && run.artifacts.length > 0 ? { artifacts: run.artifacts } : {}),
+    ...(run.error !== undefined ? { error: run.error } : {}),
+    ...(run.starred !== undefined ? { starred: run.starred } : {}),
+  })
+  return next
 }
 
 export function App() {
@@ -54,8 +60,8 @@ export function App() {
   const [errorBanner, setErrorBanner] = useState('')
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [lightbox, setLightbox] = useState<{ artifact: RunArtifact; run: RunStatusDto } | null>(null)
-  const [theme, setTheme] = useState<AtelierTheme>(readInitialTheme)
-  const [rightPanelOpen, setRightPanelOpen] = useState<boolean>(readInitialRightPanel)
+  const [theme, setTheme] = useState<AtelierTheme>(() => (readStorage('atelier-theme') === 'dark' ? 'dark' : 'light'))
+  const [rightPanelOpen, setRightPanelOpen] = useState<boolean>(() => readStorage('atelier-right-panel') !== 'closed')
   const [isDraggingFiles, setIsDraggingFiles] = useState(false)
 
   const composerRef = useRef<ComposerHandle | null>(null)
@@ -64,6 +70,7 @@ export function App() {
   const loadSeqRef = useRef(0)
   const skipNextLoadIdRef = useRef<string | null>(null)
   const isLoadingRef = useRef(false)
+  const ownTurnIdsRef = useRef<Set<string>>(new Set())
 
   const streams = useConversationStreams(activeId)
   const isBusy = streams.isStreaming || isLoadingConversation
@@ -144,6 +151,9 @@ export function App() {
         setModel(detail.conversation.model)
         setToolset(detail.conversation.toolset)
         setRunsByPromptId(new Map(detail.runs.map(r => [r.promptId, r])))
+        if (detail.activeTurn && !ownTurnIdsRef.current.has(detail.activeTurn.turnId)) {
+          streams.beginRemoteStream(activeId)
+        }
       } catch (err) {
         if (ac.signal.aborted || seq !== loadSeqRef.current) return
         setErrorBanner(`加载会话失败：${err instanceof Error ? err.message : String(err)}`)
@@ -158,6 +168,37 @@ export function App() {
       ac.abort()
     }
   }, [activeId])
+
+  const reloadConversationSnapshot = useCallback((conversationId: string) => {
+    void api.getConversation(conversationId).then(detail => {
+      if (activeIdRef.current !== conversationId) return
+      setMessages(detail.messages)
+      setRunsByPromptId(new Map(detail.runs.map(r => [r.promptId, r])))
+      if (detail.activeTurn && !ownTurnIdsRef.current.has(detail.activeTurn.turnId)) {
+        streams.beginRemoteStream(conversationId)
+      }
+    }).catch(() => {})
+  }, [streams])
+
+  const { sseConnected, liveStatusByPromptId } = useConversationEvents({
+    activeId,
+    ownTurnIdsRef,
+    onRemoteTurnActive: convId => streams.beginRemoteStream(convId),
+    onRemoteTurnEvent: (convId, ev) => {
+      streams.applyStreamEvent(convId, ev)
+      if (activeIdRef.current !== convId) return
+      if (ev.type === 'turn_start' && ev.userMessage) setMessages(prev => appendUniqueMessage(prev, ev.userMessage!))
+      else if (ev.type === 'message_committed') setMessages(prev => appendUniqueMessage(prev, ev.message))
+      else if (ev.type === 'turn_error') setErrorBanner(ev.message)
+      else if (ev.type === 'turn_end') void api.getWorkbenchStatus().then(setWorkbench).catch(() => {})
+    },
+    onRunRegistered: run => setRunsByPromptId(prev => new Map(prev).set(run.promptId, run)),
+    onRunUpdated: run => setRunsByPromptId(prev => mergeRunStatus(prev, run)),
+    onConversationUpdated: (convId, title) => {
+      if (title) setConversations(prev => prev.map(c => (c.id === convId ? { ...c, title } : c)))
+    },
+    onReconnectSync: reloadConversationSnapshot,
+  })
 
   const createConversation = async (skipInitialLoad = false): Promise<ConversationDto | null> => {
     const conv = await api.createConversation({ provider, model, toolset })
@@ -214,6 +255,8 @@ export function App() {
     }
 
     const ac = new AbortController()
+    const clientTurnId = crypto.randomUUID()
+    ownTurnIdsRef.current.add(clientTurnId)
     streams.beginStream(targetId, ac)
 
     let accepted = false
@@ -228,6 +271,7 @@ export function App() {
           provider,
           model,
           toolset,
+          clientTurnId,
         },
         ev => {
           const isVisible = activeIdRef.current === targetId
@@ -235,19 +279,13 @@ export function App() {
           switch (ev.type) {
             case 'turn_start':
               accepted = true
-              if (isVisible) setMessages(prev => [...prev, ev.userMessage])
+              if (isVisible && ev.userMessage) setMessages(prev => appendUniqueMessage(prev, ev.userMessage!))
               break
             case 'run_registered':
-              if (isVisible) {
-                setRunsByPromptId(prev => {
-                  const next = new Map(prev)
-                  next.set(ev.run.promptId, ev.run)
-                  return next
-                })
-              }
+              if (isVisible) setRunsByPromptId(prev => new Map(prev).set(ev.run.promptId, ev.run))
               break
             case 'message_committed':
-              if (isVisible) setMessages(prev => [...prev, ev.message])
+              if (isVisible) setMessages(prev => appendUniqueMessage(prev, ev.message))
               break
             case 'conversation_updated':
               if (ev.title) {
@@ -275,6 +313,7 @@ export function App() {
       }
       return accepted
     } finally {
+      ownTurnIdsRef.current.delete(clientTurnId)
       streams.finishStream(targetId, keepPartialOutput)
       void api.getWorkbenchStatus().then(setWorkbench).catch(() => {})
     }
@@ -372,6 +411,8 @@ export function App() {
         <ChatTimeline
           messages={messages}
           runsByPromptId={runsByPromptId}
+          liveStatusByPromptId={liveStatusByPromptId}
+          sseConnected={sseConnected}
           streamingText={streams.streamingText}
           streamingReasoning={streams.streamingReasoning}
           activeToolCalls={streams.activeToolCalls}
@@ -398,7 +439,10 @@ export function App() {
             if (nextProvider) setProvider(nextProvider)
           }}
           onSend={(text, attachments) => sendMessage(text, attachments)}
-          onStop={() => streams.abortStream(activeId)}
+          onStop={() => {
+            streams.abortStream(activeId)
+            if (activeId) void api.abortConversationTurn(activeId).catch(() => {})
+          }}
         />
       </main>
 

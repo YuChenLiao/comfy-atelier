@@ -67,11 +67,24 @@ export function parseChatRequest(value: unknown): ChatRequestInput {
     toolset = raw.toolset as ToolsetMode
   }
 
+  let clientTurnId: string | undefined
+  if (raw.clientTurnId !== undefined) {
+    if (typeof raw.clientTurnId !== 'string') {
+      throw new BadRequestException('字段 clientTurnId 必须是字符串')
+    }
+    const trimmed = raw.clientTurnId.trim()
+    if (trimmed.length > 128) {
+      throw new BadRequestException('字段 clientTurnId 长度不能超过 128')
+    }
+    if (trimmed !== '') clientTurnId = trimmed
+  }
+
   return {
     text,
     ...(images !== undefined ? { images } : {}),
     ...(provider !== undefined ? { provider } : {}),
     ...(model !== undefined ? { model } : {}),
     ...(toolset !== undefined ? { toolset } : {}),
+    ...(clientTurnId !== undefined ? { clientTurnId } : {}),
   }
 }

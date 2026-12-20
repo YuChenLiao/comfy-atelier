@@ -7,6 +7,8 @@ import { nextPollDelayMs, RUN_POLL_STOP_STATES, shouldAutoPollInitial } from './
 interface GenerationRunCardProps {
   promptId: string
   initialRun?: GenerationRunDto
+  liveStatus?: RunStatusDto
+  sseConnected?: boolean
   disabled?: boolean
   onOpenLightbox: (artifact: RunArtifact, run: RunStatusDto) => void
   onRerun: (artifact: RunArtifact, promptId: string) => void
@@ -16,6 +18,8 @@ interface GenerationRunCardProps {
 export function GenerationRunCard({
   promptId,
   initialRun,
+  liveStatus,
+  sseConnected,
   disabled,
   onOpenLightbox,
   onRerun,
@@ -24,6 +28,9 @@ export function GenerationRunCard({
   const [status, setStatus] = useState<RunStatusDto>({
     promptId,
     state: initialRun?.state ?? 'queued',
+    ...(initialRun?.queuePosition !== undefined ? { queuePosition: initialRun.queuePosition } : {}),
+    ...(initialRun?.progress !== undefined ? { progress: initialRun.progress } : {}),
+    ...(initialRun?.previewSeq !== undefined ? { previewSeq: initialRun.previewSeq } : {}),
     artifacts: initialRun?.artifacts,
     error: initialRun?.error ?? undefined,
     starred: initialRun?.starred ?? false,
@@ -38,6 +45,25 @@ export function GenerationRunCard({
   const stopPollingRef = useRef<(() => void) | null>(null)
 
   useEffect(() => {
+    if (!liveStatus) return
+    setPollError(null)
+    setIsNotFound(false)
+    setStatus(prev => ({
+      ...prev,
+      ...liveStatus,
+      previewSeq: liveStatus.previewSeq,
+      starred: liveStatus.starred ?? prev.starred,
+      workflowId: liveStatus.workflowId ?? prev.workflowId,
+      vars: liveStatus.vars ?? prev.vars,
+      artifacts: liveStatus.artifacts && liveStatus.artifacts.length > 0 ? liveStatus.artifacts : prev.artifacts,
+    }))
+  }, [liveStatus])
+
+  useEffect(() => {
+    if (sseConnected) {
+      stopPollingRef.current?.()
+      return
+    }
     if (pollEpoch === 0 && !shouldAutoPollInitial(initialRun)) {
       if (initialRun) {
         setStatus(prev => ({
@@ -99,7 +125,7 @@ export function GenerationRunCard({
       if (stopPollingRef.current === stop) stopPollingRef.current = null
       stop()
     }
-  }, [promptId, pollEpoch])
+  }, [promptId, pollEpoch, sseConnected])
 
   const handleCancel = async (): Promise<void> => {
     if (isCancelling) return

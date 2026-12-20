@@ -5,8 +5,18 @@ import type { Content, Part } from '@google/genai'
 import type { MessageDto, ModelInfo } from '@atelier/shared'
 import type { LlmAdapter, LlmStreamChunk, LlmTurnInput } from './llm.types.js'
 
-function buildGeminiContents(history: MessageDto[]): Content[] {
+export function buildGeminiContents(history: MessageDto[]): Content[] {
   const contents: Content[] = []
+
+  const pushUserParts = (parts: Part[]): void => {
+    if (parts.length === 0) return
+    const prev = contents[contents.length - 1]
+    if (prev && prev.role === 'user' && Array.isArray(prev.parts)) {
+      prev.parts.push(...parts)
+    } else {
+      contents.push({ role: 'user', parts })
+    }
+  }
 
   for (const msg of history) {
     if (msg.role === 'user') {
@@ -14,6 +24,8 @@ function buildGeminiContents(history: MessageDto[]): Content[] {
       for (const p of msg.parts) {
         if (p.type === 'text') {
           parts.push({ text: p.text })
+        } else if (p.type === 'notice') {
+          parts.push({ text: `[后台任务通知]\n${p.text}` })
         } else if (p.type === 'image') {
           parts.push({ text: `[用户参考图本地路径: ${p.path}${p.name ? ` (${p.name})` : ''}]` })
           try {
@@ -33,7 +45,7 @@ function buildGeminiContents(history: MessageDto[]): Content[] {
           }
         }
       }
-      if (parts.length > 0) contents.push({ role: 'user', parts })
+      pushUserParts(parts)
       continue
     }
 

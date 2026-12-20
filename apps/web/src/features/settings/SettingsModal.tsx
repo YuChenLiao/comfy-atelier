@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Check, Database, Loader2, RefreshCw, X } from 'lucide-react'
-import type { LlmProviderId, ModelInfo, PublicSettings } from '@atelier/shared'
+import type { LlmProviderId, ModelInfo, PublicSettings, ReactiveFollowupMode } from '@atelier/shared'
 import { api } from '../../api/client.js'
 
 interface SettingsModalProps {
@@ -23,6 +23,7 @@ function normalizedUrl(raw: string): string {
 export function SettingsModal({ settings, onClose, onSaved }: SettingsModalProps) {
   const [provider, setProvider] = useState<LlmProviderId>(settings.defaultProvider)
   const [defaultModel, setDefaultModel] = useState(settings.defaultModel)
+  const [reactiveFollowup, setReactiveFollowup] = useState<ReactiveFollowupMode>(settings.reactiveFollowup)
 
   const [urls, setUrls] = useState<Record<LlmProviderId, string>>({
     deepseek: settings.providers.deepseek.baseUrl ?? 'https://api.deepseek.com',
@@ -138,6 +139,7 @@ export function SettingsModal({ settings, onClose, onSaved }: SettingsModalProps
       const updated = await api.updateSettings({
         defaultProvider: provider,
         defaultModel: defaultModel.trim() || (provider === 'gemini' ? 'gemini-carbon' : 'deepseek-chat'),
+        reactiveFollowup,
         ...(urls.deepseek.trim() ? { deepseekBaseUrl: urls.deepseek.trim() } : {}),
         ...(keys.deepseek.trim() ? { deepseekApiKey: keys.deepseek.trim() } : {}),
         ...(urls.gemini.trim() ? { geminiBaseUrl: urls.gemini.trim() } : {}),
@@ -306,6 +308,21 @@ export function SettingsModal({ settings, onClose, onSaved }: SettingsModalProps
               />
             )}
           </div>
+
+          {/* 后台出图完成后自动汇报 */}
+          <label className="block space-y-1">
+            <span className="text-[var(--at-ink-secondary)]">后台出图完成后自动汇报</span>
+            <select
+              aria-label="后台出图完成后自动汇报"
+              value={reactiveFollowup}
+              onChange={e => setReactiveFollowup(e.target.value as ReactiveFollowupMode)}
+              className="w-full rounded-lg border border-[var(--at-border-strong)] bg-[var(--at-elevated)] px-2.5 py-2 text-[var(--at-ink)] outline-none focus:border-[var(--at-accent)]"
+            >
+              <option value="done-only">仅成功时自动简评（推荐）</option>
+              <option value="all">成功与失败均自动汇报</option>
+              <option value="off">关闭（仅静默更新卡片）</option>
+            </select>
+          </label>
         </div>
 
         {error && <div className="mt-3 rounded-lg bg-rose-500/15 px-3 py-2 text-xs text-rose-700 dark:text-rose-200">{error}</div>}

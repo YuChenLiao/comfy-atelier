@@ -4,6 +4,13 @@ export type ToolsetMode = 'lite' | 'core' | 'full'
 
 export type RunState = 'queued' | 'running' | 'done' | 'failed' | 'cancelled' | 'unknown'
 
+export type ReactiveFollowupMode = 'off' | 'done-only' | 'all'
+
+export interface ActiveTurnInfo {
+  turnId: string
+  source: 'user' | 'reactive'
+}
+
 export interface ModelInfo {
   id: string
   label: string
@@ -24,6 +31,7 @@ export interface PublicSettings {
   defaultProvider: LlmProviderId
   defaultModel: string
   defaultToolset: ToolsetMode
+  reactiveFollowup: ReactiveFollowupMode
   providers: Record<LlmProviderId, ProviderStatus>
   database: {
     driver: 'pglite' | 'postgres'
@@ -36,6 +44,7 @@ export interface UpdateSettingsInput {
   defaultProvider?: LlmProviderId
   defaultModel?: string
   defaultToolset?: ToolsetMode
+  reactiveFollowup?: ReactiveFollowupMode
   deepseekApiKey?: string
   deepseekBaseUrl?: string
   geminiApiKey?: string
@@ -82,6 +91,10 @@ export interface GenerationRunDto {
   error: { code?: string; message?: string; kind?: string } | null
   submittedAt: string
   finishedAt: string | null
+  /** Live in-memory progress fields merged on conversation detail load when active. */
+  queuePosition?: number
+  progress?: RunProgress
+  previewSeq?: number
 }
 
 export interface RunStatusDto {

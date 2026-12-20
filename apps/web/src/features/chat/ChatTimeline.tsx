@@ -8,6 +8,8 @@ import { GenerationRunCard } from '../runs/index.js'
 interface ChatTimelineProps {
   messages: MessageDto[]
   runsByPromptId: Map<string, GenerationRunDto>
+  liveStatusByPromptId?: Map<string, RunStatusDto>
+  sseConnected?: boolean
   streamingText: string
   streamingReasoning: string
   activeToolCalls: Array<{ callId: string; name: string; progress?: { value: number; max: number } }>
@@ -43,6 +45,8 @@ function ReasoningBlock({ text, defaultOpen = false }: { text: string; defaultOp
 export function ChatTimeline({
   messages,
   runsByPromptId,
+  liveStatusByPromptId,
+  sseConnected,
   streamingText,
   streamingReasoning,
   activeToolCalls,
@@ -108,8 +112,19 @@ export function ChatTimeline({
       <div className="mx-auto max-w-3xl space-y-5">
         {messages.map(msg => {
           if (msg.role === 'user') {
+            const notices = msg.parts.filter(p => p.type === 'notice')
             const texts = msg.parts.filter(p => p.type === 'text')
             const mediaParts = msg.parts.filter(p => p.type === 'image')
+            if (notices.length > 0 && texts.length === 0 && mediaParts.length === 0) {
+              return (
+                <div key={msg.id} className="flex items-center justify-center py-1">
+                  <div className="inline-flex items-center gap-2 rounded-full border border-[var(--at-border)] bg-[var(--at-elevated)] px-3 py-1 text-[11px] text-[var(--at-ink-muted)]">
+                    <Sparkles className="h-3 w-3 text-[var(--at-accent)]" />
+                    <span>后台出图已完成 · 助手自动汇报</span>
+                  </div>
+                </div>
+              )
+            }
             return (
               <div key={msg.id} className="flex justify-end">
                 <div className="max-w-[82%] space-y-2 rounded-2xl rounded-tr-sm border border-[var(--at-user-border)] bg-[var(--at-user-bg)] px-4 py-2.5 text-sm text-[var(--at-ink)]">
@@ -197,6 +212,8 @@ export function ChatTimeline({
                     key={pid}
                     promptId={pid}
                     initialRun={runsByPromptId.get(pid)}
+                    liveStatus={liveStatusByPromptId?.get(pid)}
+                    sseConnected={sseConnected}
                     disabled={disabled}
                     onOpenLightbox={onOpenLightbox}
                     onRerun={onRerun}
@@ -220,6 +237,8 @@ export function ChatTimeline({
                 <GenerationRunCard
                   promptId={run.promptId}
                   initialRun={run}
+                  liveStatus={liveStatusByPromptId?.get(run.promptId)}
+                  sseConnected={sseConnected}
                   disabled={disabled}
                   onOpenLightbox={onOpenLightbox}
                   onRerun={onRerun}

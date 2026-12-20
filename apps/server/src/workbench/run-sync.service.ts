@@ -1,53 +1,35 @@
-import { BadRequestException, Inject, Injectable, Logger } from '@nestjs/common'
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common'
 import type { OnModuleDestroy, OnModuleInit } from '@nestjs/common'
 import { eq, inArray } from 'drizzle-orm'
-import { markInterrupted, stopWatcher } from 'agent-comfyui-workbench-core'
 import type { RunRegistryEvent } from 'agent-comfyui-workbench-core'
 import type { GenerationRunDto, RunArtifact, RunState, RunStatusDto } from '@atelier/shared'
 import { DRIZZLE } from '../database/database.module.js'
 import type { AtelierDb } from '../database/database.module.js'
 import { generationRuns } from '../database/schema.js'
+import { ConversationEventBus } from '../events/conversation-event-bus.service.js'
+import {
+  CANCELLED_BY_USER_ERROR,
+  executeCancelRun,
+  executeRecheckRun,
+  executeRerunFromRun,
+  normalizeArtifacts,
+} from './run-actions.js'
+import type { MemRunLike, RunActionDeps } from './run-actions.js'
 import { canApplyRunState, TERMINAL_RUN_STATES } from './run-state.js'
 import { WorkbenchService } from './workbench.service.js'
 
+export { CANCELLED_BY_USER_ERROR }
+
 const ACTIVE_OR_UNKNOWN_STATES: RunState[] = ['queued', 'running', 'unknown']
+const MAX_PROMPT_CACHE_SIZE = 1000
+const MAX_CALL_CACHE_SIZE = 500
+const PROGRESS_THROTTLE_MS = 150
+const PREVIEW_THROTTLE_MS = 250
 
 export const UNCONFIRMED_AFTER_RESTART_ERROR = {
   code: 'unconfirmed_after_restart',
   message: '服务重启后尚未确认任务状态，请重新核对',
 } as const
-
-export const CANCELLED_BY_USER_ERROR = {
-  code: 'execution_interrupted',
-  message: '任务已被用户手动取消',
-} as const
-
-interface MemRunLike {
-  state: string
-  artifacts?: ReadonlyArray<{ path: string; bytes?: number; width?: number; height?: number }>
-  error?: { code?: string; message?: string; kind?: string }
-  finishedAt?: number
-  stale?: boolean
-}
-
-function normalizeArtifacts(raw: unknown): RunArtifact[] {
-  if (!Array.isArray(raw)) return []
-  const out: RunArtifact[] = []
-  for (const item of raw) {
-    if (typeof item === 'string' && item.trim() !== '') {
-      out.push({ path: item.trim() })
-    } else if (item && typeof item === 'object' && typeof (item as { path?: unknown }).path === 'string') {
-      const rec = item as { path: string; bytes?: unknown; width?: unknown; height?: unknown }
-      out.push({
-        path: rec.path,
-        ...(typeof rec.bytes === 'number' ? { bytes: rec.bytes } : {}),
-        ...(typeof rec.width === 'number' ? { width: rec.width } : {}),
-        ...(typeof rec.height === 'number' ? { height: rec.height } : {}),
-      })
-    }
-  }
-  return out
-}
 
 function artifactsEqual(a: readonly RunArtifact[] | null | undefined, b: readonly RunArtifact[]): boolean {
   const left = a ?? []
@@ -71,6 +53,16 @@ function errorEqual(
   return a.code === b.code && a.message === b.message && a.kind === b.kind
 }
 
+function setBounded<K, V>(map: Map<K, V>, key: K, value: V, maxSize: number): void {
+  if (map.has(key)) map.delete(key)
+  map.set(key, value)
+  while (map.size > maxSize) {
+    const oldest = map.keys().next().value as K | undefined
+    if (oldest === undefined) break
+    map.delete(oldest)
+  }
+}
+
 @Injectable()
 export class RunSyncService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger('RunSyncService')
@@ -78,10 +70,14 @@ export class RunSyncService implements OnModuleInit, OnModuleDestroy {
   private unsubscribe: (() => void) | undefined
   private syncing = false
   private readonly pendingByPromptId = new Map<string, Promise<void>>()
+  private readonly promptToConversation = new Map<string, string>()
+  private readonly callToConversation = new Map<string, string>()
+  private readonly throttleTimers = new Map<string, ReturnType<typeof setTimeout>>()
 
   constructor(
     @Inject(DRIZZLE) private readonly db: AtelierDb,
     @Inject(WorkbenchService) private readonly workbench: WorkbenchService,
+    @Optional() @Inject(ConversationEventBus) private readonly eventBus?: ConversationEventBus,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -111,15 +107,136 @@ export class RunSyncService implements OnModuleInit, OnModuleDestroy {
       clearInterval(this.timer)
       this.timer = undefined
     }
+    for (const handle of this.throttleTimers.values()) {
+      clearTimeout(handle)
+    }
+    this.throttleTimers.clear()
+  }
+
+  registerCallConversation(callId: string, conversationId: string): void {
+    if (!callId || !conversationId) return
+    setBounded(this.callToConversation, callId, conversationId, MAX_CALL_CACHE_SIZE)
+  }
+
+  unregisterCallConversation(callId: string): void {
+    this.callToConversation.delete(callId)
+  }
+
+  async onRunRegistered(promptId: string, conversationId: string): Promise<void> {
+    setBounded(this.promptToConversation, promptId, conversationId, MAX_PROMPT_CACHE_SIZE)
+    const mem = this.workbench.runtime.driver.runs.get(promptId) as MemRunLike | undefined
+    if (mem) {
+      await this.syncPromptFromMem(promptId, mem)
+      this.publishLiveRun(conversationId, promptId, mem)
+    }
+  }
+
+  private resolveConversationId(promptId: string, callId?: string): string | undefined {
+    const cached = this.promptToConversation.get(promptId)
+    if (cached) return cached
+    if (callId) {
+      const viaCall = this.callToConversation.get(callId)
+      if (viaCall) {
+        setBounded(this.promptToConversation, promptId, viaCall, MAX_PROMPT_CACHE_SIZE)
+        return viaCall
+      }
+    }
+    return undefined
+  }
+
+  private buildLiveStatus(promptId: string, mem: MemRunLike): RunStatusDto {
+    const preview = this.workbench.runtime.driver.runs.preview?.(promptId)
+    const artifacts = normalizeArtifacts(mem.artifacts)
+    return {
+      promptId,
+      state: mem.state as RunState,
+      ...(mem.queuePosition !== undefined ? { queuePosition: mem.queuePosition } : {}),
+      ...(mem.progress !== undefined ? { progress: mem.progress } : {}),
+      ...(preview?.seq !== undefined ? { previewSeq: preview.seq } : {}),
+      ...(artifacts.length > 0 ? { artifacts } : {}),
+      ...(mem.error ? { error: mem.error } : {}),
+    }
+  }
+
+  private publishLiveRun(
+    conversationId: string,
+    promptId: string,
+    mem: MemRunLike,
+    previewDropped?: boolean,
+  ): void {
+    if (!this.eventBus) return
+    const status = this.buildLiveStatus(promptId, mem)
+    if (previewDropped) delete status.previewSeq
+    this.eventBus.publish(conversationId, {
+      type: 'run_updated',
+      conversationId,
+      run: status,
+      ...(previewDropped ? { previewDropped: true } : {}),
+    })
+  }
+
+  private scheduleThrottledPublish(conversationId: string, promptId: string, delayMs: number): void {
+    if (!this.eventBus) return
+    if (this.throttleTimers.has(promptId)) return
+    const handle = setTimeout(() => {
+      this.throttleTimers.delete(promptId)
+      const latest = this.workbench.runtime.driver.runs.get(promptId) as MemRunLike | undefined
+      if (!latest) return
+      this.publishLiveRun(conversationId, promptId, latest)
+    }, delayMs)
+    handle.unref?.()
+    this.throttleTimers.set(promptId, handle)
+  }
+
+  private cancelThrottle(promptId: string): void {
+    const existing = this.throttleTimers.get(promptId)
+    if (existing !== undefined) {
+      clearTimeout(existing)
+      this.throttleTimers.delete(promptId)
+    }
   }
 
   private handleRegistryEvent(event: RunRegistryEvent): void {
+    if (event.kind === 'preview') {
+      const rec = event.record as unknown as MemRunLike
+      const convId = this.resolveConversationId(event.promptId, rec.callId)
+      if (convId) this.scheduleThrottledPublish(convId, event.promptId, PREVIEW_THROTTLE_MS)
+      return
+    }
+
+    if (event.kind === 'preview_dropped') {
+      const mem = this.workbench.runtime.driver.runs.get(event.promptId) as MemRunLike | undefined
+      const convId = this.resolveConversationId(event.promptId, mem?.callId)
+      if (convId) {
+        this.cancelThrottle(event.promptId)
+        this.publishLiveRun(
+          convId,
+          event.promptId,
+          mem ?? { state: 'running' },
+          true,
+        )
+      }
+      return
+    }
+
     if (event.kind !== 'submit' && event.kind !== 'update') return
+
     const { promptId, record } = event
+    const mem = record as unknown as MemRunLike
+    const earlyConvId = this.resolveConversationId(promptId, mem.callId)
+
     const prev = this.pendingByPromptId.get(promptId) ?? Promise.resolve()
     const next = prev
       .then(async () => {
-        await this.syncPromptFromMem(promptId, record as unknown as MemRunLike)
+        const result = await this.syncPromptFromMemWithConv(promptId, mem)
+        const convId = result.conversationId ?? earlyConvId
+        if (!convId) return
+        if (result.changed) {
+          this.cancelThrottle(promptId)
+          this.publishLiveRun(convId, promptId, mem)
+        } else if (mem.progress !== undefined || mem.queuePosition !== undefined) {
+          this.scheduleThrottledPublish(convId, promptId, PROGRESS_THROTTLE_MS)
+        }
       })
       .catch(err => {
         this.logger.warn(`RunSyncService event sync failed (${promptId}): ${err instanceof Error ? err.message : String(err)}`)
@@ -133,12 +250,22 @@ export class RunSyncService implements OnModuleInit, OnModuleDestroy {
   }
 
   async syncPromptFromMem(promptId: string, mem: MemRunLike): Promise<boolean> {
+    const res = await this.syncPromptFromMemWithConv(promptId, mem)
+    return res.changed
+  }
+
+  private async syncPromptFromMemWithConv(
+    promptId: string,
+    mem: MemRunLike,
+  ): Promise<{ changed: boolean; conversationId?: string }> {
     const [row] = await this.db
       .select()
       .from(generationRuns)
       .where(eq(generationRuns.promptId, promptId))
-    if (!row) return false
-    return this.applyMemToRow(row, mem)
+    if (!row) return { changed: false }
+    setBounded(this.promptToConversation, promptId, row.conversationId, MAX_PROMPT_CACHE_SIZE)
+    const changed = await this.applyMemToRow(row, mem)
+    return { changed, conversationId: row.conversationId }
   }
 
   private async applyMemToRow(
@@ -187,6 +314,7 @@ export class RunSyncService implements OnModuleInit, OnModuleDestroy {
       .where(inArray(generationRuns.state, ACTIVE_OR_UNKNOWN_STATES))
 
     for (const row of rows) {
+      setBounded(this.promptToConversation, row.promptId, row.conversationId, MAX_PROMPT_CACHE_SIZE)
       const mem = this.workbench.runtime.driver.runs.get(row.promptId) as MemRunLike | undefined
       if (!mem || (mem.state === 'unknown' && mem.stale === true && !mem.error)) {
         const needsUpdate =
@@ -219,282 +347,45 @@ export class RunSyncService implements OnModuleInit, OnModuleDestroy {
         .where(inArray(generationRuns.state, ACTIVE_OR_UNKNOWN_STATES))
 
       for (const row of rows) {
+        setBounded(this.promptToConversation, row.promptId, row.conversationId, MAX_PROMPT_CACHE_SIZE)
         const mem = this.workbench.runtime.driver.runs.get(row.promptId) as MemRunLike | undefined
         if (!mem) continue
-        await this.applyMemToRow(row, mem)
+        const changed = await this.applyMemToRow(row, mem)
+        if (changed) {
+          this.publishLiveRun(row.conversationId, row.promptId, mem)
+        }
       }
     } finally {
       this.syncing = false
     }
   }
 
+  private actionDeps(): RunActionDeps {
+    return {
+      db: this.db,
+      workbench: this.workbench,
+      ...(this.eventBus ? { eventBus: this.eventBus } : {}),
+      logger: this.logger,
+      syncOnce: () => this.syncOnce(),
+      applyMemToRow: (row, mem) => this.applyMemToRow(row, mem),
+      registerCallConversation: (callId, conversationId) => this.registerCallConversation(callId, conversationId),
+      unregisterCallConversation: callId => this.unregisterCallConversation(callId),
+      onRunRegistered: (promptId, conversationId) => this.onRunRegistered(promptId, conversationId),
+    }
+  }
+
   async recheckRun(promptId: string): Promise<RunStatusDto | null> {
-    const [row] = await this.db
-      .select()
-      .from(generationRuns)
-      .where(eq(generationRuns.promptId, promptId))
-    const memBefore = this.workbench.runtime.driver.runs.get(promptId) as MemRunLike | undefined
-
-    if (!row && !memBefore) return null
-
-    if (row && TERMINAL_RUN_STATES.has(row.state)) {
-      return this.workbench.getRunStatus(promptId)
-    }
-
-    const runTool = this.workbench.getTools('full').find(t => t.name === 'comfyui_run')
-    let toolResult: unknown
-    if (runTool) {
-      try {
-        toolResult = await runTool.execute(
-          { promptId, wait: false },
-          {
-            callId: `recheck-${promptId}`,
-            outputDir: this.workbench.outputDir,
-          },
-        )
-      } catch (err) {
-        toolResult = {
-          ok: false,
-          code: 'recheck_failed',
-          message: err instanceof Error ? err.message : String(err),
-        }
-      }
-    }
-
-    await this.syncOnce()
-
-    // Fallback: @cwb/core RunRegistry.update() is a no-op when promptId was absent from memory
-    // (e.g. runs.json trimmed >200 or cleared) and the run already finished done/failed.
-    // Directly consume the tool result so DB still converges.
-    if (row && toolResult && typeof toolResult === 'object') {
-      const [latestRow] = await this.db
-        .select()
-        .from(generationRuns)
-        .where(eq(generationRuns.promptId, promptId))
-      const memAfter = this.workbench.runtime.driver.runs.get(promptId) as MemRunLike | undefined
-      if (latestRow && !memAfter) {
-        const bag = toolResult as Record<string, unknown>
-        const artifacts = normalizeArtifacts(bag.artifacts)
-        let derivedState: RunState | undefined
-        let derivedError: { code?: string; message?: string; kind?: string } | null | undefined
-        let derivedFinishedAt: number | undefined
-
-        if (artifacts.length > 0 || bag.state === 'done') {
-          derivedState = 'done'
-          derivedError = null
-          derivedFinishedAt = Date.now()
-        } else if (bag.pending === true || bag.detached === true) {
-          derivedState = 'running'
-          derivedError = null
-        } else if (bag.ok === false) {
-          const code = typeof bag.code === 'string' ? bag.code : 'recheck_failed'
-          const message = typeof bag.message === 'string' ? bag.message : '重新核对失败'
-          if (code === 'cancelled' || code === 'interrupted') {
-            derivedState = 'cancelled'
-            derivedFinishedAt = Date.now()
-          } else if (code === 'execution_error' || code === 'failed') {
-            derivedState = 'failed'
-            derivedFinishedAt = Date.now()
-          } else {
-            derivedState = 'unknown'
-          }
-          derivedError = { code, message }
-        }
-
-        if (derivedState) {
-          await this.applyMemToRow(latestRow, {
-            state: derivedState,
-            ...(artifacts.length > 0 ? { artifacts } : {}),
-            ...(derivedError !== undefined ? { error: derivedError ?? undefined } : {}),
-            ...(derivedFinishedAt !== undefined ? { finishedAt: derivedFinishedAt } : {}),
-          })
-        }
-      }
-    }
-
-    return this.workbench.getRunStatus(promptId)
+    return executeRecheckRun(this.actionDeps(), promptId)
   }
 
   async cancelRun(promptId: string): Promise<RunStatusDto | null> {
-    const [row] = await this.db
-      .select()
-      .from(generationRuns)
-      .where(eq(generationRuns.promptId, promptId))
-    const memBefore = this.workbench.runtime.driver.runs.get(promptId) as MemRunLike | undefined
-
-    if (!row && !memBefore) return null
-
-    const currentState = (row?.state ?? memBefore?.state ?? 'unknown') as RunState
-    if (TERMINAL_RUN_STATES.has(currentState)) {
-      return this.workbench.getRunStatus(promptId)
-    }
-
-    const now = Date.now()
-    markInterrupted(promptId)
-    stopWatcher(promptId, { cancelled: true })
-
-    const runsOps = this.workbench.runtime.driver.runs
-    try {
-      if (typeof runsOps.cancel === 'function') {
-        await runsOps.cancel(promptId)
-      } else if (typeof runsOps.interrupt === 'function') {
-        await runsOps.interrupt()
-      }
-    } catch (err) {
-      this.logger.warn(`cancelRun(${promptId}) upstream interrupt failed: ${err instanceof Error ? err.message : String(err)}`)
-    }
-
-    if (typeof runsOps.recordUpdate === 'function') {
-      runsOps.recordUpdate(promptId, {
-        state: 'cancelled',
-        finishedAt: now,
-        queuePosition: undefined,
-        progress: undefined,
-        error: { ...CANCELLED_BY_USER_ERROR },
-      })
-    }
-
-    if (row && canApplyRunState(row.state, 'cancelled')) {
-      await this.db
-        .update(generationRuns)
-        .set({
-          state: 'cancelled',
-          finishedAt: new Date(now),
-          error: { ...CANCELLED_BY_USER_ERROR },
-        })
-        .where(eq(generationRuns.promptId, promptId))
-    }
-
-    return this.workbench.getRunStatus(promptId)
+    return executeCancelRun(this.actionDeps(), promptId)
   }
 
   async rerunFromRun(
     promptId: string,
     opts?: { artifactPath?: string },
   ): Promise<GenerationRunDto | null> {
-    const [sourceRow] = await this.db
-      .select()
-      .from(generationRuns)
-      .where(eq(generationRuns.promptId, promptId))
-    if (!sourceRow) return null
-
-    let fromPath = sourceRow.artifacts[0]?.path
-    if (typeof opts?.artifactPath === 'string' && opts.artifactPath.trim() !== '') {
-      const requested = opts.artifactPath.trim()
-      const belongsToRun = sourceRow.artifacts.some(a => a.path === requested)
-      if (!belongsToRun && !this.workbench.isAuthorizedPath(requested)) {
-        throw new BadRequestException('指定的重跑产物路径未通过授权校验')
-      }
-      fromPath = requested
-    }
-
-    const allTools = this.workbench.getTools('full')
-    const rerunTool = allTools.find(t => t.name === 'comfyui_rerun')
-    const runTool = allTools.find(t => t.name === 'comfyui_run')
-
-    let toolResult: unknown
-    if (fromPath && rerunTool) {
-      toolResult = await rerunTool.execute(
-        { from: fromPath, seed: 'random', wait: false },
-        {
-          callId: `rerun-${promptId}`,
-          sessionId: sourceRow.conversationId,
-          outputDir: this.workbench.outputDir,
-        },
-      )
-    }
-
-    const isRerunOk = Boolean(
-      toolResult
-      && typeof toolResult === 'object'
-      && (toolResult as { ok?: unknown }).ok !== false
-      && typeof (toolResult as { promptId?: unknown }).promptId === 'string',
-    )
-
-    if (!isRerunOk && runTool && sourceRow.workflowId) {
-      const nextVars: Record<string, unknown> = { ...(sourceRow.vars ?? {}) }
-      const randomSeed = Math.floor(Math.random() * 2_147_483_647)
-      if ('seed' in nextVars) nextVars.seed = randomSeed
-      if ('noise_seed' in nextVars) nextVars.noise_seed = randomSeed
-      toolResult = await runTool.execute(
-        { workflow: { id: sourceRow.workflowId }, vars: nextVars, wait: false },
-        {
-          callId: `rerun-${promptId}`,
-          sessionId: sourceRow.conversationId,
-          outputDir: this.workbench.outputDir,
-        },
-      )
-    }
-
-    const bag = toolResult && typeof toolResult === 'object' ? (toolResult as Record<string, unknown>) : {}
-    const newPromptId = typeof bag.promptId === 'string' ? bag.promptId.trim() : ''
-    if (!newPromptId || bag.ok === false) {
-      const reason = typeof bag.error === 'string'
-        ? bag.error
-        : typeof bag.message === 'string'
-          ? bag.message
-          : '确定性重跑提交失败'
-      throw new BadRequestException(reason)
-    }
-
-    const nextWorkflowId = typeof bag.workflowId === 'string' && bag.workflowId !== ''
-      ? bag.workflowId
-      : sourceRow.workflowId
-    const nextWorkflowHash = typeof bag.workflowHash === 'string'
-      ? bag.workflowHash
-      : sourceRow.workflowHash
-    const nextVars = (bag.effective && typeof bag.effective === 'object' && !Array.isArray(bag.effective))
-      ? (bag.effective as Record<string, unknown>)
-      : (bag.effectiveVars && typeof bag.effectiveVars === 'object' && !Array.isArray(bag.effectiveVars))
-        ? (bag.effectiveVars as Record<string, unknown>)
-        : sourceRow.vars
-    const nextArtifacts = normalizeArtifacts(bag.artifacts)
-    const memState = this.workbench.runtime.driver.runs.get(newPromptId)?.state as RunState | undefined
-    const initialState: RunState = memState ?? (nextArtifacts.length > 0 ? 'done' : 'queued')
-
-    const inserted = await this.db
-      .insert(generationRuns)
-      .values({
-        promptId: newPromptId,
-        conversationId: sourceRow.conversationId,
-        messageId: null,
-        toolCallId: `rerun:${promptId}`,
-        workflowId: nextWorkflowId,
-        workflowHash: nextWorkflowHash,
-        state: initialState,
-        vars: nextVars,
-        artifacts: nextArtifacts,
-        finishedAt: initialState === 'done' ? new Date() : null,
-      })
-      .onConflictDoNothing({ target: generationRuns.promptId })
-      .returning()
-
-    let runRow = inserted[0]
-    if (!runRow) {
-      const existing = await this.db
-        .select()
-        .from(generationRuns)
-        .where(eq(generationRuns.promptId, newPromptId))
-      runRow = existing[0]
-    }
-    if (!runRow) {
-      throw new BadRequestException('重跑记录写入失败')
-    }
-
-    return {
-      promptId: runRow.promptId,
-      conversationId: runRow.conversationId,
-      messageId: runRow.messageId,
-      toolCallId: runRow.toolCallId,
-      workflowId: runRow.workflowId,
-      workflowHash: runRow.workflowHash,
-      state: runRow.state,
-      vars: runRow.vars,
-      artifacts: runRow.artifacts,
-      starred: runRow.starred,
-      error: runRow.error ?? null,
-      submittedAt: runRow.submittedAt.toISOString(),
-      finishedAt: runRow.finishedAt ? runRow.finishedAt.toISOString() : null,
-    }
+    return executeRerunFromRun(this.actionDeps(), promptId, opts)
   }
 }

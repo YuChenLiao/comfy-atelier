@@ -10,6 +10,7 @@ const SETTINGS: PublicSettings = {
   defaultProvider: 'deepseek',
   defaultModel: 'deepseek-chat',
   defaultToolset: 'lite',
+  reactiveFollowup: 'done-only',
   providers: {
     deepseek: { id: 'deepseek', hasApiKey: true, apiKeyHint: '••••1234', baseUrl: 'https://api.deepseek.com', source: 'env' },
     gemini: { id: 'gemini', hasApiKey: false, apiKeyHint: '', baseUrl: 'https://generativelanguage.googleapis.com', source: 'none' },

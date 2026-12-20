@@ -12,6 +12,7 @@ import {
 } from '@nestjs/common'
 import { asc, desc, eq } from 'drizzle-orm'
 import type {
+  ActiveTurnInfo,
   ConversationDto,
   CreateConversationInput,
   GenerationRunDto,
@@ -23,6 +24,8 @@ import type { AtelierDb } from '../database/database.module.js'
 import { conversations, generationRuns, messages } from '../database/schema.js'
 import { SettingsService } from '../settings/settings.service.js'
 import { ConversationTurnLock } from '../agent/conversation-turn-lock.service.js'
+import { FollowupQueueService } from '../agent/followup-queue.service.js'
+import { WorkbenchService } from '../workbench/workbench.service.js'
 
 function toConversationDto(row: typeof conversations.$inferSelect): ConversationDto {
   return {
@@ -61,6 +64,8 @@ export class ConversationsController {
     @Inject(DRIZZLE) private readonly db: AtelierDb,
     @Inject(SettingsService) private readonly settings: SettingsService,
     @Inject(ConversationTurnLock) private readonly turnLock: ConversationTurnLock,
+    @Inject(WorkbenchService) private readonly workbench: WorkbenchService,
+    @Inject(FollowupQueueService) private readonly followupQueue: FollowupQueueService,
   ) {}
 
   @Get('conversations')
@@ -92,6 +97,7 @@ export class ConversationsController {
     conversation: ConversationDto
     messages: MessageDto[]
     runs: GenerationRunDto[]
+    activeTurn: ActiveTurnInfo | null
   }> {
     const [conv] = await this.db
       .select()
@@ -111,6 +117,19 @@ export class ConversationsController {
       .where(eq(generationRuns.conversationId, id))
       .orderBy(desc(generationRuns.submittedAt))
 
+    const runsOps = this.workbench.runtime?.driver?.runs
+    const runs: GenerationRunDto[] = runRows.map(row => {
+      const dto = toRunDto(row)
+      if (row.state === 'queued' || row.state === 'running') {
+        const mem = runsOps?.get(row.promptId)
+        const preview = runsOps?.preview?.(row.promptId)
+        if (mem?.queuePosition !== undefined) dto.queuePosition = mem.queuePosition
+        if (mem?.progress !== undefined) dto.progress = mem.progress
+        if (preview?.seq !== undefined) dto.previewSeq = preview.seq
+      }
+      return dto
+    })
+
     return {
       conversation: toConversationDto(conv),
       messages: msgRows.map(r => ({
@@ -121,7 +140,8 @@ export class ConversationsController {
         tokenUsage: r.tokenUsage ?? null,
         createdAt: r.createdAt.toISOString(),
       })),
-      runs: runRows.map(toRunDto),
+      runs,
+      activeTurn: this.turnLock.getActiveTurn(id),
     }
   }
 
@@ -145,11 +165,17 @@ export class ConversationsController {
 
   @Delete('conversations/:id')
   async remove(@Param('id') id: string): Promise<{ ok: boolean }> {
-    if (this.turnLock.isLocked(id)) {
+    const release = this.turnLock.tryAcquire(id)
+    if (!release) {
       throw new ConflictException('当前会话正在进行对话，请先停止后再删除')
     }
-    await this.db.delete(conversations).where(eq(conversations.id, id))
-    return { ok: true }
+    try {
+      this.followupQueue.discard(id)
+      await this.db.delete(conversations).where(eq(conversations.id, id))
+      return { ok: true }
+    } finally {
+      release()
+    }
   }
 
   @Post('runs/:promptId/star')

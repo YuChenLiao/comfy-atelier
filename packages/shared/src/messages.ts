@@ -39,12 +39,18 @@ export interface ToolResultPart {
   promptIds?: string[]
 }
 
+export interface NoticePart {
+  type: 'notice'
+  text: string
+}
+
 export type MessagePart =
   | TextPart
   | ReasoningPart
   | ImageRefPart
   | ToolCallPart
   | ToolResultPart
+  | NoticePart
 
 export interface ConversationDto {
   id: string
@@ -91,6 +97,8 @@ export interface ChatRequestInput {
   provider?: LlmProviderId
   model?: string
   toolset?: ToolsetMode
+  /** Client-generated turn UUID used to deduplicate POST /chat against GET /events. */
+  clientTurnId?: string
 }
 
 export interface UploadedMediaDto {

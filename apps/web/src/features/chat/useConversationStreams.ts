@@ -65,18 +65,45 @@ export function useConversationStreams(activeId: string | null) {
     [updateStream],
   )
 
+  const beginRemoteStream = useCallback(
+    (conversationId: string) => {
+      updateStream(conversationId, prev =>
+        prev.isStreaming
+          ? prev
+          : {
+              isStreaming: true,
+              streamingText: '',
+              streamingReasoning: '',
+              activeToolCalls: [],
+              abortController: null,
+            },
+      )
+    },
+    [updateStream],
+  )
+
   const applyStreamEvent = useCallback(
     (conversationId: string, ev: AtelierSseEvent) => {
       switch (ev.type) {
+        case 'turn_start':
+          updateStream(conversationId, prev => ({
+            ...prev,
+            isStreaming: true,
+            streamingText: '',
+            streamingReasoning: '',
+            activeToolCalls: [],
+          }))
+          break
         case 'reasoning_delta':
-          updateStream(conversationId, prev => ({ ...prev, streamingReasoning: prev.streamingReasoning + ev.delta }))
+          updateStream(conversationId, prev => ({ ...prev, isStreaming: true, streamingReasoning: prev.streamingReasoning + ev.delta }))
           break
         case 'text_delta':
-          updateStream(conversationId, prev => ({ ...prev, streamingText: prev.streamingText + ev.delta }))
+          updateStream(conversationId, prev => ({ ...prev, isStreaming: true, streamingText: prev.streamingText + ev.delta }))
           break
         case 'tool_call_start':
           updateStream(conversationId, prev => ({
             ...prev,
+            isStreaming: true,
             activeToolCalls: [...prev.activeToolCalls, { callId: ev.callId, name: ev.name }],
           }))
           break
@@ -98,6 +125,9 @@ export function useConversationStreams(activeId: string | null) {
           if (ev.message.role === 'assistant') {
             updateStream(conversationId, prev => ({ ...prev, streamingText: '', streamingReasoning: '' }))
           }
+          break
+        case 'turn_end':
+          updateStream(conversationId, prev => (prev.abortController ? prev : null))
           break
         default:
           break
@@ -157,6 +187,7 @@ export function useConversationStreams(activeId: string | null) {
     activeToolCalls: active?.activeToolCalls ?? EMPTY_TOOL_CALLS,
     streamingIds,
     beginStream,
+    beginRemoteStream,
     applyStreamEvent,
     finishStream,
     clearStream,
