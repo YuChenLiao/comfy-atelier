@@ -14,7 +14,7 @@ import type {
 } from '@atelier/shared'
 import { api } from './api/client.js'
 import { streamChatTurn } from './api/sse.js'
-import { ChatTimeline, Composer } from './features/chat/index.js'
+import { ChatTimeline, Composer, useConversationStreams } from './features/chat/index.js'
 import type { AttachedMedia, ComposerHandle } from './features/chat/index.js'
 import { RightPanelSlot, Sidebar, TopStatusBar } from './features/layout/index.js'
 import type { AtelierTheme } from './features/layout/index.js'
@@ -50,32 +50,26 @@ export function App() {
   const [model, setModel] = useState('deepseek-chat')
   const [toolset, setToolset] = useState<ToolsetMode>('lite')
 
-  const [isStreaming, setIsStreaming] = useState(false)
   const [isLoadingConversation, setIsLoadingConversation] = useState(false)
-  const [streamingText, setStreamingText] = useState('')
-  const [streamingReasoning, setStreamingReasoning] = useState('')
-  const [activeToolCalls, setActiveToolCalls] = useState<Array<{ callId: string; name: string; progress?: { value: number; max: number } }>>([])
   const [errorBanner, setErrorBanner] = useState('')
-
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [lightbox, setLightbox] = useState<{ artifact: RunArtifact; run: RunStatusDto } | null>(null)
   const [theme, setTheme] = useState<AtelierTheme>(readInitialTheme)
   const [rightPanelOpen, setRightPanelOpen] = useState<boolean>(readInitialRightPanel)
   const [isDraggingFiles, setIsDraggingFiles] = useState(false)
 
-  const abortRef = useRef<AbortController | null>(null)
   const composerRef = useRef<ComposerHandle | null>(null)
   const dragDepthRef = useRef(0)
   const activeIdRef = useRef<string | null>(null)
   const loadSeqRef = useRef(0)
   const skipNextLoadIdRef = useRef<string | null>(null)
-  const isBusyRef = useRef(false)
-  const isStreamingRef = useRef(false)
+  const isLoadingRef = useRef(false)
 
-  const isBusy = isStreaming || isLoadingConversation
+  const streams = useConversationStreams(activeId)
+  const isBusy = streams.isStreaming || isLoadingConversation
+
   activeIdRef.current = activeId
-  isBusyRef.current = isBusy
-  isStreamingRef.current = isStreaming
+  isLoadingRef.current = isLoadingConversation
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark')
@@ -129,9 +123,6 @@ export function App() {
       setIsLoadingConversation(false)
       setMessages([])
       setRunsByPromptId(new Map())
-      setStreamingText('')
-      setStreamingReasoning('')
-      setActiveToolCalls([])
       return
     }
     if (skipNextLoadIdRef.current === activeId) {
@@ -139,9 +130,6 @@ export function App() {
       setIsLoadingConversation(false)
       return
     }
-    setStreamingText('')
-    setStreamingReasoning('')
-    setActiveToolCalls([])
 
     const seq = ++loadSeqRef.current
     const ac = new AbortController()
@@ -172,7 +160,6 @@ export function App() {
   }, [activeId])
 
   const createConversation = async (skipInitialLoad = false): Promise<ConversationDto | null> => {
-    if (isBusyRef.current) return null
     const conv = await api.createConversation({ provider, model, toolset })
     if (skipInitialLoad) {
       skipNextLoadIdRef.current = conv.id
@@ -185,14 +172,19 @@ export function App() {
   }
 
   const handleSelectConversation = (id: string): void => {
-    if (isStreamingRef.current || id === activeIdRef.current) return
+    if (id === activeIdRef.current) return
+    const prevId = activeIdRef.current
+    if (prevId && !streams.isConversationStreaming(prevId)) {
+      streams.clearStream(prevId)
+    }
     setActiveId(id)
   }
 
   const deleteConversation = async (id: string): Promise<void> => {
-    if (isBusyRef.current) return
+    if (streams.isConversationStreaming(id)) return
     try {
       await api.deleteConversation(id)
+      streams.clearStream(id)
       setConversations(prev => {
         const next = prev.filter(c => c.id !== id)
         if (activeIdRef.current === id) setActiveId(next[0]?.id ?? null)
@@ -204,9 +196,12 @@ export function App() {
   }
 
   const sendMessage = async (text: string, images: AttachedMedia[]): Promise<boolean> => {
-    if (isBusyRef.current) return false
+    if (isLoadingRef.current) return false
+    const currentActiveId = activeIdRef.current
+    if (streams.isConversationStreaming(currentActiveId)) return false
+
     setErrorBanner('')
-    let targetId = activeIdRef.current
+    let targetId = currentActiveId
     try {
       if (!targetId) {
         const created = await createConversation(true)
@@ -219,12 +214,7 @@ export function App() {
     }
 
     const ac = new AbortController()
-    abortRef.current = ac
-    isBusyRef.current = true
-    setIsStreaming(true)
-    setStreamingText('')
-    setStreamingReasoning('')
-    setActiveToolCalls([])
+    streams.beginStream(targetId, ac)
 
     let accepted = false
     let keepPartialOutput = false
@@ -240,41 +230,24 @@ export function App() {
           toolset,
         },
         ev => {
+          const isVisible = activeIdRef.current === targetId
+          streams.applyStreamEvent(targetId, ev)
           switch (ev.type) {
             case 'turn_start':
               accepted = true
-              setMessages(prev => [...prev, ev.userMessage])
-              break
-            case 'reasoning_delta':
-              setStreamingReasoning(prev => prev + ev.delta)
-              break
-            case 'text_delta':
-              setStreamingText(prev => prev + ev.delta)
-              break
-            case 'tool_call_start':
-              setActiveToolCalls(prev => [...prev, { callId: ev.callId, name: ev.name }])
-              break
-            case 'tool_progress':
-              setActiveToolCalls(prev =>
-                prev.map(tc => (tc.callId === ev.callId ? { ...tc, progress: ev.progress } : tc)),
-              )
-              break
-            case 'tool_call_end':
-              setActiveToolCalls(prev => prev.filter(tc => tc.callId !== ev.callId))
+              if (isVisible) setMessages(prev => [...prev, ev.userMessage])
               break
             case 'run_registered':
-              setRunsByPromptId(prev => {
-                const next = new Map(prev)
-                next.set(ev.run.promptId, ev.run)
-                return next
-              })
+              if (isVisible) {
+                setRunsByPromptId(prev => {
+                  const next = new Map(prev)
+                  next.set(ev.run.promptId, ev.run)
+                  return next
+                })
+              }
               break
             case 'message_committed':
-              setMessages(prev => [...prev, ev.message])
-              if (ev.message.role === 'assistant') {
-                setStreamingText('')
-                setStreamingReasoning('')
-              }
+              if (isVisible) setMessages(prev => [...prev, ev.message])
               break
             case 'conversation_updated':
               if (ev.title) {
@@ -284,9 +257,9 @@ export function App() {
               }
               break
             case 'turn_error':
-              setErrorBanner(ev.message)
+              if (isVisible) setErrorBanner(ev.message)
               break
-            case 'turn_end':
+            default:
               break
           }
         },
@@ -296,17 +269,13 @@ export function App() {
     } catch (err) {
       if (!ac.signal.aborted) {
         keepPartialOutput = true
-        setErrorBanner(err instanceof Error ? err.message : String(err))
+        if (activeIdRef.current === targetId) {
+          setErrorBanner(err instanceof Error ? err.message : String(err))
+        }
       }
       return accepted
     } finally {
-      abortRef.current = null
-      setIsStreaming(false)
-      if (!keepPartialOutput) {
-        setStreamingText('')
-        setStreamingReasoning('')
-      }
-      setActiveToolCalls([])
+      streams.finishStream(targetId, keepPartialOutput)
       void api.getWorkbenchStatus().then(setWorkbench).catch(() => {})
     }
   }
@@ -343,7 +312,7 @@ export function App() {
       <Sidebar
         conversations={conversations}
         activeId={activeId}
-        disabled={isStreaming}
+        streamingIds={streams.streamingIds}
         onSelect={handleSelectConversation}
         onCreate={() => void createConversation(false)}
         onDelete={id => void deleteConversation(id)}
@@ -403,16 +372,16 @@ export function App() {
         <ChatTimeline
           messages={messages}
           runsByPromptId={runsByPromptId}
-          streamingText={streamingText}
-          streamingReasoning={streamingReasoning}
-          activeToolCalls={activeToolCalls}
-          isStreaming={isStreaming}
+          streamingText={streams.streamingText}
+          streamingReasoning={streams.streamingReasoning}
+          activeToolCalls={streams.activeToolCalls}
+          isStreaming={streams.isStreaming}
           disabled={isBusy}
           onOpenLightbox={(artifact, run) => setLightbox({ artifact, run })}
           onRerun={handleRerun}
           onStarToggle={(pid, s) => void handleStarToggle(pid, s)}
           onSuggestionClick={text => {
-            if (isBusyRef.current) return
+            if (isBusy) return
             void sendMessage(text, [])
           }}
         />
@@ -420,16 +389,16 @@ export function App() {
         <Composer
           ref={composerRef}
           disabled={isBusy}
-          isStreaming={isStreaming}
+          isStreaming={streams.isStreaming}
           model={model}
           models={models}
           onModelSelect={(nextModel, nextProvider) => {
-            if (isBusyRef.current) return
+            if (isBusy) return
             setModel(nextModel)
             if (nextProvider) setProvider(nextProvider)
           }}
           onSend={(text, attachments) => sendMessage(text, attachments)}
-          onStop={() => abortRef.current?.abort()}
+          onStop={() => streams.abortStream(activeId)}
         />
       </main>
 

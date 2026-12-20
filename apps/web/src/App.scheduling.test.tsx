@@ -1,9 +1,10 @@
 import '@testing-library/jest-dom/vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ConversationDto, MessageDto, PublicSettings } from '@atelier/shared'
+import type { AtelierSseEvent, ConversationDto, MessageDto, PublicSettings } from '@atelier/shared'
 import { App } from './App.js'
 import { api } from './api/client.js'
+import * as sseModule from './api/sse.js'
 
 const SETTINGS: PublicSettings = {
   defaultProvider: 'deepseek',
@@ -108,5 +109,63 @@ describe('App scheduling and stale conversation guards', () => {
       expect(screen.getByText('来自会话 B 的消息')).toBeInTheDocument()
       expect(screen.queryByText('迟到的会话 A 消息')).not.toBeInTheDocument()
     })
+  })
+
+  it('isolates streaming output per conversation and allows switching between A and B during streaming', async () => {
+    vi.spyOn(api, 'listConversations').mockResolvedValue({ conversations: [CONV_A, CONV_B] })
+    vi.spyOn(api, 'getConversation').mockImplementation(async (id: string) => {
+      if (id === 'conv-a') {
+        return { conversation: CONV_A, messages: [makeMsg('m-a0', 'conv-a', 'A 历史消息')], runs: [] }
+      }
+      return { conversation: CONV_B, messages: [makeMsg('m-b0', 'conv-b', 'B 历史消息')], runs: [] }
+    })
+
+    let emitA!: (ev: AtelierSseEvent) => void
+    let finishStreamA!: () => void
+    vi.spyOn(sseModule, 'streamChatTurn').mockImplementation((_cid, _input, onEvent) => {
+      emitA = onEvent
+      return new Promise<void>(resolve => {
+        finishStreamA = resolve
+      })
+    })
+
+    render(<App />)
+    await screen.findByText('A 历史消息')
+
+    // Start streaming in conversation A
+    const textarea = screen.getByPlaceholderText(/描述你想创作的内容/)
+    fireEvent.change(textarea, { target: { value: '帮 A 画一张图' } })
+    fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: false })
+
+    await waitFor(() => {
+      expect(emitA).toBeDefined()
+    })
+
+    emitA({
+      type: 'turn_start',
+      conversationId: 'conv-a',
+      userMessage: makeMsg('m-a1', 'conv-a', '帮 A 画一张图'),
+      assistantMessageId: 'asst-a1',
+    })
+    emitA({ type: 'text_delta', messageId: 'asst-a1', delta: '会话 A 实时流式内容' })
+    await screen.findByText('会话 A 实时流式内容')
+
+    // Switch to conversation B while A is still streaming
+    fireEvent.click(screen.getByText('会话 B'))
+    await screen.findByText('B 历史消息')
+
+    // Emit more deltas for A while viewing B — must NOT leak into B
+    emitA({ type: 'text_delta', messageId: 'asst-a1', delta: '（后台追加）' })
+    await waitFor(() => {
+      expect(screen.queryByText(/会话 A 实时流式内容/)).not.toBeInTheDocument()
+      expect(screen.getByText('B 历史消息')).toBeInTheDocument()
+    })
+
+    // Switch back to A — live accumulated streaming text is still visible!
+    fireEvent.click(screen.getByText('会话 A'))
+    await screen.findByText('会话 A 实时流式内容（后台追加）')
+
+    emitA({ type: 'turn_end', conversationId: 'conv-a' })
+    finishStreamA()
   })
 })

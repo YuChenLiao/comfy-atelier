@@ -2,6 +2,7 @@ import { BadRequestException, Inject, Injectable, Logger } from '@nestjs/common'
 import type { OnModuleDestroy, OnModuleInit } from '@nestjs/common'
 import { eq, inArray } from 'drizzle-orm'
 import { markInterrupted, stopWatcher } from 'agent-comfyui-workbench-core'
+import type { RunRegistryEvent } from 'agent-comfyui-workbench-core'
 import type { GenerationRunDto, RunArtifact, RunState, RunStatusDto } from '@atelier/shared'
 import { DRIZZLE } from '../database/database.module.js'
 import type { AtelierDb } from '../database/database.module.js'
@@ -74,7 +75,9 @@ function errorEqual(
 export class RunSyncService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger('RunSyncService')
   private timer: ReturnType<typeof setInterval> | undefined
+  private unsubscribe: (() => void) | undefined
   private syncing = false
+  private readonly pendingByPromptId = new Map<string, Promise<void>>()
 
   constructor(
     @Inject(DRIZZLE) private readonly db: AtelierDb,
@@ -83,19 +86,59 @@ export class RunSyncService implements OnModuleInit, OnModuleDestroy {
 
   async onModuleInit(): Promise<void> {
     await this.reconcileOnStartup()
+    const registry = this.workbench.runtime.runs
+    const hasSubscribe = typeof registry?.subscribe === 'function'
+    if (hasSubscribe) {
+      this.unsubscribe = registry.subscribe(event => {
+        this.handleRegistryEvent(event)
+      })
+    }
+    const intervalMs = hasSubscribe ? 30_000 : 1000
     this.timer = setInterval(() => {
       void this.syncOnce().catch(err => {
         this.logger.warn(`RunSyncService syncOnce failed: ${err instanceof Error ? err.message : String(err)}`)
       })
-    }, 1000)
+    }, intervalMs)
     this.timer.unref?.()
   }
 
   onModuleDestroy(): void {
+    if (this.unsubscribe !== undefined) {
+      this.unsubscribe()
+      this.unsubscribe = undefined
+    }
     if (this.timer !== undefined) {
       clearInterval(this.timer)
       this.timer = undefined
     }
+  }
+
+  private handleRegistryEvent(event: RunRegistryEvent): void {
+    if (event.kind !== 'submit' && event.kind !== 'update') return
+    const { promptId, record } = event
+    const prev = this.pendingByPromptId.get(promptId) ?? Promise.resolve()
+    const next = prev
+      .then(async () => {
+        await this.syncPromptFromMem(promptId, record as unknown as MemRunLike)
+      })
+      .catch(err => {
+        this.logger.warn(`RunSyncService event sync failed (${promptId}): ${err instanceof Error ? err.message : String(err)}`)
+      })
+      .finally(() => {
+        if (this.pendingByPromptId.get(promptId) === next) {
+          this.pendingByPromptId.delete(promptId)
+        }
+      })
+    this.pendingByPromptId.set(promptId, next)
+  }
+
+  async syncPromptFromMem(promptId: string, mem: MemRunLike): Promise<boolean> {
+    const [row] = await this.db
+      .select()
+      .from(generationRuns)
+      .where(eq(generationRuns.promptId, promptId))
+    if (!row) return false
+    return this.applyMemToRow(row, mem)
   }
 
   private async applyMemToRow(

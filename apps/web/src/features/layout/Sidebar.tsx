@@ -4,6 +4,7 @@ import type { ConversationDto } from '@atelier/shared'
 interface SidebarProps {
   conversations: ConversationDto[]
   activeId: string | null
+  streamingIds?: ReadonlySet<string>
   disabled?: boolean
   onSelect: (id: string) => void
   onCreate: () => void
@@ -14,6 +15,7 @@ interface SidebarProps {
 export function Sidebar({
   conversations,
   activeId,
+  streamingIds,
   disabled,
   onSelect,
   onCreate,
@@ -53,6 +55,7 @@ export function Sidebar({
           <ul className="space-y-0.5">
             {conversations.map(conv => {
               const active = conv.id === activeId
+              const isConvStreaming = streamingIds?.has(conv.id) ?? false
               return (
                 <li key={conv.id} className="group relative">
                   <button
@@ -71,13 +74,20 @@ export function Sidebar({
                       }`}
                     />
                     <span className="truncate">{conv.title}</span>
+                    {isConvStreaming && (
+                      <span
+                        title="正在回复中"
+                        className="ml-auto h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-[var(--at-accent)]"
+                      />
+                    )}
                   </button>
                   <button
                     type="button"
-                    title="删除对话"
-                    disabled={disabled}
+                    title={isConvStreaming ? '当前会话正在回复中，暂不可删除' : '删除对话'}
+                    disabled={disabled || isConvStreaming}
                     onClick={e => {
                       e.stopPropagation()
+                      if (isConvStreaming) return
                       onDelete(conv.id)
                     }}
                     className="absolute right-1.5 top-1/2 hidden -translate-y-1/2 rounded p-1 text-[var(--at-ink-muted)] transition hover:bg-[var(--at-hover)] hover:text-rose-500 disabled:cursor-not-allowed disabled:opacity-40 group-hover:flex"

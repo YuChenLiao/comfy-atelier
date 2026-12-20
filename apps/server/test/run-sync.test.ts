@@ -3,6 +3,7 @@ import { after, before, test } from 'node:test'
 import { PGlite } from '@electric-sql/pglite'
 import { drizzle } from 'drizzle-orm/pglite'
 import { eq } from 'drizzle-orm'
+import { RunRegistry } from 'agent-comfyui-workbench-core'
 import type { ToolSpec } from 'agent-comfyui-workbench-core'
 import * as schema from '../src/database/schema.js'
 import type { AtelierDb } from '../src/database/database.module.js'
@@ -322,4 +323,56 @@ test('rerunFromRun invokes comfyui_rerun deterministically with zero LLM calls a
   const [dbRow] = await db.select().from(schema.generationRuns).where(eq(schema.generationRuns.promptId, 'rerun-child-1'))
   assert.equal(dbRow?.conversationId, convId)
   assert.equal(dbRow?.toolCallId, 'rerun:rerun-src-1')
+})
+
+test('RunSyncService subscribes to @cwb/core RunRegistry events and converges DB immediately without timer ticks', async () => {
+  const registry = new RunRegistry()
+  registry.submit('evt-run-1', 'wf-evt')
+  await db.insert(schema.generationRuns).values({
+    promptId: 'evt-run-1',
+    conversationId: convId,
+    workflowId: 'wf-evt',
+    state: 'queued',
+    artifacts: [],
+  })
+
+  const wb = Object.create(WorkbenchService.prototype) as WorkbenchService
+  Object.defineProperty(wb, 'db', { value: db, writable: true })
+  Object.defineProperty(wb, 'outputDir', { get: () => '/atelier/output' })
+  Object.defineProperty(wb, 'runtime', {
+    value: {
+      runs: registry,
+      driver: {
+        runs: {
+          get: (id: string) => registry.get(id),
+          preview: (id: string) => registry.preview(id),
+        },
+      },
+    },
+    writable: true,
+  })
+
+  const sync = new RunSyncService(db, wb)
+  await sync.onModuleInit()
+  try {
+    registry.update('evt-run-1', {
+      state: 'done',
+      finishedAt: 1700000099000,
+      artifacts: [{ path: '/atelier/output/evt.png', bytes: 1024, width: 512, height: 512 }],
+    })
+
+    // Allow microtask / async DB write triggered by synchronous subscribe event to flush
+    for (let i = 0; i < 20; i += 1) {
+      const [row] = await db.select().from(schema.generationRuns).where(eq(schema.generationRuns.promptId, 'evt-run-1'))
+      if (row?.state === 'done') break
+      await new Promise(resolve => setTimeout(resolve, 10))
+    }
+
+    const [row] = await db.select().from(schema.generationRuns).where(eq(schema.generationRuns.promptId, 'evt-run-1'))
+    assert.equal(row?.state, 'done')
+    assert.equal(row?.artifacts[0]?.path, '/atelier/output/evt.png')
+    assert.equal(row?.finishedAt?.getTime(), 1700000099000)
+  } finally {
+    sync.onModuleDestroy()
+  }
 })
