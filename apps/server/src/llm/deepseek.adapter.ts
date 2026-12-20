@@ -34,6 +34,15 @@ export function buildDeepSeekMessages(systemPrompt: string, history: MessageDto[
             `[引用资产 assetId=${p.assetId} | 文件=${p.name} | 路径=${p.path}${wf}${dims}${seed}${summary}]`
             + `（如需完整正/负提示词与全部参数，请调用 atelier_inspect_asset(assetId="${p.assetId}")）`,
           )
+        } else if (p.type === 'material_ref') {
+          const role = p.role ? ` | 角色=${p.role}` : ''
+          const slot = p.slot ? ` | 槽位=${p.slot}` : ''
+          const kind = p.kind === 'collection' ? ' | 类型=组合卡' : ''
+          const summary = p.promptSummary ? ` | 摘要="${p.promptSummary}"` : ''
+          imgRefs.push(
+            `[引用素材 ref=${p.ref} | 名称="${p.name}"${kind}${role}${slot}${summary}]`
+            + `（如需完整提示词、设计要点、组合卡成员或将参考图落盘给图槽，请调用 atelier_inspect_material(ref="${p.ref}", kind="${p.kind}"${p.slot ? `, slot="${p.slot}"` : ''})）`,
+          )
         }
       }
       const nextContent = [...texts, ...imgRefs].join('\n').trim() || ''

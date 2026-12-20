@@ -106,6 +106,39 @@ CREATE INDEX IF NOT EXISTS idx_assets_workflow
   ON assets (workflow_id) WHERE trashed_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_assets_prompt_id
   ON assets (prompt_id);
+
+CREATE TABLE IF NOT EXISTS material_entries (
+  id text PRIMARY KEY,
+  role text NOT NULL DEFAULT 'character',
+  name text NOT NULL,
+  en text,
+  subtitle text,
+  description text,
+  taxonomy jsonb NOT NULL DEFAULT '["默认分类"]'::jsonb,
+  tags jsonb NOT NULL DEFAULT '[]'::jsonb,
+  prompt text,
+  negative_prompt text,
+  adult boolean NOT NULL DEFAULT false,
+  media jsonb NOT NULL DEFAULT '[]'::jsonb,
+  extra jsonb NOT NULL DEFAULT '{}'::jsonb,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_material_entries_role_created
+  ON material_entries (role, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS material_collections (
+  id text PRIMARY KEY,
+  name text NOT NULL,
+  description text,
+  palette text,
+  refs jsonb NOT NULL DEFAULT '[]'::jsonb,
+  prompt text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_material_collections_created
+  ON material_collections (created_at DESC);
 `
 
 function resolveRepoRoot(): string {

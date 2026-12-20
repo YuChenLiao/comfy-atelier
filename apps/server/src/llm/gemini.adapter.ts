@@ -5,7 +5,10 @@ import type { Content, Part } from '@google/genai'
 import type { MessageDto, ModelInfo } from '@atelier/shared'
 import type { LlmAdapter, LlmStreamChunk, LlmTurnInput } from './llm.types.js'
 
-export function buildGeminiContents(history: MessageDto[]): Content[] {
+export function buildGeminiContents(
+  history: MessageDto[],
+  resolvedMaterialImages?: ReadonlyMap<string, { mimeType: string; data: string }>,
+): Content[] {
   const contents: Content[] = []
 
   const pushUserParts = (parts: Part[]): void => {
@@ -52,6 +55,20 @@ export function buildGeminiContents(history: MessageDto[]): Content[] {
             } catch {
               // 读图失败仍保留文本引用摘要
             }
+          }
+        } else if (p.type === 'material_ref') {
+          const role = p.role ? ` | 角色=${p.role}` : ''
+          const slot = p.slot ? ` | 槽位=${p.slot}` : ''
+          const kind = p.kind === 'collection' ? ' | 类型=组合卡' : ''
+          const summary = p.promptSummary ? ` | 摘要="${p.promptSummary}"` : ''
+          parts.push({
+            text:
+              `[引用素材 ref=${p.ref} | 名称="${p.name}"${kind}${role}${slot}${summary}]`
+              + `（如需完整提示词、设计要点、组合卡成员或将参考图落盘给图槽，请调用 atelier_inspect_material(ref="${p.ref}", kind="${p.kind}"${p.slot ? `, slot="${p.slot}"` : ''})）`,
+          })
+          const inline = resolvedMaterialImages?.get(`${p.ref}#${p.slot ?? ''}`)
+          if (inline) {
+            parts.push({ inlineData: { mimeType: inline.mimeType, data: inline.data } })
           }
         } else if (p.type === 'image') {
           parts.push({ text: `[用户参考图本地路径: ${p.path}${p.name ? ` (${p.name})` : ''}]` })
@@ -183,7 +200,7 @@ export class GeminiAdapter implements LlmAdapter {
       apiKey: input.apiKey,
       ...(customBase ? { httpOptions: { baseUrl: customBase } } : {}),
     })
-    const contents = buildGeminiContents(input.history)
+    const contents = buildGeminiContents(input.history, input.resolvedMaterialImages)
 
     const config: Record<string, unknown> = {
       systemInstruction: input.systemPrompt,

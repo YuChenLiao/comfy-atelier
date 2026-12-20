@@ -14,7 +14,7 @@ import type {
 } from '@atelier/shared'
 import { api } from '../../api/client.js'
 import { streamChatTurn } from '../../api/sse.js'
-import type { AttachedMedia } from './Composer.js'
+import type { AttachedMedia, MaterialRefPayload } from './Composer.js'
 import { useConversationEvents } from './useConversationEvents.js'
 import { useConversationStreams } from './useConversationStreams.js'
 
@@ -202,6 +202,7 @@ export function useChatSession() {
     text: string,
     images: AttachedMedia[],
     assetIds?: string[],
+    materialRefs?: MaterialRefPayload[],
   ): Promise<boolean> => {
     if (isLoadingRef.current) return false
     const currentActiveId = activeIdRef.current
@@ -234,6 +235,7 @@ export function useChatSession() {
           text,
           images: images.map(image => ({ uploadId: image.uploadId })),
           ...(assetIds && assetIds.length > 0 ? { assetIds } : {}),
+          ...(materialRefs && materialRefs.length > 0 ? { materialRefs } : {}),
           provider,
           model,
           toolset,

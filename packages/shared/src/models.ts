@@ -181,3 +181,138 @@ export interface AssetInspectResult {
   loras?: string[]
   hasWorkflowJson?: boolean
 }
+
+export type MaterialRole =
+  | 'character'
+  | 'pose'
+  | 'costume'
+  | 'style'
+  | 'detail'
+  | 'scene'
+  | 'prompt'
+  | 'other'
+
+export type MaterialCropDto =
+  | {
+    kind: 'rect'
+    x: number
+    y: number
+    w: number
+    h: number
+    sheetW: number
+    sheetH: number
+  }
+  | {
+    kind: 'grid'
+    col: number
+    row: number
+    cols: number
+    rows: number
+  }
+
+export interface MaterialMediaDto {
+  slot: string
+  label: string
+  thumb: string
+  full: string
+  aspect?: number
+  crop?: MaterialCropDto
+}
+
+export interface MaterialHitDto {
+  id: string
+  packId: string
+  packName: string
+  ref: string
+  role: MaterialRole
+  name: string
+  en?: string
+  subtitle?: string
+  description?: string
+  taxonomy: string[]
+  tags: string[]
+  prompt?: string
+  negativePrompt?: string
+  adult?: boolean
+  media: MaterialMediaDto[]
+  extra?: Record<string, unknown>
+}
+
+export interface MaterialCollectionHitDto {
+  id: string
+  packId: string
+  packName: string
+  ref: string
+  name: string
+  description?: string
+  palette?: string
+  refs: string[]
+  prompt?: string
+}
+
+export interface MaterialTaxonomyFacetDto {
+  name: string
+  count: number
+  children?: Record<string, number>
+}
+
+export interface MaterialPackManifestDto {
+  id: string
+  name: string
+  version: string
+  kind: 'remote' | 'local'
+  writable: boolean
+  defaultRole: MaterialRole
+  license?: string
+  attribution?: string
+  source?: string
+  origin?: string
+  count: number
+  adultCount: number
+  safeCount: number
+  collectionCount: number
+  roles: Record<string, number>
+  facets: MaterialTaxonomyFacetDto[]
+}
+
+export interface MaterialSearchResponse {
+  items: MaterialHitDto[]
+  total: number
+  countsByPack?: Record<string, number>
+  usedQuery?: string
+  fellBack?: boolean
+}
+
+export interface MaterialImportResult {
+  added: number
+  skipped: number
+  renamed: number
+  collectionsAdded: number
+}
+
+export interface MaterialInspectResult {
+  ok: true
+  kind: 'entry' | 'collection'
+  ref: string
+  packId: string
+  packName: string
+  name: string
+  role?: MaterialRole
+  en?: string
+  subtitle?: string
+  description?: string
+  designTip?: string
+  taxonomy?: string[]
+  tags?: string[]
+  prompt?: string
+  negativePrompt?: string
+  palette?: string
+  slots?: Array<{ slot: string; label: string; isSpriteSheet?: boolean }>
+  members?: Array<{ ref: string; name: string; role?: MaterialRole; prompt?: string }>
+  materialized?: boolean
+  localPath?: string
+  mediaType?: string
+  isSpriteSheet?: boolean
+  note?: string
+  untrustedNotice: string
+}

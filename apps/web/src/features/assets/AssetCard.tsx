@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import {
+  BookmarkPlus,
   Check,
   Copy,
   Download,
@@ -28,6 +29,7 @@ interface AssetCardProps {
   onToggleFavorite: (asset: AssetItemDto) => void
   onAddToChat: (asset: AssetItemDto) => void
   onTrash: (asset: AssetItemDto) => void
+  onSaveAsMaterial?: (asset: AssetItemDto) => void
   onNotify?: (message: string) => void
 }
 
@@ -64,6 +66,7 @@ export function AssetCard({
   onToggleFavorite,
   onAddToChat,
   onTrash,
+  onSaveAsMaterial,
   onNotify,
 }: AssetCardProps) {
   const [menuOpen, setMenuOpen] = useState(false)
@@ -269,7 +272,22 @@ export function AssetCard({
             </button>
 
             {menuOpen && (
-              <div className="absolute bottom-full right-0 z-30 mb-1 w-36 overflow-hidden rounded-lg border border-[var(--at-border-strong)] bg-[var(--at-surface)] py-1 text-xs shadow-xl">
+              <div className="absolute bottom-full right-0 z-30 mb-1 w-40 overflow-hidden rounded-lg border border-[var(--at-border-strong)] bg-[var(--at-surface)] py-1 text-xs shadow-xl">
+                {onSaveAsMaterial && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false)
+                      onSaveAsMaterial(asset)
+                    }}
+                    className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-[var(--at-ink)] hover:bg-[var(--at-hover)]"
+                  >
+                    <BookmarkPlus className="h-3.5 w-3.5 text-[var(--at-ink-muted)]" />
+                    <span className="truncate">
+                      存为个人素材{asset.kind !== 'image' ? ' (仅提示词)' : ''}
+                    </span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={handleCopyPrompt}

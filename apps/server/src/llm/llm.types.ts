@@ -38,6 +38,8 @@ export interface LlmTurnInput {
   signal: AbortSignal
   apiKey: string
   baseUrl?: string
+  /** Ephemeral in-memory base64 images for authorized personal MaterialRefParts (key: `${ref}#${slot ?? ''}`). */
+  resolvedMaterialImages?: ReadonlyMap<string, { mimeType: string; data: string }>
 }
 
 export interface LlmAdapter {

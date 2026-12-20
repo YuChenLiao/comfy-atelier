@@ -4,10 +4,8 @@ import type { OnModuleInit } from '@nestjs/common'
 import { asc, eq } from 'drizzle-orm'
 import type { ToolSpec } from 'agent-comfyui-workbench-core'
 import type {
-  AssetRefPart,
   AtelierSseEvent,
   ChatRequestInput,
-  ImageRefPart,
   LlmProviderId,
   MessagePart,
   ToolsetMode,
@@ -19,6 +17,7 @@ import { conversations, messages } from '../database/schema.js'
 import { ConversationEventBus } from '../events/conversation-event-bus.service.js'
 import { LlmRouterService } from '../llm/llm-router.service.js'
 import type { LlmToolDef } from '../llm/llm.types.js'
+import { MaterialsService } from '../materials/materials.service.js'
 import { SettingsService } from '../settings/settings.service.js'
 import { RunSyncService } from '../workbench/run-sync.service.js'
 import { WorkbenchService } from '../workbench/workbench.service.js'
@@ -31,12 +30,13 @@ import {
   stampTurnId,
   toMessageDto,
 } from './agent-prompts.js'
-import { createAtelierNativeTools } from './atelier-tools.js'
+import { createAtelierNativeTools, wrapCoreMaterialTool } from './atelier-tools.js'
 import { ConversationTurnLock } from './conversation-turn-lock.service.js'
 import { FollowupQueueService } from './followup-queue.service.js'
 import { createTurnToolSession } from './tool-loader.js'
 import { executeToolBatchStep } from './tool-step-runner.js'
 import type { PendingToolCall } from './tool-step-runner.js'
+import { prepareHistoryMaterialRefs, resolveTurnInputParts } from './turn-input-resolver.js'
 
 const MAX_TOOL_STEPS = 10
 const REACTIVE_MAX_TOOL_STEPS = 2
@@ -61,10 +61,21 @@ export class AgentLoopService implements OnModuleInit {
     @Optional() @Inject(RunSyncService) private readonly runSync?: RunSyncService,
     @Optional() @Inject(FollowupQueueService) private readonly followupQueue?: FollowupQueueService,
     @Optional() @Inject(AssetsService) private readonly assets?: AssetsService,
+    @Optional() @Inject(MaterialsService) private readonly materials?: MaterialsService,
   ) {}
 
-  private getAllTools(): ToolSpec[] {
-    return [...this.workbench.getTools('full'), ...createAtelierNativeTools(this.assets)]
+  private getAllTools(allowMaterialize = true): ToolSpec[] {
+    const coreTools = this.workbench
+      .getTools('full')
+      .map(t => wrapCoreMaterialTool(t, this.materials, this.workbench))
+    return [
+      ...coreTools,
+      ...createAtelierNativeTools({
+        ...(this.assets ? { assets: this.assets } : {}),
+        ...(this.materials ? { materials: this.materials } : {}),
+        allowMaterialize,
+      }),
+    ]
   }
 
   onModuleInit(): void {
@@ -125,49 +136,15 @@ export class AgentLoopService implements OnModuleInit {
       const model: string = input.model?.trim() || conv.model || cfg.defaultModel
       const toolset: ToolsetMode = input.toolset ?? conv.toolset ?? cfg.defaultToolset
 
-      const resolvedImages: ImageRefPart[] = []
-      if (input.images !== undefined) {
-        if (!Array.isArray(input.images)) {
-          send({ type: 'turn_error', message: '参考图参数格式无效，请重新上传。', code: 'invalid_upload' })
-          emitTerminal()
-          return
-        }
-        for (const image of input.images) {
-          const uploadId = image && typeof image === 'object' ? (image as { uploadId?: unknown }).uploadId : undefined
-          const upload = typeof uploadId === 'string' ? this.workbench.resolveUpload(uploadId) : undefined
-          if (!upload) {
-            send({ type: 'turn_error', message: '参考图上传凭证无效或已过期，请重新上传。', code: 'invalid_upload' })
-            emitTerminal()
-            return
-          }
-          resolvedImages.push({ type: 'image', path: upload.path, name: upload.name, mime: upload.mime })
-        }
-      }
-
-      const resolvedAssets: AssetRefPart[] = []
-      if (input.assetIds && input.assetIds.length > 0) {
-        if (!this.assets) {
-          send({ type: 'turn_error', message: '当前服务未启用资产库模块，无法解析资产引用。', code: 'invalid_asset_reference' })
-          emitTerminal()
-          return
-        }
-        try {
-          const items = await this.assets.resolveActiveByIds(input.assetIds)
-          for (const item of items) {
-            const summary = item.positivePrompt.replace(/\s+/g, ' ').trim()
-            resolvedAssets.push({
-              type: 'asset_ref', assetId: item.id, path: item.filePath, name: item.fileName,
-              mime: item.mime, kind: item.kind, width: item.width, height: item.height,
-              ...(item.workflowId ? { workflowId: item.workflowId } : {}),
-              ...(item.seed ? { seed: item.seed } : {}),
-              ...(summary ? { promptSummary: summary.slice(0, 80) } : {}),
-            })
-          }
-        } catch (err) {
-          send({ type: 'turn_error', message: err instanceof Error ? err.message : '引用的资产无效或不可访问', code: 'invalid_asset_reference' })
-          emitTerminal()
-          return
-        }
+      const resolvedInput = await resolveTurnInputParts(input, {
+        workbench: this.workbench,
+        ...(this.assets ? { assets: this.assets } : {}),
+        ...(this.materials ? { materials: this.materials } : {}),
+      })
+      if (!resolvedInput.ok) {
+        send({ type: 'turn_error', message: resolvedInput.message, code: resolvedInput.code })
+        emitTerminal()
+        return
       }
 
       const shouldAutoTitle = conv.title === '新画室对话' && input.text.trim() !== ''
@@ -180,13 +157,9 @@ export class AgentLoopService implements OnModuleInit {
         send({ type: 'conversation_updated', conversationId, title: nextTitle })
       }
 
-      const userParts: MessagePart[] = []
-      if (input.text.trim() !== '') userParts.push({ type: 'text', text: input.text.trim() })
-      for (const image of resolvedImages) userParts.push(image)
-      for (const assetRef of resolvedAssets) userParts.push(assetRef)
       const [userRow] = await this.db
         .insert(messages)
-        .values({ conversationId, role: 'user', parts: userParts })
+        .values({ conversationId, role: 'user', parts: resolvedInput.parts })
         .returning()
       const userMessage = toMessageDto(userRow!)
 
@@ -296,7 +269,7 @@ export class AgentLoopService implements OnModuleInit {
         assistantMessageId: placeholderAssistantId,
       })
 
-      const readOnlyTools = this.getAllTools().filter(t => REACTIVE_ALLOWED_TOOLS.has(t.name))
+      const readOnlyTools = this.getAllTools(false).filter(t => REACTIVE_ALLOWED_TOOLS.has(t.name))
       const readOnlyByName = new Map(readOnlyTools.map(t => [t.name, t]))
       const readOnlyDefs: LlmToolDef[] = readOnlyTools.map(t => ({
         name: t.name,
@@ -356,10 +329,11 @@ export class AgentLoopService implements OnModuleInit {
       .from(messages)
       .where(eq(messages.conversationId, conversationId))
       .orderBy(asc(messages.seq))
-    const history = sanitizeHistoryMedia(
+    const mediaSafeHistory = sanitizeHistoryMedia(
       historyRows.map(toMessageDto),
       filePath => this.workbench.isAuthorizedPath(filePath),
     )
+    const { history, resolvedMaterialImages } = prepareHistoryMaterialRefs(mediaSafeHistory, this.materials)
 
     for (let step = 0; step < maxSteps; step += 1) {
       if (signal.aborted) break
@@ -376,6 +350,7 @@ export class AgentLoopService implements OnModuleInit {
         history,
         tools: toolResolver.getActiveToolDefs(),
         signal,
+        ...(resolvedMaterialImages.size > 0 ? { resolvedMaterialImages } : {}),
       })) {
         if (signal.aborted) break
         if (chunk.type === 'reasoning_delta') {

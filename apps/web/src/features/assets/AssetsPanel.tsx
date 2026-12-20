@@ -14,6 +14,7 @@ interface AssetsPanelProps {
   onOpenLightbox: (asset: AssetItemDto) => void
   onRerunAsset: (asset: AssetItemDto) => void
   onAddToChat: (asset: AssetItemDto) => void
+  onSaveAsMaterial?: (asset: AssetItemDto) => void
 }
 
 const PAGE_SIZE = 40
@@ -26,6 +27,7 @@ export function AssetsPanel({
   onOpenLightbox,
   onRerunAsset,
   onAddToChat,
+  onSaveAsMaterial,
 }: AssetsPanelProps) {
   const [items, setItems] = useState<AssetItemDto[]>([])
   const [total, setTotal] = useState(0)
@@ -225,6 +227,7 @@ export function AssetsPanel({
               onToggleFavorite={asset => void handleToggleFavorite(asset)}
               onAddToChat={onAddToChat}
               onTrash={asset => void handleTrashOne(asset)}
+              onSaveAsMaterial={onSaveAsMaterial}
               onNotify={showToast}
             />
 

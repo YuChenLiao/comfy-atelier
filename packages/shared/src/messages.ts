@@ -1,4 +1,4 @@
-import type { AssetKind, LlmProviderId, ToolsetMode } from './models.js'
+import type { AssetKind, LlmProviderId, MaterialCropDto, MaterialRole, ToolsetMode } from './models.js'
 
 export type MessageRole = 'system' | 'user' | 'assistant' | 'tool'
 
@@ -58,6 +58,23 @@ export interface AssetRefPart {
   promptSummary?: string
 }
 
+export interface MaterialRefPart {
+  type: 'material_ref'
+  /** Standard '<packId>:<id>' aligned with @cwb/core */
+  ref: string
+  kind: 'entry' | 'collection'
+  packId: string
+  packName: string
+  name: string
+  role?: MaterialRole
+  slot?: string
+  slotLabel?: string
+  hasImage: boolean
+  imageFile?: string
+  crop?: MaterialCropDto
+  promptSummary?: string
+}
+
 export type MessagePart =
   | TextPart
   | ReasoningPart
@@ -66,6 +83,7 @@ export type MessagePart =
   | ToolResultPart
   | NoticePart
   | AssetRefPart
+  | MaterialRefPart
 
 export interface ConversationDto {
   id: string
@@ -111,6 +129,8 @@ export interface ChatRequestInput {
   images?: Array<{ uploadId: string }>
   /** Server-issued asset UUIDs attached via "Add to chat"; never filesystem paths. */
   assetIds?: string[]
+  /** Material references ('<packId>:<id>') attached via "Add to chat"; never filesystem paths. */
+  materialRefs?: Array<{ ref: string; kind?: 'entry' | 'collection'; slot?: string }>
   provider?: LlmProviderId
   model?: string
   toolset?: ToolsetMode

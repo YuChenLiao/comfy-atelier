@@ -8,7 +8,7 @@ import {
   timestamp,
   uuid,
 } from 'drizzle-orm/pg-core'
-import type { AssetKind, LlmProviderId, MessagePart, MessageRole, RunArtifact, RunState, ToolsetMode } from '@atelier/shared'
+import type { AssetKind, LlmProviderId, MaterialMediaDto, MaterialRole, MessagePart, MessageRole, RunArtifact, RunState, ToolsetMode } from '@atelier/shared'
 
 export const conversations = pgTable('conversations', {
   id: uuid('id').defaultRandom().primaryKey(),
@@ -81,4 +81,33 @@ export const assets = pgTable('assets', {
   favorite: boolean('favorite').notNull().default(false),
   trashedAt: timestamp('trashed_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+})
+
+export const materialEntries = pgTable('material_entries', {
+  id: text('id').primaryKey(),
+  role: text('role').$type<MaterialRole>().notNull().default('character'),
+  name: text('name').notNull(),
+  en: text('en'),
+  subtitle: text('subtitle'),
+  description: text('description'),
+  taxonomy: jsonb('taxonomy').$type<string[]>().notNull().default(['默认分类']),
+  tags: jsonb('tags').$type<string[]>().notNull().default([]),
+  prompt: text('prompt'),
+  negativePrompt: text('negative_prompt'),
+  adult: boolean('adult').notNull().default(false),
+  media: jsonb('media').$type<MaterialMediaDto[]>().notNull().default([]),
+  extra: jsonb('extra').$type<Record<string, unknown>>().notNull().default({}),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+})
+
+export const materialCollections = pgTable('material_collections', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  description: text('description'),
+  palette: text('palette'),
+  refs: jsonb('refs').$type<string[]>().notNull().default([]),
+  prompt: text('prompt'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 })

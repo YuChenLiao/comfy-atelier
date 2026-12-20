@@ -1,12 +1,28 @@
 import { useEffect, useRef, useState } from 'react'
 import { Upload } from 'lucide-react'
-import type { AssetItemDto, AssetRefPart, RunArtifact, RunStatusDto } from '@atelier/shared'
+import type {
+  AssetItemDto,
+  AssetRefPart,
+  MaterialCollectionHitDto,
+  MaterialHitDto,
+  MaterialRefPart,
+  RunArtifact,
+  RunStatusDto,
+} from '@atelier/shared'
 import { api } from './api/client.js'
 import { AssetsPanel } from './features/assets/index.js'
 import { ChatTimeline, Composer, useChatSession } from './features/chat/index.js'
 import type { ComposerHandle } from './features/chat/index.js'
 import { RightPanelSlot, Sidebar, TopStatusBar } from './features/layout/index.js'
-import type { AtelierTheme } from './features/layout/index.js'
+import type { AtelierTheme, RightPanelTab } from './features/layout/index.js'
+import {
+  collectionToRefSelection,
+  entryToRefSelection,
+  MaterialDetailModal,
+  MaterialsPanel,
+  PersonalMaterialModal,
+} from './features/materials/index.js'
+import type { MaterialRefSelection } from './features/materials/index.js'
 import { ArtifactLightbox } from './features/runs/index.js'
 import { SettingsModal } from './features/settings/index.js'
 
@@ -24,7 +40,14 @@ export function App() {
   const [lightbox, setLightbox] = useState<LightboxState | null>(null)
   const [theme, setTheme] = useState<AtelierTheme>(() => (readStorage('atelier-theme') === 'dark' ? 'dark' : 'light'))
   const [rightPanelOpen, setRightPanelOpen] = useState<boolean>(() => readStorage('atelier-right-panel') !== 'closed')
+  const [rightPanelTab, setRightPanelTab] = useState<RightPanelTab>('gallery')
   const [galleryExpanded, setGalleryExpanded] = useState(false)
+  const [materialsRefreshVersion, setMaterialsRefreshVersion] = useState(0)
+  const [saveAssetTarget, setSaveAssetTarget] = useState<AssetItemDto | null>(null)
+  const [materialDetail, setMaterialDetail] = useState<{
+    entry?: MaterialHitDto
+    collection?: MaterialCollectionHitDto
+  } | null>(null)
   const [isDraggingFiles, setIsDraggingFiles] = useState(false)
 
   const composerRef = useRef<ComposerHandle | null>(null)
@@ -53,6 +76,27 @@ export function App() {
   const handleAddAssetToChat = (asset: AssetItemDto): void => {
     composerRef.current?.addAssetRef(asset)
     if (galleryExpanded) setGalleryExpanded(false)
+  }
+
+  const handleAddMaterialToChat = (selection: MaterialRefSelection): void => {
+    composerRef.current?.addMaterialRef(selection)
+    if (galleryExpanded) setGalleryExpanded(false)
+  }
+
+  const handleOpenMaterialRef = (refPart: MaterialRefPart): void => {
+    if (refPart.kind === 'collection') {
+      void api.getMaterialCollection(refPart.ref).then(res => {
+        setMaterialDetail({ collection: res.collection })
+      }).catch(err => {
+        session.setErrorBanner(`无法打开合集详情：${err instanceof Error ? err.message : String(err)}`)
+      })
+      return
+    }
+    void api.getMaterialEntry(refPart.ref).then(res => {
+      setMaterialDetail({ entry: res.entry })
+    }).catch(err => {
+      session.setErrorBanner(`无法打开素材详情：${err instanceof Error ? err.message : String(err)}`)
+    })
   }
 
   const handleAddRunArtifactToChat = (promptId: string, artifact: RunArtifact): void => {
@@ -178,6 +222,7 @@ export function App() {
           disabled={session.isBusy}
           onOpenLightbox={(artifact, run) => setLightbox({ kind: 'run', artifact, run })}
           onOpenAssetRef={handleOpenAssetRef}
+          onOpenMaterialRef={handleOpenMaterialRef}
           onAddRunArtifactToChat={handleAddRunArtifactToChat}
           onRerun={session.rerunRun}
           onStarToggle={(pid, s) => void handleStarToggle(pid, s)}
@@ -197,7 +242,8 @@ export function App() {
             session.setModel(nextModel)
             if (nextProvider) session.setProvider(nextProvider)
           }}
-          onSend={(text, attachments, assetIds) => session.sendMessage(text, attachments, assetIds)}
+          onSend={(text, attachments, assetIds, materialRefs) =>
+            session.sendMessage(text, attachments, assetIds, materialRefs)}
           onStop={() => {
             session.streams.abortStream(session.activeId)
             if (session.activeId) void api.abortConversationTurn(session.activeId).catch(() => {})
@@ -209,7 +255,10 @@ export function App() {
         <RightPanelSlot
           workbench={session.workbench}
           runsCount={session.runsByPromptId.size}
+          activeTab={rightPanelTab}
           expanded={galleryExpanded}
+          onTabChange={setRightPanelTab}
+          onCollapseExpand={() => setGalleryExpanded(false)}
           onClose={() => {
             setGalleryExpanded(false)
             setRightPanelOpen(false)
@@ -223,6 +272,15 @@ export function App() {
               onOpenLightbox={asset => setLightbox({ kind: 'asset', asset })}
               onRerunAsset={session.rerunAsset}
               onAddToChat={handleAddAssetToChat}
+              onSaveAsMaterial={asset => setSaveAssetTarget(asset)}
+            />
+          )}
+          materialsSlot={(
+            <MaterialsPanel
+              expanded={galleryExpanded}
+              refreshVersion={materialsRefreshVersion}
+              onToggleExpand={() => setGalleryExpanded(v => !v)}
+              onAddMaterialToChat={handleAddMaterialToChat}
             />
           )}
         />
@@ -254,6 +312,34 @@ export function App() {
           onAssetFavoriteToggle={asset => void handleAssetFavoriteToggle(asset)}
           onAssetRerun={session.rerunAsset}
           onAddAssetToChat={handleAddAssetToChat}
+        />
+      )}
+      {saveAssetTarget && (
+        <PersonalMaterialModal
+          initial={{ mode: 'create', fromAsset: saveAssetTarget }}
+          onClose={() => setSaveAssetTarget(null)}
+          onSaved={() => {
+            setSaveAssetTarget(null)
+            setMaterialsRefreshVersion(v => v + 1)
+            setRightPanelOpen(true)
+            setRightPanelTab('materials')
+          }}
+        />
+      )}
+
+      {materialDetail && (
+        <MaterialDetailModal
+          entry={materialDetail.entry}
+          collection={materialDetail.collection}
+          onClose={() => setMaterialDetail(null)}
+          onAddEntryToChat={(entry, slot) => {
+            handleAddMaterialToChat(entryToRefSelection(entry, slot))
+            setMaterialDetail(null)
+          }}
+          onAddCollectionToChat={col => {
+            handleAddMaterialToChat(collectionToRefSelection(col))
+            setMaterialDetail(null)
+          }}
         />
       )}
     </div>

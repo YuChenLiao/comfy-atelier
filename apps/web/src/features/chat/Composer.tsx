@@ -1,27 +1,37 @@
 import { forwardRef, useImperativeHandle, useRef, useState } from 'react'
-import { ArrowUp, Film, Music, Paperclip, Sparkles, Square, Upload, X } from 'lucide-react'
+import { ArrowUp, Paperclip, Square, Upload } from 'lucide-react'
 import type { AssetItemDto, LlmProviderId, ModelInfo } from '@atelier/shared'
 import { api } from '../../api/client.js'
+import { materialRefKey } from '../materials/index.js'
+import type { MaterialRefSelection } from '../materials/index.js'
+import { ComposerRefChips } from './ComposerRefChips.js'
+import type { AttachedMediaItem } from './ComposerRefChips.js'
 
-export interface AttachedMedia {
-  uploadId: string
-  path: string
-  name: string
-  mime: string
-}
-
+export type AttachedMedia = AttachedMediaItem
 /** @deprecated Alias kept for backward compatibility */
 export type AttachedImage = AttachedMedia
+
+export interface MaterialRefPayload {
+  ref: string
+  kind?: 'entry' | 'collection'
+  slot?: string
+}
 
 export interface ComposerHandle {
   addFiles: (files: FileList | File[] | null) => Promise<void>
   addAssetRef: (asset: AssetItemDto) => void
+  addMaterialRef: (mat: MaterialRefSelection) => void
 }
 
 interface ComposerProps {
   disabled?: boolean
   isStreaming: boolean
-  onSend: (text: string, attachments: AttachedMedia[], assetIds?: string[]) => Promise<boolean> | boolean | void
+  onSend: (
+    text: string,
+    attachments: AttachedMedia[],
+    assetIds?: string[],
+    materialRefs?: MaterialRefPayload[],
+  ) => Promise<boolean> | boolean | void
   onStop: () => void
   model?: string
   models?: ModelInfo[]
@@ -40,20 +50,13 @@ function isSupportedMediaFile(file: File): boolean {
 }
 
 export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(
-  {
-    disabled,
-    isStreaming,
-    onSend,
-    onStop,
-    model,
-    models = [],
-    onModelSelect,
-  },
+  { disabled, isStreaming, onSend, onStop, model, models = [], onModelSelect },
   ref,
 ) {
   const [text, setText] = useState('')
   const [attachments, setAttachments] = useState<AttachedMedia[]>([])
   const [assetRefs, setAssetRefs] = useState<AssetItemDto[]>([])
+  const [materialRefs, setMaterialRefs] = useState<MaterialRefSelection[]>([])
   const [uploading, setUploading] = useState(false)
   const [uploadError, setUploadError] = useState('')
   const [isDragOver, setIsDragOver] = useState(false)
@@ -95,26 +98,55 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         return [...prev, asset]
       })
     },
+    addMaterialRef: (mat: MaterialRefSelection) => {
+      const targetKey = materialRefKey(mat)
+      setMaterialRefs(prev => {
+        if (prev.some(item => materialRefKey(item) === targetKey)) return prev
+        if (prev.length >= 8) {
+          setUploadError('单次最多引用 8 个素材')
+          return prev
+        }
+        return [...prev, mat]
+      })
+    },
   }))
+
+  const hasAnyContent = Boolean(
+    text.trim() || attachments.length > 0 || assetRefs.length > 0 || materialRefs.length > 0,
+  )
 
   const submit = (): void => {
     const trimmed = text.trim()
-    if ((!trimmed && attachments.length === 0 && assetRefs.length === 0) || isStreaming || disabled) return
+    if (!hasAnyContent || isStreaming || disabled) return
     const draftText = text
     const draftAttachments = attachments
     const draftAssetRefs = assetRefs
+    const draftMaterialRefs = materialRefs
     setText('')
     setAttachments([])
     setAssetRefs([])
+    setMaterialRefs([])
     setUploadError('')
+
     const assetIds = draftAssetRefs.map(a => a.id)
-    void Promise.resolve(
-      onSend(trimmed, draftAttachments, assetIds.length > 0 ? assetIds : undefined),
-    ).then(accepted => {
+    const matPayloads: MaterialRefPayload[] = draftMaterialRefs.map(m => ({
+      ref: m.ref,
+      kind: m.kind,
+      ...(m.slot ? { slot: m.slot } : {}),
+    }))
+
+    const sendPromise = matPayloads.length > 0
+      ? onSend(trimmed, draftAttachments, assetIds.length > 0 ? assetIds : undefined, matPayloads)
+      : assetIds.length > 0
+        ? onSend(trimmed, draftAttachments, assetIds)
+        : onSend(trimmed, draftAttachments)
+
+    void Promise.resolve(sendPromise).then(accepted => {
       if (accepted === false) {
         setText(prev => (prev === '' ? draftText : prev))
         setAttachments(prev => (prev.length === 0 ? draftAttachments : prev))
         setAssetRefs(prev => (prev.length === 0 ? draftAssetRefs : prev))
+        setMaterialRefs(prev => (prev.length === 0 ? draftMaterialRefs : prev))
       }
     })
   }
@@ -160,88 +192,14 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           </div>
         )}
 
-        {(attachments.length > 0 || assetRefs.length > 0) && (
-          <div className="mb-2 flex flex-wrap gap-2 px-1">
-            {assetRefs.map(asset => (
-              <div
-                key={asset.id}
-                title={asset.positivePrompt || asset.fileName}
-                className="inline-flex max-w-[260px] items-center gap-2 rounded-lg border border-[var(--at-accent-border)] bg-[var(--at-accent-soft)] py-1 pl-1 pr-2 text-xs text-[var(--at-ink)]"
-              >
-                {asset.kind === 'image' ? (
-                  <img
-                    src={api.assetThumbUrl(asset.id)}
-                    alt={asset.fileName}
-                    className="h-9 w-9 shrink-0 rounded-md object-cover"
-                  />
-                ) : (
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-[var(--at-surface)] text-[var(--at-accent)]">
-                    <Sparkles className="h-4 w-4" />
-                  </div>
-                )}
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1 text-[11px] font-medium text-[var(--at-accent)]">
-                    <span>引用</span>
-                    <span className="truncate text-[var(--at-ink)]">{asset.workflowId || asset.fileName}</span>
-                  </div>
-                  <div className="truncate text-[10px] text-[var(--at-ink-muted)]">
-                    {asset.width && asset.height ? `${asset.width}×${asset.height}` : asset.fileName}
-                    {asset.seed ? ` · seed ${asset.seed}` : ''}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  title="移除引用"
-                  aria-label="移除引用"
-                  onClick={() => setAssetRefs(prev => prev.filter(a => a.id !== asset.id))}
-                  className="rounded p-0.5 text-[var(--at-ink-muted)] hover:text-rose-500"
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              </div>
-            ))}
-            {attachments.map((att, i) => {
-              const isImage = att.mime.startsWith('image/')
-              const isVideo = att.mime.startsWith('video/')
-              return isImage ? (
-                <div
-                  key={`${att.path}-${i}`}
-                  className="group relative h-14 w-14 overflow-hidden rounded-lg border border-[var(--at-border-strong)] bg-[var(--at-elevated)]"
-                >
-                  <img src={api.mediaUrl(att.path)} alt={att.name} className="h-full w-full object-cover" />
-                  <button
-                    type="button"
-                    title="移除附件"
-                    onClick={() => setAttachments(prev => prev.filter((_, idx) => idx !== i))}
-                    className="absolute right-0.5 top-0.5 rounded-full bg-black/75 p-0.5 text-white opacity-0 transition group-hover:opacity-100"
-                  >
-                    <X className="h-3 w-3" />
-                  </button>
-                </div>
-              ) : (
-                <div
-                  key={`${att.path}-${i}`}
-                  className="inline-flex max-w-[200px] items-center gap-1.5 rounded-lg border border-[var(--at-border-strong)] bg-[var(--at-elevated)] px-2.5 py-1.5 text-xs text-[var(--at-ink)]"
-                >
-                  {isVideo ? (
-                    <Film className="h-3.5 w-3.5 shrink-0 text-[var(--at-accent)]" />
-                  ) : (
-                    <Music className="h-3.5 w-3.5 shrink-0 text-[var(--at-accent)]" />
-                  )}
-                  <span className="truncate">{att.name}</span>
-                  <button
-                    type="button"
-                    title="移除附件"
-                    onClick={() => setAttachments(prev => prev.filter((_, idx) => idx !== i))}
-                    className="rounded p-0.5 text-[var(--at-ink-muted)] hover:text-rose-500"
-                  >
-                    <X className="h-3 w-3" />
-                  </button>
-                </div>
-              )
-            })}
-          </div>
-        )}
+        <ComposerRefChips
+          assetRefs={assetRefs}
+          materialRefs={materialRefs}
+          attachments={attachments}
+          onRemoveAssetRef={id => setAssetRefs(prev => prev.filter(a => a.id !== id))}
+          onRemoveMaterialRef={key => setMaterialRefs(prev => prev.filter(m => materialRefKey(m) !== key))}
+          onRemoveAttachment={idx => setAttachments(prev => prev.filter((_, i) => i !== idx))}
+        />
 
         <textarea
           rows={2}
@@ -324,8 +282,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           ) : (
             <button
               type="button"
+              aria-label="发送"
               onClick={submit}
-              disabled={disabled || (!text.trim() && attachments.length === 0 && assetRefs.length === 0)}
+              disabled={disabled || !hasAnyContent}
               className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--at-accent)] text-[var(--at-accent-fg)] shadow-xs transition hover:bg-[var(--at-accent-hover)] disabled:cursor-not-allowed disabled:opacity-35"
             >
               <ArrowUp className="h-4 w-4" />

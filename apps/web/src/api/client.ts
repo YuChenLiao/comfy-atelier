@@ -11,6 +11,12 @@ import type {
   DiscoverModelsResult,
   GenerationRunDto,
   LlmProviderId,
+  MaterialCollectionHitDto,
+  MaterialHitDto,
+  MaterialImportResult,
+  MaterialPackManifestDto,
+  MaterialRole,
+  MaterialSearchResponse,
   MessageDto,
   ModelInfo,
   PublicSettings,
@@ -181,4 +187,106 @@ export const api = {
     ),
   assetThumbUrl: (id: string) => `/api/assets/${encodeURIComponent(id)}/thumb`,
   assetWorkflowUrl: (id: string) => `/api/assets/${encodeURIComponent(id)}/workflow`,
+
+  listMaterialPacks: () => requestJson<{ packs: MaterialPackManifestDto[] }>('/api/materials/packs'),
+  searchMaterials: (params: {
+    pack?: string
+    q?: string
+    role?: MaterialRole | ''
+    category?: string
+    subcategory?: string
+    safe?: boolean
+    limit?: number
+    offset?: number
+  } = {}) => {
+    const qs = new URLSearchParams()
+    if (params.pack) qs.set('pack', params.pack)
+    if (params.q) qs.set('q', params.q)
+    if (params.role) qs.set('role', params.role)
+    if (params.category) qs.set('category', params.category)
+    if (params.subcategory) qs.set('subcategory', params.subcategory)
+    if (params.safe) qs.set('safe', '1')
+    if (params.limit) qs.set('limit', String(params.limit))
+    if (params.offset) qs.set('offset', String(params.offset))
+    const suffix = qs.toString()
+    return requestJson<MaterialSearchResponse>(`/api/materials/search${suffix ? `?${suffix}` : ''}`)
+  },
+  getMaterialEntry: (ref: string) =>
+    requestJson<{ entry: MaterialHitDto }>(`/api/materials/entry?ref=${encodeURIComponent(ref)}`),
+  getMaterialCollection: (ref: string) =>
+    requestJson<{ collection: MaterialCollectionHitDto }>(`/api/materials/collection?ref=${encodeURIComponent(ref)}`),
+  listMaterialCollections: (params: { pack?: string; q?: string; limit?: number; offset?: number } = {}) => {
+    const qs = new URLSearchParams()
+    if (params.pack) qs.set('pack', params.pack)
+    if (params.q) qs.set('q', params.q)
+    if (params.limit) qs.set('limit', String(params.limit))
+    if (params.offset) qs.set('offset', String(params.offset))
+    const suffix = qs.toString()
+    return requestJson<{ items: MaterialCollectionHitDto[]; total: number }>(
+      `/api/materials/collections${suffix ? `?${suffix}` : ''}`,
+    )
+  },
+  createPersonalMaterial: (metadata: Record<string, unknown>, files: File[] = []) => {
+    const form = new FormData()
+    form.append('metadata', JSON.stringify(metadata))
+    for (const file of files) form.append('files', file)
+    return requestJson<{ entry: MaterialHitDto; note?: string }>('/api/materials/personal/entries', {
+      method: 'POST',
+      body: form,
+    })
+  },
+  updatePersonalMaterial: (id: string, metadata: Record<string, unknown>, files: File[] = []) => {
+    const form = new FormData()
+    form.append('metadata', JSON.stringify(metadata))
+    for (const file of files) form.append('files', file)
+    return requestJson<MaterialHitDto>(`/api/materials/personal/entries/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: form,
+    })
+  },
+  deletePersonalMaterial: (id: string) =>
+    requestJson<{ ok: true }>(`/api/materials/personal/entries/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  upsertPersonalCollection: (input: {
+    id?: string
+    name: string
+    description?: string
+    palette?: string
+    refs?: string[]
+    prompt?: string
+  }) =>
+    requestJson<MaterialCollectionHitDto>('/api/materials/personal/collections', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  deletePersonalCollection: (id: string) =>
+    requestJson<{ ok: true }>(`/api/materials/personal/collections/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  importPersonalMaterials: (file: File, mode: 'merge' | 'rename' = 'merge') => {
+    const form = new FormData()
+    form.append('file', file)
+    return requestJson<MaterialImportResult>(`/api/materials/personal/import?mode=${mode}`, {
+      method: 'POST',
+      body: form,
+    })
+  },
+  exportPersonalMaterialsUrl: () => '/api/materials/personal/export',
+  materialImageUrl: (opts: {
+    ref?: string
+    slot?: string
+    size?: 'thumb' | 'full'
+    pack?: string
+    file?: string
+    v?: string
+  }) => {
+    const qs = new URLSearchParams()
+    if (opts.pack && opts.file) {
+      qs.set('pack', opts.pack)
+      qs.set('file', opts.file)
+    } else if (opts.ref) {
+      qs.set('ref', opts.ref)
+      if (opts.slot) qs.set('slot', opts.slot)
+      if (opts.size) qs.set('size', opts.size)
+    }
+    if (opts.v) qs.set('v', opts.v)
+    return `/api/materials/image?${qs.toString()}`
+  },
 }

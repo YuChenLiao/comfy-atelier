@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
-import { ChevronDown, ChevronRight, Film, Music, Sparkles, Wrench } from 'lucide-react'
-import type { AssetRefPart, GenerationRunDto, MessageDto, RunArtifact, RunStatusDto } from '@atelier/shared'
+import { ChevronDown, ChevronRight, Film, Layers, Music, Sparkles, Wrench } from 'lucide-react'
+import type { AssetRefPart, GenerationRunDto, MaterialRefPart, MessageDto, RunArtifact, RunStatusDto } from '@atelier/shared'
 import { api } from '../../api/client.js'
+import { cropViewportStyle, MATERIAL_ROLE_LABELS, materialRefKey } from '../materials/index.js'
 import { GenerationRunCard } from '../runs/index.js'
 
 interface ChatTimelineProps {
@@ -17,6 +18,7 @@ interface ChatTimelineProps {
   disabled?: boolean
   onOpenLightbox: (artifact: RunArtifact, run: RunStatusDto) => void
   onOpenAssetRef?: (refPart: AssetRefPart) => void
+  onOpenMaterialRef?: (refPart: MaterialRefPart) => void
   onAddRunArtifactToChat?: (promptId: string, artifact: RunArtifact) => void
   onRerun: (artifact: RunArtifact, promptId: string) => void
   onStarToggle: (promptId: string, starred: boolean) => void
@@ -56,6 +58,7 @@ export function ChatTimeline({
   disabled,
   onOpenLightbox,
   onOpenAssetRef,
+  onOpenMaterialRef,
   onAddRunArtifactToChat,
   onRerun,
   onStarToggle,
@@ -120,7 +123,14 @@ export function ChatTimeline({
             const texts = msg.parts.filter(p => p.type === 'text')
             const mediaParts = msg.parts.filter(p => p.type === 'image')
             const assetRefParts = msg.parts.filter((p): p is AssetRefPart => p.type === 'asset_ref')
-            if (notices.length > 0 && texts.length === 0 && mediaParts.length === 0 && assetRefParts.length === 0) {
+            const materialRefParts = msg.parts.filter((p): p is MaterialRefPart => p.type === 'material_ref')
+            if (
+              notices.length > 0
+              && texts.length === 0
+              && mediaParts.length === 0
+              && assetRefParts.length === 0
+              && materialRefParts.length === 0
+            ) {
               return (
                 <div key={msg.id} className="flex items-center justify-center py-1">
                   <div className="inline-flex items-center gap-2 rounded-full border border-[var(--at-border)] bg-[var(--at-elevated)] px-3 py-1 text-[11px] text-[var(--at-ink-muted)]">
@@ -170,6 +180,63 @@ export function ChatTimeline({
                           </div>
                         </button>
                       ))}
+                    </div>
+                  )}
+                  {materialRefParts.length > 0 && (
+                    <div className="flex flex-wrap gap-2">
+                      {materialRefParts.map(refPart => {
+                        const key = materialRefKey(refPart)
+                        const imgUrl = refPart.hasImage
+                          ? (refPart.crop && refPart.imageFile
+                              ? api.materialImageUrl({ pack: refPart.packId, file: refPart.imageFile })
+                              : api.materialImageUrl({ ref: refPart.ref, slot: refPart.slot, size: 'thumb' }))
+                          : ''
+                        const roleLabel = refPart.kind === 'collection'
+                          ? '组合卡'
+                          : (refPart.role ? MATERIAL_ROLE_LABELS[refPart.role] : refPart.packName)
+                        return (
+                          <button
+                            key={key}
+                            type="button"
+                            onClick={() => onOpenMaterialRef?.(refPart)}
+                            className="flex max-w-[260px] items-center gap-2 rounded-lg border border-[var(--at-accent-border)] bg-[var(--at-surface)] p-1.5 text-left transition hover:border-[var(--at-accent)]"
+                          >
+                            {imgUrl ? (
+                              refPart.crop ? (
+                                <div
+                                  aria-label={refPart.name}
+                                  style={cropViewportStyle(imgUrl, refPart.crop, 1)}
+                                  className="h-11 w-11 shrink-0 rounded-md"
+                                />
+                              ) : (
+                                <img
+                                  src={imgUrl}
+                                  alt={refPart.name}
+                                  className="h-11 w-11 shrink-0 rounded-md object-cover"
+                                />
+                              )
+                            ) : (
+                              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md bg-[var(--at-elevated)] text-[var(--at-accent)]">
+                                {refPart.kind === 'collection' ? <Layers className="h-4 w-4" /> : <Sparkles className="h-4 w-4" />}
+                              </div>
+                            )}
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1 text-[11px] font-medium">
+                                <span className="rounded bg-[var(--at-accent-soft)] px-1 py-0.5 text-[9px] text-[var(--at-accent)]">素材</span>
+                                <span className="truncate text-[var(--at-ink)]">{refPart.name}</span>
+                              </div>
+                              <div className="mt-0.5 truncate text-[10px] text-[var(--at-ink-muted)]">
+                                {roleLabel}{refPart.slotLabel ? ` · ${refPart.slotLabel}` : ''}
+                              </div>
+                              {refPart.promptSummary && (
+                                <div className="truncate text-[10px] text-[var(--at-ink-secondary)]">
+                                  {refPart.promptSummary}
+                                </div>
+                              )}
+                            </div>
+                          </button>
+                        )
+                      })}
                     </div>
                   )}
                   {mediaParts.length > 0 && (

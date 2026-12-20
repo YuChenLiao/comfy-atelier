@@ -13,6 +13,7 @@ interface AssetMasonryGridProps {
   onToggleFavorite: (asset: AssetItemDto) => void
   onAddToChat: (asset: AssetItemDto) => void
   onTrash: (asset: AssetItemDto) => void
+  onSaveAsMaterial?: (asset: AssetItemDto) => void
   onNotify?: (message: string) => void
 }
 
@@ -34,6 +35,7 @@ export function AssetMasonryGrid({
   onToggleFavorite,
   onAddToChat,
   onTrash,
+  onSaveAsMaterial,
   onNotify,
 }: AssetMasonryGridProps) {
   const containerRef = useRef<HTMLDivElement>(null)
@@ -91,6 +93,7 @@ export function AssetMasonryGrid({
               onToggleFavorite={onToggleFavorite}
               onAddToChat={onAddToChat}
               onTrash={onTrash}
+              onSaveAsMaterial={onSaveAsMaterial}
               onNotify={onNotify}
             />
           ))}

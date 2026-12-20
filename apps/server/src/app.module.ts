@@ -5,6 +5,7 @@ import { ChatModule } from './chat/chat.module.js'
 import { DatabaseModule } from './database/database.module.js'
 import { EventsModule } from './events/events.module.js'
 import { LlmModule } from './llm/llm.module.js'
+import { MaterialsModule } from './materials/materials.module.js'
 import { SettingsModule } from './settings/settings.module.js'
 import { WorkbenchModule } from './workbench/workbench.module.js'
 
@@ -15,6 +16,7 @@ import { WorkbenchModule } from './workbench/workbench.module.js'
     SettingsModule,
     WorkbenchModule,
     AssetsModule,
+    MaterialsModule,
     LlmModule,
     AgentModule,
     ChatModule,

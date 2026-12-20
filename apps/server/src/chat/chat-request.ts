@@ -4,7 +4,10 @@ import type { ChatRequestInput, LlmProviderId, ToolsetMode } from '@atelier/shar
 const ALLOWED_PROVIDERS = new Set<LlmProviderId>(['deepseek', 'gemini'])
 const ALLOWED_TOOLSETS = new Set<ToolsetMode>(['lite', 'core', 'full'])
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const MATERIAL_REF_RE = /^[a-z0-9][a-z0-9_-]{0,48}:[^\r\n\\/]{1,128}$/i
+const MATERIAL_SLOT_RE = /^[^\r\n\\/]{1,64}$/
 const MAX_ASSET_IDS = 8
+const MAX_MATERIAL_REFS = 8
 
 export function parseChatRequest(value: unknown): ChatRequestInput {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
@@ -63,8 +66,58 @@ export function parseChatRequest(value: unknown): ChatRequestInput {
     }
   }
 
-  if (text.trim() === '' && (!images || images.length === 0) && (!assetIds || assetIds.length === 0)) {
-    throw new BadRequestException('消息内容不能为空，请填写 text、上传附件或引用资产')
+  let materialRefs: Array<{ ref: string; kind?: 'entry' | 'collection'; slot?: string }> | undefined
+  if (raw.materialRefs !== undefined) {
+    if (!Array.isArray(raw.materialRefs)) {
+      throw new BadRequestException('字段 materialRefs 必须是数组')
+    }
+    if (raw.materialRefs.length > MAX_MATERIAL_REFS) {
+      throw new BadRequestException(`单次最多引用 ${MAX_MATERIAL_REFS} 个素材`)
+    }
+    const seen = new Set<string>()
+    materialRefs = []
+    for (let i = 0; i < raw.materialRefs.length; i += 1) {
+      const item = raw.materialRefs[i]
+      if (item === null || typeof item !== 'object' || Array.isArray(item)) {
+        throw new BadRequestException(`字段 materialRefs[${i}] 必须是对象`)
+      }
+      const rec = item as Record<string, unknown>
+      if ('path' in rec) {
+        throw new BadRequestException(`字段 materialRefs[${i}] 不允许传入本地路径`)
+      }
+      const refVal = typeof rec.ref === 'string' ? rec.ref.trim() : ''
+      if (!MATERIAL_REF_RE.test(refVal) || refVal.includes('..')) {
+        throw new BadRequestException(`字段 materialRefs[${i}].ref 格式无效`)
+      }
+      let kind: 'entry' | 'collection' = 'entry'
+      if (rec.kind !== undefined) {
+        if (rec.kind !== 'entry' && rec.kind !== 'collection') {
+          throw new BadRequestException(`字段 materialRefs[${i}].kind 仅支持 entry 或 collection`)
+        }
+        kind = rec.kind
+      }
+      let slot: string | undefined
+      if (rec.slot !== undefined && rec.slot !== '') {
+        if (typeof rec.slot !== 'string' || !MATERIAL_SLOT_RE.test(rec.slot.trim()) || rec.slot.includes('..')) {
+          throw new BadRequestException(`字段 materialRefs[${i}].slot 格式无效`)
+        }
+        slot = rec.slot.trim()
+      }
+      const dedupeKey = `${kind}:${refVal}:${slot ?? ''}`
+      if (!seen.has(dedupeKey)) {
+        seen.add(dedupeKey)
+        materialRefs.push({ ref: refVal, kind, ...(slot ? { slot } : {}) })
+      }
+    }
+  }
+
+  if (
+    text.trim() === ''
+    && (!images || images.length === 0)
+    && (!assetIds || assetIds.length === 0)
+    && (!materialRefs || materialRefs.length === 0)
+  ) {
+    throw new BadRequestException('消息内容不能为空，请填写 text、上传附件或引用资产/素材')
   }
 
   let provider: LlmProviderId | undefined
@@ -108,6 +161,7 @@ export function parseChatRequest(value: unknown): ChatRequestInput {
     text,
     ...(images !== undefined ? { images } : {}),
     ...(assetIds !== undefined && assetIds.length > 0 ? { assetIds } : {}),
+    ...(materialRefs !== undefined && materialRefs.length > 0 ? { materialRefs } : {}),
     ...(provider !== undefined ? { provider } : {}),
     ...(model !== undefined ? { model } : {}),
     ...(toolset !== undefined ? { toolset } : {}),
