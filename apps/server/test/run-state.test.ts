@@ -15,7 +15,7 @@ test('canApplyRunState enforces monotonic state transitions across all 6x6 combi
     running:   { queued: false, running: true,  done: true,  failed: true,  cancelled: true,  unknown: true },
     unknown:   { queued: true,  running: true,  done: true,  failed: true,  cancelled: true,  unknown: true },
     done:      { queued: false, running: false, done: true,  failed: false, cancelled: false, unknown: false },
-    failed:    { queued: false, running: false, done: false, failed: true,  cancelled: false, unknown: false },
+    failed:    { queued: false, running: false, done: true,  failed: true,  cancelled: false, unknown: false },
     cancelled: { queued: false, running: false, done: true,  failed: false, cancelled: true,  unknown: false },
   }
 

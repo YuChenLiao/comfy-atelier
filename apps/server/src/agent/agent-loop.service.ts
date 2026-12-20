@@ -10,7 +10,6 @@ import type {
   LlmProviderId,
   MessageDto,
   MessagePart,
-  RunArtifact,
   RunState,
   ToolsetMode,
 } from '@atelier/shared'
@@ -20,7 +19,7 @@ import { conversations, generationRuns, messages } from '../database/schema.js'
 import { LlmRouterService } from '../llm/llm-router.service.js'
 import { SettingsService } from '../settings/settings.service.js'
 import { WorkbenchService } from '../workbench/workbench.service.js'
-import { isRunSubmissionCall } from '../workbench/run-state.js'
+import { extractSubmittedRuns } from '../workbench/run-state.js'
 import { ConversationTurnLock } from './conversation-turn-lock.service.js'
 import { buildCancelledToolResults } from './tool-batch.js'
 
@@ -48,32 +47,6 @@ function toMessageDto(row: typeof messages.$inferSelect): MessageDto {
     tokenUsage: row.tokenUsage ?? null,
     createdAt: row.createdAt.toISOString(),
   }
-}
-
-function extractPromptIds(toolName: string, result: unknown): string[] {
-  if (!['comfyui_run', 'comfyui_rerun', 'comfyui_run_batch'].includes(toolName)) return []
-  if (result === null || typeof result !== 'object') return []
-  const bag = result as Record<string, unknown>
-  const ids: string[] = []
-  if (typeof bag.promptId === 'string' && bag.promptId.trim() !== '') {
-    ids.push(bag.promptId.trim())
-  }
-  if (Array.isArray(bag.promptIds)) {
-    for (const item of bag.promptIds) {
-      if (typeof item === 'string' && item.trim() !== '' && !ids.includes(item.trim())) {
-        ids.push(item.trim())
-      }
-    }
-  }
-  if (Array.isArray(bag.results)) {
-    for (const r of bag.results) {
-      if (r && typeof r === 'object' && typeof (r as { promptId?: unknown }).promptId === 'string') {
-        const pid = String((r as { promptId: string }).promptId).trim()
-        if (pid !== '' && !ids.includes(pid)) ids.push(pid)
-      }
-    }
-  }
-  return ids
 }
 
 function deriveTitle(text: string): string {
@@ -341,8 +314,8 @@ export class AgentLoopService {
             }
           }
 
-          const isSubmission = isRunSubmissionCall(call.name, call.args)
-          const promptIds = isSubmission ? extractPromptIds(call.name, result) : []
+          const submittedRuns = extractSubmittedRuns(call.name, call.args, result)
+          const promptIds = submittedRuns.map(item => item.promptId)
           emit({
             type: 'tool_call_end',
             messageId: assistantId,
@@ -354,34 +327,11 @@ export class AgentLoopService {
           })
 
           // 拦截新提交的出图 promptId 立即登记 PG generation_runs 并推送给前端卡片
-          if (promptIds.length > 0) {
-            const wfArg = (call.args.workflow && typeof call.args.workflow === 'object')
-              ? (call.args.workflow as { id?: unknown }).id
-              : undefined
-            const bag = (result && typeof result === 'object') ? (result as Record<string, unknown>) : {}
-            const wfId = typeof bag.workflowId === 'string' && bag.workflowId !== ''
-              ? bag.workflowId
-              : typeof wfArg === 'string' ? wfArg : ''
-            const wfHash = typeof bag.workflowHash === 'string' ? bag.workflowHash : null
-            const vars = (bag.effective && typeof bag.effective === 'object' && !Array.isArray(bag.effective))
-              ? (bag.effective as Record<string, unknown>)
-              : (call.args.vars && typeof call.args.vars === 'object' && !Array.isArray(call.args.vars))
-                ? (call.args.vars as Record<string, unknown>)
-                : {}
-            const artifacts: RunArtifact[] = Array.isArray(bag.artifacts)
-              ? (bag.artifacts as Array<Record<string, unknown>>)
-                  .filter(a => a && typeof a.path === 'string')
-                  .map(a => ({
-                    path: String(a.path),
-                    ...(typeof a.bytes === 'number' ? { bytes: a.bytes } : {}),
-                    ...(typeof a.width === 'number' ? { width: a.width } : {}),
-                    ...(typeof a.height === 'number' ? { height: a.height } : {}),
-                  }))
-              : []
-
-            for (const pid of promptIds) {
+          if (submittedRuns.length > 0) {
+            for (const item of submittedRuns) {
+              const pid = item.promptId
               const memState = this.workbench.runtime?.driver?.runs?.get(pid)?.state as RunState | undefined
-              const initialState: RunState = memState ?? (artifacts.length > 0 ? 'done' : 'queued')
+              const initialState: RunState = memState ?? (item.artifacts.length > 0 ? 'done' : 'queued')
               const inserted = await this.db
                 .insert(generationRuns)
                 .values({
@@ -389,11 +339,11 @@ export class AgentLoopService {
                   conversationId,
                   messageId: assistantId,
                   toolCallId: call.callId,
-                  workflowId: wfId,
-                  workflowHash: wfHash,
+                  workflowId: item.workflowId,
+                  workflowHash: item.workflowHash,
                   state: initialState,
-                  vars,
-                  artifacts,
+                  vars: item.vars,
+                  artifacts: item.artifacts,
                   finishedAt: initialState === 'done' ? new Date() : null,
                 })
                 .onConflictDoNothing({ target: generationRuns.promptId })

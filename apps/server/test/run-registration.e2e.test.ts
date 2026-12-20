@@ -211,3 +211,89 @@ test('duplicate promptId submission never regresses existing done/failed/running
   assert.equal(doneRow?.artifacts.length, 1)
   assert.equal(runningRow?.state, 'running')
 })
+
+test('comfyui_run_batch persists per-item effectiveVars, workflowId, and string[] artifacts', async () => {
+  const [conv] = await db.insert(schema.conversations).values({ title: 'batch-vars' }).returning()
+  const tools: ToolSpec[] = [
+    {
+      name: 'comfyui_run_batch',
+      description: 'batch',
+      parameters: { type: 'object', properties: {} },
+      execute: async () => ({
+        ok: true,
+        results: [
+          {
+            index: 0,
+            ok: true,
+            promptId: 'batch-p1',
+            workflowId: 'wf-a',
+            effectiveVars: { prompt: 'cat', seed: 11, cfg: 5 },
+            artifacts: ['/out/batch-1.png'],
+          },
+          {
+            index: 1,
+            ok: true,
+            promptId: 'batch-p2',
+            workflowId: 'wf-a',
+            effectiveVars: { prompt: 'cat', seed: 22, cfg: 7 },
+            pending: true,
+          },
+          {
+            index: 2,
+            ok: true,
+            promptId: 'batch-p3',
+            workflowId: 'wf-b',
+            effectiveVars: { prompt: 'dog', seed: 33, cfg: 8 },
+            artifacts: ['/out/batch-3a.png', '/out/batch-3b.png'],
+          },
+        ],
+      }),
+    },
+  ]
+
+  let step = 0
+  const llmStub = {
+    async *streamTurn(): AsyncGenerator<LlmStreamChunk> {
+      step += 1
+      if (step === 1) {
+        yield {
+          type: 'tool_call',
+          callId: 'batch-call-1',
+          name: 'comfyui_run_batch',
+          args: { workflow: { id: 'wf-a' }, grid: { cfg: [5, 7, 8] } },
+        }
+      } else {
+        yield { type: 'text_delta', delta: 'batch submitted' }
+      }
+    },
+  } as unknown as LlmRouterService
+
+  const agent = new AgentLoopService(
+    db,
+    llmStub,
+    makeSettingsStub(),
+    makeWorkbenchStub(tools),
+    new ConversationTurnLock(),
+  )
+
+  await agent.runTurn(conv!.id, { text: 'run batch' }, () => {}, new AbortController().signal)
+
+  const [r1] = await db.select().from(schema.generationRuns).where(eq(schema.generationRuns.promptId, 'batch-p1'))
+  const [r2] = await db.select().from(schema.generationRuns).where(eq(schema.generationRuns.promptId, 'batch-p2'))
+  const [r3] = await db.select().from(schema.generationRuns).where(eq(schema.generationRuns.promptId, 'batch-p3'))
+
+  assert.equal(r1?.workflowId, 'wf-a')
+  assert.deepEqual(r1?.vars, { prompt: 'cat', seed: 11, cfg: 5 })
+  assert.equal(r1?.state, 'done')
+  assert.deepEqual(r1?.artifacts, [{ path: '/out/batch-1.png' }])
+
+  assert.equal(r2?.workflowId, 'wf-a')
+  assert.deepEqual(r2?.vars, { prompt: 'cat', seed: 22, cfg: 7 })
+  assert.equal(r2?.state, 'queued')
+  assert.deepEqual(r2?.artifacts, [])
+
+  assert.equal(r3?.workflowId, 'wf-b')
+  assert.deepEqual(r3?.vars, { prompt: 'dog', seed: 33, cfg: 8 })
+  assert.equal(r3?.state, 'done')
+  assert.deepEqual(r3?.artifacts, [{ path: '/out/batch-3a.png' }, { path: '/out/batch-3b.png' }])
+})
