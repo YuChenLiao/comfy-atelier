@@ -130,9 +130,9 @@ describe('Scheduling control disabled states', () => {
   it('renders RightPanelSlot with reserved tabs and close button', () => {
     const onClose = vi.fn()
     render(<RightPanelSlot workbench={null} runsCount={2} onClose={onClose} />)
+    expect(screen.getByText(/当前会话生图记录：2/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '工作流' }))
     expect(screen.getByText('工作流管理槽位')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: '画廊' }))
-    expect(screen.getByText('画廊与任务队列槽位')).toBeInTheDocument()
     fireEvent.click(screen.getByTitle('收起右侧栏'))
     expect(onClose).toHaveBeenCalledTimes(1)
   })

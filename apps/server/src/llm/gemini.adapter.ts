@@ -26,6 +26,33 @@ export function buildGeminiContents(history: MessageDto[]): Content[] {
           parts.push({ text: p.text })
         } else if (p.type === 'notice') {
           parts.push({ text: `[后台任务通知]\n${p.text}` })
+        } else if (p.type === 'asset_ref') {
+          const dims = p.width && p.height ? ` | 尺寸=${p.width}x${p.height}` : ''
+          const wf = p.workflowId ? ` | 工作流=${p.workflowId}` : ''
+          const seed = p.seed ? ` | seed=${p.seed}` : ''
+          const summary = p.promptSummary ? ` | 摘要="${p.promptSummary}"` : ''
+          parts.push({
+            text:
+              `[引用资产 assetId=${p.assetId} | 文件=${p.name} | 路径=${p.path}${wf}${dims}${seed}${summary}]`
+              + `（如需完整正/负提示词与全部参数，请调用 atelier_inspect_asset(assetId="${p.assetId}")）`,
+          })
+          if (p.kind === 'image') {
+            try {
+              if (fs.existsSync(p.path)) {
+                const stat = fs.statSync(p.path)
+                if (stat.size > 0 && stat.size <= 4 * 1024 * 1024) {
+                  parts.push({
+                    inlineData: {
+                      mimeType: p.mime || 'image/png',
+                      data: fs.readFileSync(p.path).toString('base64'),
+                    },
+                  })
+                }
+              }
+            } catch {
+              // 读图失败仍保留文本引用摘要
+            }
+          }
         } else if (p.type === 'image') {
           parts.push({ text: `[用户参考图本地路径: ${p.path}${p.name ? ` (${p.name})` : ''}]` })
           try {

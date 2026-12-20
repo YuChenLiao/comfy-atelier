@@ -8,7 +8,7 @@ import {
   timestamp,
   uuid,
 } from 'drizzle-orm/pg-core'
-import type { LlmProviderId, MessagePart, MessageRole, RunArtifact, RunState, ToolsetMode } from '@atelier/shared'
+import type { AssetKind, LlmProviderId, MessagePart, MessageRole, RunArtifact, RunState, ToolsetMode } from '@atelier/shared'
 
 export const conversations = pgTable('conversations', {
   id: uuid('id').defaultRandom().primaryKey(),
@@ -59,4 +59,26 @@ export const appSettings = pgTable('app_settings', {
   key: text('key').primaryKey(),
   value: jsonb('value').notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+})
+
+export const assets = pgTable('assets', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  filePath: text('file_path').notNull().unique(),
+  fileName: text('file_name').notNull(),
+  kind: text('kind').$type<AssetKind>().notNull().default('image'),
+  mime: text('mime').notNull().default('image/png'),
+  bytes: integer('bytes'),
+  width: integer('width'),
+  height: integer('height'),
+  promptId: text('prompt_id').references(() => generationRuns.promptId, { onDelete: 'set null' }),
+  conversationId: uuid('conversation_id').references(() => conversations.id, { onDelete: 'set null' }),
+  workflowId: text('workflow_id').notNull().default(''),
+  checkpoint: text('checkpoint').notNull().default(''),
+  positivePrompt: text('positive_prompt').notNull().default(''),
+  negativePrompt: text('negative_prompt').notNull().default(''),
+  seed: text('seed').notNull().default(''),
+  vars: jsonb('vars').$type<Record<string, unknown>>().notNull().default({}),
+  favorite: boolean('favorite').notNull().default(false),
+  trashedAt: timestamp('trashed_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 })

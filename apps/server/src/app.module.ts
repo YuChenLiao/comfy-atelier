@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common'
 import { AgentModule } from './agent/agent.module.js'
+import { AssetsModule } from './assets/assets.module.js'
 import { ChatModule } from './chat/chat.module.js'
 import { DatabaseModule } from './database/database.module.js'
 import { EventsModule } from './events/events.module.js'
@@ -13,6 +14,7 @@ import { WorkbenchModule } from './workbench/workbench.module.js'
     EventsModule,
     SettingsModule,
     WorkbenchModule,
+    AssetsModule,
     LlmModule,
     AgentModule,
     ChatModule,

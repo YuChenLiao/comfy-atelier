@@ -1,5 +1,5 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common'
-import type { OnModuleDestroy, OnModuleInit } from '@nestjs/common'
+import type { OnApplicationBootstrap, OnModuleDestroy, OnModuleInit } from '@nestjs/common'
 import { eq, inArray } from 'drizzle-orm'
 import type { RunRegistryEvent } from 'agent-comfyui-workbench-core'
 import type { GenerationRunDto, RunArtifact, RunState, RunStatusDto } from '@atelier/shared'
@@ -64,7 +64,7 @@ function setBounded<K, V>(map: Map<K, V>, key: K, value: V, maxSize: number): vo
 }
 
 @Injectable()
-export class RunSyncService implements OnModuleInit, OnModuleDestroy {
+export class RunSyncService implements OnModuleInit, OnApplicationBootstrap, OnModuleDestroy {
   private readonly logger = new Logger('RunSyncService')
   private timer: ReturnType<typeof setInterval> | undefined
   private unsubscribe: (() => void) | undefined
@@ -73,6 +73,7 @@ export class RunSyncService implements OnModuleInit, OnModuleDestroy {
   private readonly promptToConversation = new Map<string, string>()
   private readonly callToConversation = new Map<string, string>()
   private readonly throttleTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  private readonly runDoneListeners = new Set<(row: typeof generationRuns.$inferSelect) => Promise<void>>()
 
   constructor(
     @Inject(DRIZZLE) private readonly db: AtelierDb,
@@ -80,8 +81,23 @@ export class RunSyncService implements OnModuleInit, OnModuleDestroy {
     @Optional() @Inject(ConversationEventBus) private readonly eventBus?: ConversationEventBus,
   ) {}
 
+  onRunDone(listener: (row: typeof generationRuns.$inferSelect) => Promise<void>): () => void {
+    this.runDoneListeners.add(listener)
+    return () => {
+      this.runDoneListeners.delete(listener)
+    }
+  }
+
+  private notifyRunDone(row: typeof generationRuns.$inferSelect): void {
+    if (row.state !== 'done' || !row.artifacts || row.artifacts.length === 0) return
+    for (const listener of [...this.runDoneListeners]) {
+      void listener(row).catch(err => {
+        this.logger.warn(`RunSyncService onRunDone listener failed (${row.promptId}): ${err instanceof Error ? err.message : String(err)}`)
+      })
+    }
+  }
+
   async onModuleInit(): Promise<void> {
-    await this.reconcileOnStartup()
     const registry = this.workbench.runtime.runs
     const hasSubscribe = typeof registry?.subscribe === 'function'
     if (hasSubscribe) {
@@ -96,6 +112,10 @@ export class RunSyncService implements OnModuleInit, OnModuleDestroy {
       })
     }, intervalMs)
     this.timer.unref?.()
+  }
+
+  async onApplicationBootstrap(): Promise<void> {
+    await this.reconcileOnStartup()
   }
 
   onModuleDestroy(): void {
@@ -128,6 +148,14 @@ export class RunSyncService implements OnModuleInit, OnModuleDestroy {
     if (mem) {
       await this.syncPromptFromMem(promptId, mem)
       this.publishLiveRun(conversationId, promptId, mem)
+    }
+    // Always check DB row so runs that were already 'done' at INSERT time still trigger onRunDone.
+    const [latestRow] = await this.db
+      .select()
+      .from(generationRuns)
+      .where(eq(generationRuns.promptId, promptId))
+    if (latestRow && latestRow.state === 'done' && latestRow.artifacts.length > 0) {
+      this.notifyRunDone(latestRow)
     }
   }
 
@@ -304,6 +332,16 @@ export class RunSyncService implements OnModuleInit, OnModuleDestroy {
         finishedAt: nextFinishedAt,
       })
       .where(eq(generationRuns.promptId, row.promptId))
+
+    if (nextState === 'done' && nextArtifacts.length > 0) {
+      this.notifyRunDone({
+        ...row,
+        state: nextState,
+        artifacts: nextArtifacts,
+        error: nextError,
+        finishedAt: nextFinishedAt,
+      })
+    }
     return true
   }
 

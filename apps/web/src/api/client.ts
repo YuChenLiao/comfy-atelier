@@ -1,5 +1,10 @@
 import type {
   ActiveTurnInfo,
+  AssetAspectFilter,
+  AssetInspectResult,
+  AssetItemDto,
+  AssetKind,
+  AssetListResponse,
   ConversationDto,
   CreateConversationInput,
   DiscoverModelsInput,
@@ -119,4 +124,61 @@ export const api = {
   mediaUrl: (filePath: string) => `/api/media/file?path=${encodeURIComponent(filePath)}`,
   previewUrl: (promptId: string, seq?: number) =>
     `/api/runs/${encodeURIComponent(promptId)}/preview${seq !== undefined ? `?seq=${seq}` : ''}`,
+
+  listAssets: (params: {
+    q?: string
+    workflow?: string
+    checkpoint?: string
+    aspect?: AssetAspectFilter
+    favorite?: boolean
+    kind?: AssetKind
+    offset?: number
+    limit?: number
+  } = {}) => {
+    const qs = new URLSearchParams()
+    if (params.q) qs.set('q', params.q)
+    if (params.workflow) qs.set('workflow', params.workflow)
+    if (params.checkpoint) qs.set('checkpoint', params.checkpoint)
+    if (params.aspect) qs.set('aspect', params.aspect)
+    if (params.favorite) qs.set('favorite', '1')
+    if (params.kind) qs.set('kind', params.kind)
+    if (params.offset) qs.set('offset', String(params.offset))
+    if (params.limit) qs.set('limit', String(params.limit))
+    const suffix = qs.toString()
+    return requestJson<AssetListResponse>(`/api/assets${suffix ? `?${suffix}` : ''}`)
+  },
+  listTrashAssets: (offset = 0, limit = 60) =>
+    requestJson<{ items: AssetItemDto[]; total: number }>(`/api/assets/trash?offset=${offset}&limit=${limit}`),
+  listAssetsByPromptId: (promptId: string) =>
+    requestJson<{ items: AssetItemDto[] }>(`/api/assets/by-prompt/${encodeURIComponent(promptId)}`),
+  inspectAsset: (id: string) =>
+    requestJson<AssetInspectResult>(`/api/assets/${encodeURIComponent(id)}`),
+  toggleAssetFavorite: (id: string, favorite?: boolean) =>
+    requestJson<AssetItemDto>(`/api/assets/${encodeURIComponent(id)}/favorite`, {
+      method: 'POST',
+      body: JSON.stringify(favorite === undefined ? {} : { favorite }),
+    }),
+  trashAsset: (id: string) =>
+    requestJson<{ trashed: number }>(`/api/assets/${encodeURIComponent(id)}/trash`, { method: 'POST' }),
+  trashAssetsBatch: (ids: string[]) =>
+    requestJson<{ trashed: number }>('/api/assets/trash/batch', {
+      method: 'POST',
+      body: JSON.stringify({ ids }),
+    }),
+  restoreAsset: (id: string) =>
+    requestJson<AssetItemDto>(`/api/assets/${encodeURIComponent(id)}/restore`, { method: 'POST' }),
+  deleteAssetPermanent: (id: string) =>
+    requestJson<{ ok: true }>(`/api/assets/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  emptyAssetTrash: () =>
+    requestJson<{ deleted: number }>('/api/assets/trash', { method: 'DELETE' }),
+  rerunAsset: (id: string, conversationId?: string) =>
+    requestJson<{ run: GenerationRunDto; conversationId: string; createdConversation: boolean }>(
+      `/api/assets/${encodeURIComponent(id)}/rerun`,
+      {
+        method: 'POST',
+        body: JSON.stringify(conversationId ? { conversationId } : {}),
+      },
+    ),
+  assetThumbUrl: (id: string) => `/api/assets/${encodeURIComponent(id)}/thumb`,
+  assetWorkflowUrl: (id: string) => `/api/assets/${encodeURIComponent(id)}/workflow`,
 }

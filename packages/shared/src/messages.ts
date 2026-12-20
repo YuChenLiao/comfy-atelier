@@ -1,4 +1,4 @@
-import type { LlmProviderId, ToolsetMode } from './models.js'
+import type { AssetKind, LlmProviderId, ToolsetMode } from './models.js'
 
 export type MessageRole = 'system' | 'user' | 'assistant' | 'tool'
 
@@ -44,6 +44,20 @@ export interface NoticePart {
   text: string
 }
 
+export interface AssetRefPart {
+  type: 'asset_ref'
+  assetId: string
+  path: string
+  name: string
+  mime: string
+  kind: AssetKind
+  workflowId?: string
+  width?: number | null
+  height?: number | null
+  seed?: string
+  promptSummary?: string
+}
+
 export type MessagePart =
   | TextPart
   | ReasoningPart
@@ -51,6 +65,7 @@ export type MessagePart =
   | ToolCallPart
   | ToolResultPart
   | NoticePart
+  | AssetRefPart
 
 export interface ConversationDto {
   id: string
@@ -94,6 +109,8 @@ export interface ChatRequestInput {
   text: string
   /** Opaque ids issued by POST /api/media/upload; never filesystem paths. */
   images?: Array<{ uploadId: string }>
+  /** Server-issued asset UUIDs attached via "Add to chat"; never filesystem paths. */
+  assetIds?: string[]
   provider?: LlmProviderId
   model?: string
   toolset?: ToolsetMode

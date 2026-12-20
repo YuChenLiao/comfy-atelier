@@ -9,6 +9,7 @@ const BASE_TOOL_NAMES = new Set<string>([
   'comfyui_run',
   'comfyui_runs',
   'comfyui_rerun',
+  'atelier_inspect_asset',
 ])
 
 const GROUP_TOOL_NAMES: Record<DynamicToolGroup, readonly string[]> = {

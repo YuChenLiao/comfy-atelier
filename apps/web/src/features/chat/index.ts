@@ -1,5 +1,6 @@
 export { ChatTimeline } from './ChatTimeline.js'
 export { Composer } from './Composer.js'
 export type { AttachedImage, AttachedMedia, ComposerHandle } from './Composer.js'
+export { useChatSession } from './useChatSession.js'
 export { useConversationEvents } from './useConversationEvents.js'
 export { useConversationStreams } from './useConversationStreams.js'

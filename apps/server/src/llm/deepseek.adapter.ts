@@ -25,6 +25,16 @@ export function buildDeepSeekMessages(systemPrompt: string, history: MessageDto[
         if (p.type === 'text') texts.push(p.text)
         else if (p.type === 'notice') texts.push(`[后台任务通知]\n${p.text}`)
         else if (p.type === 'image') imgRefs.push(`[用户参考图本地路径: ${p.path}${p.name ? ` (${p.name})` : ''}]`)
+        else if (p.type === 'asset_ref') {
+          const dims = p.width && p.height ? ` | 尺寸=${p.width}x${p.height}` : ''
+          const wf = p.workflowId ? ` | 工作流=${p.workflowId}` : ''
+          const seed = p.seed ? ` | seed=${p.seed}` : ''
+          const summary = p.promptSummary ? ` | 摘要="${p.promptSummary}"` : ''
+          imgRefs.push(
+            `[引用资产 assetId=${p.assetId} | 文件=${p.name} | 路径=${p.path}${wf}${dims}${seed}${summary}]`
+            + `（如需完整正/负提示词与全部参数，请调用 atelier_inspect_asset(assetId="${p.assetId}")）`,
+          )
+        }
       }
       const nextContent = [...texts, ...imgRefs].join('\n').trim() || ''
       const prev = out[out.length - 1]

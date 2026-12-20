@@ -1,35 +1,46 @@
 import { useState } from 'react'
+import type { ReactNode } from 'react'
 import { FolderKanban, Images, PanelRightClose, Workflow } from 'lucide-react'
 import type { WorkbenchStatusDto } from '@atelier/shared'
 
-type RightPanelTab = 'workflows' | 'materials' | 'gallery'
+type RightPanelTab = 'gallery' | 'workflows' | 'materials'
 
 interface RightPanelSlotProps {
   workbench: WorkbenchStatusDto | null
   runsCount: number
+  expanded?: boolean
+  gallerySlot?: ReactNode
   onClose: () => void
 }
 
 const TABS: Array<{ id: RightPanelTab; label: string; icon: typeof Workflow }> = [
+  { id: 'gallery', label: '资产库', icon: Images },
   { id: 'workflows', label: '工作流', icon: Workflow },
   { id: 'materials', label: '素材库', icon: FolderKanban },
-  { id: 'gallery', label: '画廊', icon: Images },
 ]
 
-export function RightPanelSlot({ workbench, runsCount, onClose }: RightPanelSlotProps) {
-  const [tab, setTab] = useState<RightPanelTab>('workflows')
+export function RightPanelSlot({
+  workbench,
+  runsCount,
+  expanded = false,
+  gallerySlot,
+  onClose,
+}: RightPanelSlotProps) {
+  const [tab, setTab] = useState<RightPanelTab>('gallery')
+  const isWide = expanded && tab === 'gallery'
 
   return (
     <aside
       aria-label="右侧画室工作台槽位"
-      className="flex h-full w-80 shrink-0 flex-col border-l border-[var(--at-border)] bg-[var(--at-sidebar)]"
+      className={
+        isWide
+          ? 'fixed inset-y-0 right-0 z-40 flex h-full w-[min(92vw,1160px)] flex-col border-l border-[var(--at-border-strong)] bg-[var(--at-sidebar)] shadow-2xl'
+          : 'flex h-full w-88 shrink-0 flex-col border-l border-[var(--at-border)] bg-[var(--at-sidebar)]'
+      }
     >
       <div className="flex h-13 shrink-0 items-center justify-between border-b border-[var(--at-border)] px-3.5">
         <div className="flex items-center gap-2">
           <span className="text-xs font-semibold text-[var(--at-ink)]">画室工作台</span>
-          <span className="rounded-full border border-[var(--at-accent-border)] bg-[var(--at-accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--at-accent)]">
-            复用槽位
-          </span>
         </div>
         <button
           type="button"
@@ -63,58 +74,45 @@ export function RightPanelSlot({ workbench, runsCount, onClose }: RightPanelSlot
         })}
       </div>
 
-      <div className="flex-1 overflow-y-auto p-3.5 text-xs">
-        {tab === 'workflows' && (
-          <div className="space-y-3">
-            <div className="rounded-xl border border-dashed border-[var(--at-border-strong)] bg-[var(--at-surface)] p-4">
-              <div className="font-medium text-[var(--at-ink)]">工作流管理槽位</div>
-              <p className="mt-1.5 leading-relaxed text-[var(--at-ink-secondary)]">
-                预留用于复用 dsh 插件侧的工作流列表、启用/停用开关、IO 槽位检查与预设快捷套用。
-              </p>
-              <div className="mt-3 flex items-center justify-between rounded-lg bg-[var(--at-elevated)] px-2.5 py-2 text-[11px] text-[var(--at-ink-secondary)]">
-                <span>已启用模板</span>
-                <span className="font-mono font-semibold text-[var(--at-accent)]">
-                  {workbench ? `${workbench.enabledWorkflowCount} / ${workbench.workflowCount}` : '—'}
-                </span>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {tab === 'materials' && (
-          <div className="space-y-3">
-            <div className="rounded-xl border border-dashed border-[var(--at-border-strong)] bg-[var(--at-surface)] p-4">
-              <div className="font-medium text-[var(--at-ink)]">素材与画风库槽位</div>
-              <p className="mt-1.5 leading-relaxed text-[var(--at-ink-secondary)]">
-                预留用于复用 dsh 插件侧的角色设定、服饰、姿态图、画风图鉴与个人素材快捷插入。
-              </p>
-            </div>
-          </div>
-        )}
-
-        {tab === 'gallery' && (
-          <div className="space-y-3">
-            <div className="rounded-xl border border-dashed border-[var(--at-border-strong)] bg-[var(--at-surface)] p-4">
-              <div className="font-medium text-[var(--at-ink)]">画廊与任务队列槽位</div>
-              <p className="mt-1.5 leading-relaxed text-[var(--at-ink-secondary)]">
-                预留用于复用 dsh 插件侧的全局出图画廊、星标配方检索、批量任务队列与一键中断控制。
-              </p>
-              <div className="mt-3 space-y-1.5">
-                <div className="flex items-center justify-between rounded-lg bg-[var(--at-elevated)] px-2.5 py-1.5 text-[11px] text-[var(--at-ink-secondary)]">
-                  <span>当前会话生图记录</span>
-                  <span className="font-mono font-semibold text-[var(--at-accent)]">{runsCount}</span>
-                </div>
-                <div className="flex items-center justify-between rounded-lg bg-[var(--at-elevated)] px-2.5 py-1.5 text-[11px] text-[var(--at-ink-secondary)]">
-                  <span>后台活跃任务</span>
-                  <span className="font-mono font-semibold text-[var(--at-ink)]">
-                    {workbench ? workbench.activeRuns : '—'}
+      {tab === 'gallery' && gallerySlot ? (
+        <div className="min-h-0 flex-1 overflow-hidden">{gallerySlot}</div>
+      ) : (
+        <div className="flex-1 overflow-y-auto p-3.5 text-xs">
+          {tab === 'workflows' && (
+            <div className="space-y-3">
+              <div className="rounded-xl border border-dashed border-[var(--at-border-strong)] bg-[var(--at-surface)] p-4">
+                <div className="font-medium text-[var(--at-ink)]">工作流管理槽位</div>
+                <p className="mt-1.5 leading-relaxed text-[var(--at-ink-secondary)]">
+                  预留用于复用 dsh 插件侧的工作流列表、启用/停用开关、IO 槽位检查与预设快捷套用。
+                </p>
+                <div className="mt-3 flex items-center justify-between rounded-lg bg-[var(--at-elevated)] px-2.5 py-2 text-[11px] text-[var(--at-ink-secondary)]">
+                  <span>已启用模板</span>
+                  <span className="font-mono font-semibold text-[var(--at-accent)]">
+                    {workbench ? `${workbench.enabledWorkflowCount} / ${workbench.workflowCount}` : '—'}
                   </span>
                 </div>
               </div>
             </div>
-          </div>
-        )}
-      </div>
+          )}
+
+          {tab === 'materials' && (
+            <div className="space-y-3">
+              <div className="rounded-xl border border-dashed border-[var(--at-border-strong)] bg-[var(--at-surface)] p-4">
+                <div className="font-medium text-[var(--at-ink)]">素材与画风库槽位</div>
+                <p className="mt-1.5 leading-relaxed text-[var(--at-ink-secondary)]">
+                  预留用于复用 dsh 插件侧的角色设定、服饰、姿态图、画风图鉴与收藏配方库（已与资产库收藏打通）。
+                </p>
+              </div>
+            </div>
+          )}
+
+          {tab === 'gallery' && (
+            <div className="rounded-xl border border-dashed border-[var(--at-border-strong)] bg-[var(--at-surface)] p-4 text-[var(--at-ink-secondary)]">
+              当前会话生图记录：{runsCount}
+            </div>
+          )}
+        </div>
+      )}
     </aside>
   )
 }

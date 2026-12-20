@@ -6,6 +6,7 @@ Comfy Atelier 是基于 `agent-comfyui-workbench-core` 构建的对话式多模�
 - 长期演进路线图：[doc/roadmap-m1-m5.md](doc/roadmap-m1-m5.md)
 - M1 执行计划：[doc/m1-execution-plan.md](doc/m1-execution-plan.md)
 - M2 执行计划：[doc/m2-execution-plan.md](doc/m2-execution-plan.md)
+- 资产库与引用计划：[doc/m2-assets-and-references-plan.md](doc/m2-assets-and-references-plan.md)
 - 调度与状态流转图：[doc/diagrams/README.md](doc/diagrams/README.md)
 
 ---
@@ -32,7 +33,8 @@ comfy-atelier/
 ├── packages/shared/           # 纯 TypeScript 共享契约（DTO、SSE 事件、消息与运行状态类型）
 ├── apps/server/               # NestJS 12 + Drizzle + PGlite/PG + @cwb/core 后端
 │   └── src/
-│       ├── agent/             # AgentLoop（用户/Reactive 回合）、ConversationTurnLock、FollowupQueue、工具批次
+│       ├── agent/             # AgentLoop（用户/Reactive 回合）、ConversationTurnLock、FollowupQueue、原生工具（atelier_inspect_asset）
+│       ├── assets/            # @Global() AssetsModule：PG assets 表自动入库、筛选、缩略图、收藏联动、软删除回收站、资产重跑
 │       ├── chat/              # ChatController（/chat、/events、/abort）、ConversationsController、请求校验
 │       ├── database/          # Drizzle Schema、PGlite/PG 初始化与增量 DDL
 │       ├── events/            # @Global() EventsModule：ConversationEventBus（会话级常驻 SSE 扇出与心跳）
@@ -45,9 +47,10 @@ comfy-atelier/
         ├── app.css            # 日间（白底蓝调）/ 黑夜（黑底琥珀金）语义化 CSS 变量
         ├── App.tsx            # 顶层会话编排壳（仅负责装配，不堆具体业务细节）
         └── features/          # 按具体业务域划分的前端模块（高内聚、低耦合）
-            ├── layout/        # 界面壳：Sidebar、TopStatusBar、RightPanelSlot（预留 dsh 复用槽位）
-            ├── chat/          # 对话域：ChatTimeline、Composer（附件拖放、模型选择）
-            ├── runs/          # 生图任务域：GenerationRunCard、ArtifactLightbox、轮询状态机
+            ├── layout/        # 界面壳：Sidebar、TopStatusBar、RightPanelSlot（纯布局槽位 + 宽屏展开）
+            ├── assets/        # 资产库域：AssetsPanel、AssetMasonryGrid（不裁剪瀑布流）、AssetCard、AssetTrashModal
+            ├── chat/          # 对话域：ChatTimeline、Composer（附件拖放、资产引用芯片、模型选择）、useChatSession/Events/Streams
+            ├── runs/          # 生图任务域：GenerationRunCard（可展开参数面板）、RunParamsPanel、ArtifactLightbox、轮询状态机
             └── settings/      # 配置域：SettingsModal（API 协议、Key、Base URL、高级环境项）
 ```
 

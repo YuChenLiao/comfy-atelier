@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import { ChevronDown, ChevronRight, Film, Music, Sparkles, Wrench } from 'lucide-react'
-import type { GenerationRunDto, MessageDto, RunArtifact, RunStatusDto } from '@atelier/shared'
+import type { AssetRefPart, GenerationRunDto, MessageDto, RunArtifact, RunStatusDto } from '@atelier/shared'
 import { api } from '../../api/client.js'
 import { GenerationRunCard } from '../runs/index.js'
 
@@ -16,6 +16,8 @@ interface ChatTimelineProps {
   isStreaming: boolean
   disabled?: boolean
   onOpenLightbox: (artifact: RunArtifact, run: RunStatusDto) => void
+  onOpenAssetRef?: (refPart: AssetRefPart) => void
+  onAddRunArtifactToChat?: (promptId: string, artifact: RunArtifact) => void
   onRerun: (artifact: RunArtifact, promptId: string) => void
   onStarToggle: (promptId: string, starred: boolean) => void
   onSuggestionClick: (text: string) => void
@@ -53,6 +55,8 @@ export function ChatTimeline({
   isStreaming,
   disabled,
   onOpenLightbox,
+  onOpenAssetRef,
+  onAddRunArtifactToChat,
   onRerun,
   onStarToggle,
   onSuggestionClick,
@@ -115,7 +119,8 @@ export function ChatTimeline({
             const notices = msg.parts.filter(p => p.type === 'notice')
             const texts = msg.parts.filter(p => p.type === 'text')
             const mediaParts = msg.parts.filter(p => p.type === 'image')
-            if (notices.length > 0 && texts.length === 0 && mediaParts.length === 0) {
+            const assetRefParts = msg.parts.filter((p): p is AssetRefPart => p.type === 'asset_ref')
+            if (notices.length > 0 && texts.length === 0 && mediaParts.length === 0 && assetRefParts.length === 0) {
               return (
                 <div key={msg.id} className="flex items-center justify-center py-1">
                   <div className="inline-flex items-center gap-2 rounded-full border border-[var(--at-border)] bg-[var(--at-elevated)] px-3 py-1 text-[11px] text-[var(--at-ink-muted)]">
@@ -128,6 +133,45 @@ export function ChatTimeline({
             return (
               <div key={msg.id} className="flex justify-end">
                 <div className="max-w-[82%] space-y-2 rounded-2xl rounded-tr-sm border border-[var(--at-user-border)] bg-[var(--at-user-bg)] px-4 py-2.5 text-sm text-[var(--at-ink)]">
+                  {assetRefParts.length > 0 && (
+                    <div className="flex flex-wrap gap-2">
+                      {assetRefParts.map(refPart => (
+                        <button
+                          key={refPart.assetId}
+                          type="button"
+                          onClick={() => onOpenAssetRef?.(refPart)}
+                          className="flex max-w-[260px] items-center gap-2 rounded-lg border border-[var(--at-accent-border)] bg-[var(--at-surface)] p-1.5 text-left transition hover:border-[var(--at-accent)]"
+                        >
+                          {refPart.kind === 'image' ? (
+                            <img
+                              src={api.assetThumbUrl(refPart.assetId)}
+                              alt={refPart.name}
+                              className="h-11 w-11 shrink-0 rounded-md object-cover"
+                            />
+                          ) : (
+                            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md bg-[var(--at-elevated)] text-[var(--at-accent)]">
+                              <Sparkles className="h-4 w-4" />
+                            </div>
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1 text-[11px] font-medium">
+                              <span className="rounded bg-[var(--at-accent-soft)] px-1 py-0.5 text-[9px] text-[var(--at-accent)]">引用</span>
+                              <span className="truncate text-[var(--at-ink)]">{refPart.workflowId || refPart.name}</span>
+                            </div>
+                            <div className="mt-0.5 truncate text-[10px] text-[var(--at-ink-muted)]">
+                              {refPart.width && refPart.height ? `${refPart.width}×${refPart.height}` : refPart.name}
+                              {refPart.seed ? ` · seed ${refPart.seed}` : ''}
+                            </div>
+                            {refPart.promptSummary && (
+                              <div className="truncate text-[10px] text-[var(--at-ink-secondary)]">
+                                {refPart.promptSummary}
+                              </div>
+                            )}
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                   {mediaParts.length > 0 && (
                     <div className="flex flex-wrap gap-2">
                       {mediaParts.map((att, i) => {
@@ -218,6 +262,7 @@ export function ChatTimeline({
                     onOpenLightbox={onOpenLightbox}
                     onRerun={onRerun}
                     onStarToggle={onStarToggle}
+                    onAddToChat={onAddRunArtifactToChat}
                   />
                 ))}
               </div>
@@ -243,6 +288,7 @@ export function ChatTimeline({
                   onOpenLightbox={onOpenLightbox}
                   onRerun={onRerun}
                   onStarToggle={onStarToggle}
+                  onAddToChat={onAddRunArtifactToChat}
                 />
               </div>
             ))}

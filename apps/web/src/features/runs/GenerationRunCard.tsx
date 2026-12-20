@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
-import { AlertCircle, CheckCircle2, Loader2, Maximize2, RefreshCw, Square, Star } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { AlertCircle, CheckCircle2, ChevronDown, ChevronUp, Loader2, Maximize2, MessageSquarePlus, RefreshCw, Square, Star } from 'lucide-react'
 import type { GenerationRunDto, RunArtifact, RunStatusDto } from '@atelier/shared'
 import { api, ApiError } from '../../api/client.js'
+import { extractRunSummary } from './run-params.js'
+import { RunParamsPanel } from './RunParamsPanel.js'
 import { nextPollDelayMs, RUN_POLL_STOP_STATES, shouldAutoPollInitial } from './run-poll-policy.js'
 
 interface GenerationRunCardProps {
@@ -13,6 +15,7 @@ interface GenerationRunCardProps {
   onOpenLightbox: (artifact: RunArtifact, run: RunStatusDto) => void
   onRerun: (artifact: RunArtifact, promptId: string) => void
   onStarToggle: (promptId: string, starred: boolean) => void
+  onAddToChat?: (promptId: string, artifact: RunArtifact) => void
 }
 
 export function GenerationRunCard({
@@ -24,6 +27,7 @@ export function GenerationRunCard({
   onOpenLightbox,
   onRerun,
   onStarToggle,
+  onAddToChat,
 }: GenerationRunCardProps) {
   const [status, setStatus] = useState<RunStatusDto>({
     promptId,
@@ -41,8 +45,10 @@ export function GenerationRunCard({
   const [isNotFound, setIsNotFound] = useState(false)
   const [isRechecking, setIsRechecking] = useState(false)
   const [isCancelling, setIsCancelling] = useState(false)
+  const [paramsOpen, setParamsOpen] = useState(false)
   const [pollEpoch, setPollEpoch] = useState(0)
   const stopPollingRef = useRef<(() => void) | null>(null)
+  const paramSummary = useMemo(() => extractRunSummary(status.vars), [status.vars])
 
   useEffect(() => {
     if (!liveStatus) return
@@ -201,6 +207,17 @@ export function GenerationRunCard({
         </div>
 
         <div className="flex items-center gap-2">
+          {paramSummary.hasAny && (
+            <button
+              type="button"
+              aria-expanded={paramsOpen}
+              onClick={() => setParamsOpen(v => !v)}
+              className="inline-flex items-center gap-0.5 rounded-md border border-[var(--at-border-strong)] bg-[var(--at-surface)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--at-ink-secondary)] transition hover:border-[var(--at-accent-border)] hover:text-[var(--at-accent)]"
+            >
+              <span>参数</span>
+              {paramsOpen ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+            </button>
+          )}
           {isActive && (
             <button
               type="button"
@@ -225,6 +242,9 @@ export function GenerationRunCard({
           />
         </div>
       )}
+
+      {/* 可展开提示词与简略参数 */}
+      {paramsOpen && paramSummary.hasAny && <RunParamsPanel summary={paramSummary} />}
 
       {/* 内容区：潜空间实时帧 or 高清成图网格 */}
       <div className="p-3">
@@ -276,6 +296,19 @@ export function GenerationRunCard({
                     >
                       <RefreshCw className="h-3.5 w-3.5" />
                     </button>
+                    {onAddToChat && (
+                      <button
+                        type="button"
+                        title="加入对话（引用参数）"
+                        onClick={e => {
+                          e.stopPropagation()
+                          onAddToChat(promptId, art)
+                        }}
+                        className="rounded-md bg-black/50 p-1.5 text-zinc-200 backdrop-blur transition hover:bg-black/75"
+                      >
+                        <MessageSquarePlus className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                     <button
                       type="button"
                       title="放大查看"

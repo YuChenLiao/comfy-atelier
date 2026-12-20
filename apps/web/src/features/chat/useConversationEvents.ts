@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { RefObject } from 'react'
-import type { AtelierSseEvent, GenerationRunDto, RunStatusDto } from '@atelier/shared'
+import type { AssetItemDto, AtelierSseEvent, GenerationRunDto, RunStatusDto } from '@atelier/shared'
 import { api } from '../../api/client.js'
 
 const RECONNECT_DELAYS_MS = [1000, 2000, 4000, 8000, 15_000]
@@ -12,6 +12,7 @@ export interface UseConversationEventsOptions {
   onRemoteTurnEvent: (conversationId: string, event: AtelierSseEvent) => void
   onRunRegistered: (run: GenerationRunDto) => void
   onRunUpdated: (run: RunStatusDto, previewDropped?: boolean) => void
+  onAssetCreated?: (asset: AssetItemDto) => void
   onConversationUpdated: (conversationId: string, title?: string) => void
   onReconnectSync: (conversationId: string) => void
 }
@@ -102,6 +103,11 @@ export function useConversationEvents(opts: UseConversationEventsOptions): {
         if (parsed.type === 'run_registered') {
           if (parsed.turnId && ownTurnIdsRef.current?.has(parsed.turnId)) return
           cb.onRunRegistered(parsed.run)
+          return
+        }
+
+        if (parsed.type === 'asset_created') {
+          cb.onAssetCreated?.(parsed.asset)
           return
         }
 

@@ -126,3 +126,58 @@ export interface WorkbenchStatusDto {
     objectInfo: boolean
   }
 }
+
+export type AssetKind = 'image' | 'video' | 'audio'
+
+export type AssetAspectFilter = '' | 'landscape' | 'portrait' | 'square'
+
+export interface AssetItemDto {
+  id: string
+  filePath: string
+  fileName: string
+  kind: AssetKind
+  mime: string
+  bytes: number | null
+  width: number | null
+  height: number | null
+  promptId: string | null
+  conversationId: string | null
+  workflowId: string
+  checkpoint: string
+  positivePrompt: string
+  negativePrompt: string
+  seed: string
+  vars: Record<string, unknown>
+  favorite: boolean
+  trashedAt: string | null
+  createdAt: string
+}
+
+export interface AssetListResponse {
+  items: AssetItemDto[]
+  total: number
+  hasMore: boolean
+  workflows: string[]
+  checkpoints: string[]
+}
+
+export interface AssetInspectResult {
+  ok: true
+  assetId: string
+  filePath: string
+  fileName: string
+  kind: AssetKind
+  mime: string
+  width: number | null
+  height: number | null
+  workflowId: string
+  checkpoint: string
+  seed: string
+  positivePrompt: string
+  negativePrompt: string
+  vars: Record<string, unknown>
+  favorite: boolean
+  promptId: string | null
+  loras?: string[]
+  hasWorkflowJson?: boolean
+}

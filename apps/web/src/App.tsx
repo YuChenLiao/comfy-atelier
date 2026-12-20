@@ -1,21 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Upload } from 'lucide-react'
-import type {
-  ConversationDto,
-  GenerationRunDto,
-  LlmProviderId,
-  MessageDto,
-  ModelInfo,
-  PublicSettings,
-  RunArtifact,
-  RunStatusDto,
-  ToolsetMode,
-  WorkbenchStatusDto,
-} from '@atelier/shared'
+import type { AssetItemDto, AssetRefPart, RunArtifact, RunStatusDto } from '@atelier/shared'
 import { api } from './api/client.js'
-import { streamChatTurn } from './api/sse.js'
-import { ChatTimeline, Composer, useConversationEvents, useConversationStreams } from './features/chat/index.js'
-import type { AttachedMedia, ComposerHandle } from './features/chat/index.js'
+import { AssetsPanel } from './features/assets/index.js'
+import { ChatTimeline, Composer, useChatSession } from './features/chat/index.js'
+import type { ComposerHandle } from './features/chat/index.js'
 import { RightPanelSlot, Sidebar, TopStatusBar } from './features/layout/index.js'
 import type { AtelierTheme } from './features/layout/index.js'
 import { ArtifactLightbox } from './features/runs/index.js'
@@ -25,336 +14,103 @@ function readStorage(key: string): string | null {
   try { return localStorage.getItem(key) } catch { return null }
 }
 
-function appendUniqueMessage(prev: MessageDto[], msg: MessageDto): MessageDto[] {
-  return prev.some(m => m.id === msg.id) ? prev : [...prev, msg]
-}
-
-function mergeRunStatus(prev: Map<string, GenerationRunDto>, run: RunStatusDto): Map<string, GenerationRunDto> {
-  const existing = prev.get(run.promptId)
-  if (!existing) return prev
-  const next = new Map(prev)
-  next.set(run.promptId, {
-    ...existing,
-    state: run.state,
-    ...(run.artifacts && run.artifacts.length > 0 ? { artifacts: run.artifacts } : {}),
-    ...(run.error !== undefined ? { error: run.error } : {}),
-    ...(run.starred !== undefined ? { starred: run.starred } : {}),
-  })
-  return next
-}
+type LightboxState =
+  | { kind: 'run'; artifact: RunArtifact; run: RunStatusDto }
+  | { kind: 'asset'; asset: AssetItemDto }
 
 export function App() {
-  const [settings, setSettings] = useState<PublicSettings | null>(null)
-  const [workbench, setWorkbench] = useState<WorkbenchStatusDto | null>(null)
-  const [models, setModels] = useState<ModelInfo[]>([])
-  const [conversations, setConversations] = useState<ConversationDto[]>([])
-  const [activeId, setActiveId] = useState<string | null>(null)
-  const [messages, setMessages] = useState<MessageDto[]>([])
-  const [runsByPromptId, setRunsByPromptId] = useState<Map<string, GenerationRunDto>>(new Map())
-
-  const [provider, setProvider] = useState<LlmProviderId>('deepseek')
-  const [model, setModel] = useState('deepseek-chat')
-  const [toolset, setToolset] = useState<ToolsetMode>('lite')
-
-  const [isLoadingConversation, setIsLoadingConversation] = useState(false)
-  const [errorBanner, setErrorBanner] = useState('')
+  const session = useChatSession()
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const [lightbox, setLightbox] = useState<{ artifact: RunArtifact; run: RunStatusDto } | null>(null)
+  const [lightbox, setLightbox] = useState<LightboxState | null>(null)
   const [theme, setTheme] = useState<AtelierTheme>(() => (readStorage('atelier-theme') === 'dark' ? 'dark' : 'light'))
   const [rightPanelOpen, setRightPanelOpen] = useState<boolean>(() => readStorage('atelier-right-panel') !== 'closed')
+  const [galleryExpanded, setGalleryExpanded] = useState(false)
   const [isDraggingFiles, setIsDraggingFiles] = useState(false)
 
   const composerRef = useRef<ComposerHandle | null>(null)
   const dragDepthRef = useRef(0)
-  const activeIdRef = useRef<string | null>(null)
-  const loadSeqRef = useRef(0)
-  const skipNextLoadIdRef = useRef<string | null>(null)
-  const isLoadingRef = useRef(false)
-  const ownTurnIdsRef = useRef<Set<string>>(new Set())
-
-  const streams = useConversationStreams(activeId)
-  const isBusy = streams.isStreaming || isLoadingConversation
-
-  activeIdRef.current = activeId
-  isLoadingRef.current = isLoadingConversation
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark')
-    try {
-      localStorage.setItem('atelier-theme', theme)
-    } catch {
-      // ignore storage errors
-    }
+    try { localStorage.setItem('atelier-theme', theme) } catch { /* ignore */ }
   }, [theme])
 
   useEffect(() => {
-    try {
-      localStorage.setItem('atelier-right-panel', rightPanelOpen ? 'open' : 'closed')
-    } catch {
-      // ignore storage errors
-    }
+    try { localStorage.setItem('atelier-right-panel', rightPanelOpen ? 'open' : 'closed') } catch { /* ignore */ }
   }, [rightPanelOpen])
-
-  const refreshModels = useCallback(async () => {
-    const res = await api.listModels().catch(() => ({ models: [] }))
-    setModels(res.models)
-  }, [])
-
-  useEffect(() => {
-    void (async () => {
-      try {
-        const [cfg, convList, wb] = await Promise.all([
-          api.getSettings(),
-          api.listConversations(),
-          api.getWorkbenchStatus().catch(() => null),
-        ])
-        setSettings(cfg)
-        setProvider(cfg.defaultProvider)
-        setModel(cfg.defaultModel)
-        setToolset(cfg.defaultToolset)
-        setConversations(convList.conversations)
-        setWorkbench(wb)
-        if (convList.conversations.length > 0) {
-          setActiveId(convList.conversations[0]!.id)
-        }
-        await refreshModels()
-      } catch (err) {
-        setErrorBanner(`连接后端服务失败：${err instanceof Error ? err.message : String(err)}`)
-      }
-    })()
-  }, [refreshModels])
-
-  useEffect(() => {
-    if (!activeId) {
-      loadSeqRef.current += 1
-      setIsLoadingConversation(false)
-      setMessages([])
-      setRunsByPromptId(new Map())
-      return
-    }
-    if (skipNextLoadIdRef.current === activeId) {
-      skipNextLoadIdRef.current = null
-      setIsLoadingConversation(false)
-      return
-    }
-
-    const seq = ++loadSeqRef.current
-    const ac = new AbortController()
-    setIsLoadingConversation(true)
-
-    void (async () => {
-      try {
-        const detail = await api.getConversation(activeId, ac.signal)
-        if (ac.signal.aborted || seq !== loadSeqRef.current || activeIdRef.current !== activeId) return
-        setMessages(detail.messages)
-        setProvider(detail.conversation.provider)
-        setModel(detail.conversation.model)
-        setToolset(detail.conversation.toolset)
-        setRunsByPromptId(new Map(detail.runs.map(r => [r.promptId, r])))
-        if (detail.activeTurn && !ownTurnIdsRef.current.has(detail.activeTurn.turnId)) {
-          streams.beginRemoteStream(activeId)
-        }
-      } catch (err) {
-        if (ac.signal.aborted || seq !== loadSeqRef.current) return
-        setErrorBanner(`加载会话失败：${err instanceof Error ? err.message : String(err)}`)
-      } finally {
-        if (seq === loadSeqRef.current) {
-          setIsLoadingConversation(false)
-        }
-      }
-    })()
-
-    return () => {
-      ac.abort()
-    }
-  }, [activeId])
-
-  const reloadConversationSnapshot = useCallback((conversationId: string) => {
-    void api.getConversation(conversationId).then(detail => {
-      if (activeIdRef.current !== conversationId) return
-      setMessages(detail.messages)
-      setRunsByPromptId(new Map(detail.runs.map(r => [r.promptId, r])))
-      if (detail.activeTurn && !ownTurnIdsRef.current.has(detail.activeTurn.turnId)) {
-        streams.beginRemoteStream(conversationId)
-      }
-    }).catch(() => {})
-  }, [streams])
-
-  const { sseConnected, liveStatusByPromptId } = useConversationEvents({
-    activeId,
-    ownTurnIdsRef,
-    onRemoteTurnActive: convId => streams.beginRemoteStream(convId),
-    onRemoteTurnEvent: (convId, ev) => {
-      streams.applyStreamEvent(convId, ev)
-      if (activeIdRef.current !== convId) return
-      if (ev.type === 'turn_start' && ev.userMessage) setMessages(prev => appendUniqueMessage(prev, ev.userMessage!))
-      else if (ev.type === 'message_committed') setMessages(prev => appendUniqueMessage(prev, ev.message))
-      else if (ev.type === 'turn_error') setErrorBanner(ev.message)
-      else if (ev.type === 'turn_end') void api.getWorkbenchStatus().then(setWorkbench).catch(() => {})
-    },
-    onRunRegistered: run => setRunsByPromptId(prev => new Map(prev).set(run.promptId, run)),
-    onRunUpdated: run => setRunsByPromptId(prev => mergeRunStatus(prev, run)),
-    onConversationUpdated: (convId, title) => {
-      if (title) setConversations(prev => prev.map(c => (c.id === convId ? { ...c, title } : c)))
-    },
-    onReconnectSync: reloadConversationSnapshot,
-  })
-
-  const createConversation = async (skipInitialLoad = false): Promise<ConversationDto | null> => {
-    const conv = await api.createConversation({ provider, model, toolset })
-    if (skipInitialLoad) {
-      skipNextLoadIdRef.current = conv.id
-    }
-    setConversations(prev => [conv, ...prev])
-    setActiveId(conv.id)
-    setMessages([])
-    setRunsByPromptId(new Map())
-    return conv
-  }
-
-  const handleSelectConversation = (id: string): void => {
-    if (id === activeIdRef.current) return
-    const prevId = activeIdRef.current
-    if (prevId && !streams.isConversationStreaming(prevId)) {
-      streams.clearStream(prevId)
-    }
-    setActiveId(id)
-  }
-
-  const deleteConversation = async (id: string): Promise<void> => {
-    if (streams.isConversationStreaming(id)) return
-    try {
-      await api.deleteConversation(id)
-      streams.clearStream(id)
-      setConversations(prev => {
-        const next = prev.filter(c => c.id !== id)
-        if (activeIdRef.current === id) setActiveId(next[0]?.id ?? null)
-        return next
-      })
-    } catch (err) {
-      setErrorBanner(`删除会话失败：${err instanceof Error ? err.message : String(err)}`)
-    }
-  }
-
-  const sendMessage = async (text: string, images: AttachedMedia[]): Promise<boolean> => {
-    if (isLoadingRef.current) return false
-    const currentActiveId = activeIdRef.current
-    if (streams.isConversationStreaming(currentActiveId)) return false
-
-    setErrorBanner('')
-    let targetId = currentActiveId
-    try {
-      if (!targetId) {
-        const created = await createConversation(true)
-        if (!created) return false
-        targetId = created.id
-      }
-    } catch (err) {
-      setErrorBanner(err instanceof Error ? err.message : String(err))
-      return false
-    }
-
-    const ac = new AbortController()
-    const clientTurnId = crypto.randomUUID()
-    ownTurnIdsRef.current.add(clientTurnId)
-    streams.beginStream(targetId, ac)
-
-    let accepted = false
-    let keepPartialOutput = false
-
-    try {
-      await streamChatTurn(
-        targetId,
-        {
-          text,
-          images: images.map(image => ({ uploadId: image.uploadId })),
-          provider,
-          model,
-          toolset,
-          clientTurnId,
-        },
-        ev => {
-          const isVisible = activeIdRef.current === targetId
-          streams.applyStreamEvent(targetId, ev)
-          switch (ev.type) {
-            case 'turn_start':
-              accepted = true
-              if (isVisible && ev.userMessage) setMessages(prev => appendUniqueMessage(prev, ev.userMessage!))
-              break
-            case 'run_registered':
-              if (isVisible) setRunsByPromptId(prev => new Map(prev).set(ev.run.promptId, ev.run))
-              break
-            case 'message_committed':
-              if (isVisible) setMessages(prev => appendUniqueMessage(prev, ev.message))
-              break
-            case 'conversation_updated':
-              if (ev.title) {
-                setConversations(prev =>
-                  prev.map(c => (c.id === ev.conversationId ? { ...c, title: ev.title! } : c)),
-                )
-              }
-              break
-            case 'turn_error':
-              if (isVisible) setErrorBanner(ev.message)
-              break
-            default:
-              break
-          }
-        },
-        ac.signal,
-      )
-      return true
-    } catch (err) {
-      if (!ac.signal.aborted) {
-        keepPartialOutput = true
-        if (activeIdRef.current === targetId) {
-          setErrorBanner(err instanceof Error ? err.message : String(err))
-        }
-      }
-      return accepted
-    } finally {
-      ownTurnIdsRef.current.delete(clientTurnId)
-      streams.finishStream(targetId, keepPartialOutput)
-      void api.getWorkbenchStatus().then(setWorkbench).catch(() => {})
-    }
-  }
 
   const handleStarToggle = async (promptId: string, starred: boolean): Promise<void> => {
     const updated = await api.toggleStar(promptId, starred)
-    setRunsByPromptId(prev => {
-      const next = new Map(prev)
-      next.set(promptId, updated)
-      return next
-    })
-    setLightbox(prev => (prev && prev.run.promptId === promptId ? { ...prev, run: { ...prev.run, starred } } : prev))
+    session.setRunsByPromptId(prev => new Map(prev).set(promptId, updated))
+    setLightbox(prev => (prev?.kind === 'run' && prev.run.promptId === promptId ? { ...prev, run: { ...prev.run, starred } } : prev))
   }
 
-  const handleRerun = (artifact: RunArtifact, promptId: string): void => {
+  const handleAssetFavoriteToggle = async (asset: AssetItemDto): Promise<void> => {
+    const updated = await api.toggleAssetFavorite(asset.id, !asset.favorite)
+    setLightbox(prev => (prev?.kind === 'asset' && prev.asset.id === updated.id ? { kind: 'asset', asset: updated } : prev))
+  }
+
+  const handleAddAssetToChat = (asset: AssetItemDto): void => {
+    composerRef.current?.addAssetRef(asset)
+    if (galleryExpanded) setGalleryExpanded(false)
+  }
+
+  const handleAddRunArtifactToChat = (promptId: string, artifact: RunArtifact): void => {
     void (async () => {
       try {
-        setErrorBanner('')
-        const nextRun = await api.rerunRun(promptId, artifact.path)
-        setRunsByPromptId(prev => {
-          const next = new Map(prev)
-          next.set(nextRun.promptId, nextRun)
-          return next
-        })
-        void api.getWorkbenchStatus().then(setWorkbench).catch(() => {})
+        const res = await api.listAssetsByPromptId(promptId)
+        const matched = res.items.find(i => i.filePath === artifact.path) ?? res.items[0]
+        if (!matched) {
+          session.setErrorBanner('该产物尚未入库或已被移入回收站，暂时无法以资产引用加入对话')
+          return
+        }
+        composerRef.current?.addAssetRef(matched)
       } catch (err) {
-        setErrorBanner(`重跑失败：${err instanceof Error ? err.message : String(err)}`)
+        session.setErrorBanner(`引用资产失败：${err instanceof Error ? err.message : String(err)}`)
       }
     })()
+  }
+
+  const handleOpenAssetRef = (refPart: AssetRefPart): void => {
+    void api.inspectAsset(refPart.assetId).then(inspected => {
+      setLightbox({
+        kind: 'asset',
+        asset: {
+          id: inspected.assetId,
+          filePath: inspected.filePath,
+          fileName: inspected.fileName,
+          kind: inspected.kind,
+          mime: inspected.mime,
+          bytes: null,
+          width: inspected.width,
+          height: inspected.height,
+          promptId: inspected.promptId,
+          conversationId: session.activeId,
+          workflowId: inspected.workflowId,
+          checkpoint: inspected.checkpoint,
+          positivePrompt: inspected.positivePrompt,
+          negativePrompt: inspected.negativePrompt,
+          seed: inspected.seed,
+          vars: inspected.vars,
+          favorite: inspected.favorite,
+          trashedAt: null,
+          createdAt: new Date().toISOString(),
+        },
+      })
+    }).catch(err => {
+      session.setErrorBanner(`无法打开引用资产详情：${err instanceof Error ? err.message : String(err)}`)
+    })
   }
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-[var(--at-canvas)] text-[var(--at-ink)]">
       <Sidebar
-        conversations={conversations}
-        activeId={activeId}
-        streamingIds={streams.streamingIds}
-        onSelect={handleSelectConversation}
-        onCreate={() => void createConversation(false)}
-        onDelete={id => void deleteConversation(id)}
+        conversations={session.conversations}
+        activeId={session.activeId}
+        streamingIds={session.streams.streamingIds}
+        onSelect={session.selectConversation}
+        onCreate={() => void session.createConversation(false)}
+        onDelete={id => void session.deleteConversation(id)}
         onOpenSettings={() => setSettingsOpen(true)}
       />
 
@@ -367,8 +123,7 @@ export function App() {
           setIsDraggingFiles(true)
         }}
         onDragOver={e => {
-          if (!e.dataTransfer.types.includes('Files')) return
-          e.preventDefault()
+          if (e.dataTransfer.types.includes('Files')) e.preventDefault()
         }}
         onDragLeave={e => {
           if (!e.dataTransfer.types.includes('Files')) return
@@ -395,87 +150,110 @@ export function App() {
         )}
 
         <TopStatusBar
-          workbench={workbench}
+          workbench={session.workbench}
           theme={theme}
           rightPanelOpen={rightPanelOpen}
           onToggleTheme={() => setTheme(prev => (prev === 'dark' ? 'light' : 'dark'))}
-          onToggleRightPanel={() => setRightPanelOpen(prev => !prev)}
+          onToggleRightPanel={() => {
+            setRightPanelOpen(prev => !prev)
+            setGalleryExpanded(false)
+          }}
         />
 
-        {errorBanner && (
+        {session.errorBanner && (
           <div className="border-b border-rose-500/25 bg-rose-500/10 px-4 py-2 text-xs text-rose-700 dark:text-rose-200">
-            {errorBanner}
+            {session.errorBanner}
           </div>
         )}
 
         <ChatTimeline
-          messages={messages}
-          runsByPromptId={runsByPromptId}
-          liveStatusByPromptId={liveStatusByPromptId}
-          sseConnected={sseConnected}
-          streamingText={streams.streamingText}
-          streamingReasoning={streams.streamingReasoning}
-          activeToolCalls={streams.activeToolCalls}
-          isStreaming={streams.isStreaming}
-          disabled={isBusy}
-          onOpenLightbox={(artifact, run) => setLightbox({ artifact, run })}
-          onRerun={handleRerun}
+          messages={session.messages}
+          runsByPromptId={session.runsByPromptId}
+          liveStatusByPromptId={session.liveStatusByPromptId}
+          sseConnected={session.sseConnected}
+          streamingText={session.streams.streamingText}
+          streamingReasoning={session.streams.streamingReasoning}
+          activeToolCalls={session.streams.activeToolCalls}
+          isStreaming={session.streams.isStreaming}
+          disabled={session.isBusy}
+          onOpenLightbox={(artifact, run) => setLightbox({ kind: 'run', artifact, run })}
+          onOpenAssetRef={handleOpenAssetRef}
+          onAddRunArtifactToChat={handleAddRunArtifactToChat}
+          onRerun={session.rerunRun}
           onStarToggle={(pid, s) => void handleStarToggle(pid, s)}
           onSuggestionClick={text => {
-            if (isBusy) return
-            void sendMessage(text, [])
+            if (!session.isBusy) void session.sendMessage(text, [])
           }}
         />
 
         <Composer
           ref={composerRef}
-          disabled={isBusy}
-          isStreaming={streams.isStreaming}
-          model={model}
-          models={models}
+          disabled={session.isBusy}
+          isStreaming={session.streams.isStreaming}
+          model={session.model}
+          models={session.models}
           onModelSelect={(nextModel, nextProvider) => {
-            if (isBusy) return
-            setModel(nextModel)
-            if (nextProvider) setProvider(nextProvider)
+            if (session.isBusy) return
+            session.setModel(nextModel)
+            if (nextProvider) session.setProvider(nextProvider)
           }}
-          onSend={(text, attachments) => sendMessage(text, attachments)}
+          onSend={(text, attachments, assetIds) => session.sendMessage(text, attachments, assetIds)}
           onStop={() => {
-            streams.abortStream(activeId)
-            if (activeId) void api.abortConversationTurn(activeId).catch(() => {})
+            session.streams.abortStream(session.activeId)
+            if (session.activeId) void api.abortConversationTurn(session.activeId).catch(() => {})
           }}
         />
       </main>
 
       {rightPanelOpen && (
         <RightPanelSlot
-          workbench={workbench}
-          runsCount={runsByPromptId.size}
-          onClose={() => setRightPanelOpen(false)}
+          workbench={session.workbench}
+          runsCount={session.runsByPromptId.size}
+          expanded={galleryExpanded}
+          onClose={() => {
+            setGalleryExpanded(false)
+            setRightPanelOpen(false)
+          }}
+          gallerySlot={(
+            <AssetsPanel
+              expanded={galleryExpanded}
+              disabled={session.isBusy}
+              latestAsset={session.latestAsset}
+              onToggleExpand={() => setGalleryExpanded(v => !v)}
+              onOpenLightbox={asset => setLightbox({ kind: 'asset', asset })}
+              onRerunAsset={session.rerunAsset}
+              onAddToChat={handleAddAssetToChat}
+            />
+          )}
         />
       )}
 
-      {settingsOpen && settings && (
+      {settingsOpen && session.settings && (
         <SettingsModal
-          settings={settings}
+          settings={session.settings}
           onClose={() => setSettingsOpen(false)}
           onSaved={next => {
-            setSettings(next)
-            setProvider(next.defaultProvider)
-            setModel(next.defaultModel)
-            setToolset(next.defaultToolset)
-            void refreshModels()
+            session.setSettings(next)
+            session.setProvider(next.defaultProvider)
+            session.setModel(next.defaultModel)
+            session.setToolset(next.defaultToolset)
+            void session.refreshModels()
           }}
         />
       )}
 
       {lightbox && (
         <ArtifactLightbox
-          artifact={lightbox.artifact}
-          run={lightbox.run}
-          disabled={isBusy}
+          artifact={lightbox.kind === 'run' ? lightbox.artifact : undefined}
+          run={lightbox.kind === 'run' ? lightbox.run : undefined}
+          asset={lightbox.kind === 'asset' ? lightbox.asset : undefined}
+          disabled={session.isBusy}
           onClose={() => setLightbox(null)}
           onStarToggle={(pid, s) => void handleStarToggle(pid, s)}
-          onRerun={handleRerun}
+          onRerun={session.rerunRun}
+          onAssetFavoriteToggle={asset => void handleAssetFavoriteToggle(asset)}
+          onAssetRerun={session.rerunAsset}
+          onAddAssetToChat={handleAddAssetToChat}
         />
       )}
     </div>

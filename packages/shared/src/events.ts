@@ -1,5 +1,5 @@
 import type { MessageDto } from './messages.js'
-import type { ActiveTurnInfo, GenerationRunDto, RunProgress, RunStatusDto } from './models.js'
+import type { ActiveTurnInfo, AssetItemDto, GenerationRunDto, RunProgress, RunStatusDto } from './models.js'
 
 export type AtelierSseEvent =
   | { type: 'connected'; conversationId: string; activeTurn?: ActiveTurnInfo | null }
@@ -18,6 +18,7 @@ export type AtelierSseEvent =
   | { type: 'tool_call_end'; turnId?: string; messageId: string; callId: string; name: string; result: unknown; isError: boolean; promptIds?: string[] }
   | { type: 'run_registered'; turnId?: string; run: GenerationRunDto }
   | { type: 'run_updated'; conversationId: string; run: RunStatusDto; previewDropped?: boolean }
+  | { type: 'asset_created'; conversationId: string | null; asset: AssetItemDto }
   | { type: 'followup_queued'; conversationId: string; pendingCount: number }
   | { type: 'message_committed'; turnId?: string; message: MessageDto }
   | { type: 'conversation_updated'; conversationId: string; title?: string }

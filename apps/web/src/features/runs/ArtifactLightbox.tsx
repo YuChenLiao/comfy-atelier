@@ -1,27 +1,56 @@
-import { X, Star, RefreshCw } from 'lucide-react'
-import type { RunArtifact, RunStatusDto } from '@atelier/shared'
+import { useMemo, useState } from 'react'
+import { Check, Copy, MessageSquarePlus, RefreshCw, Star, X } from 'lucide-react'
+import type { AssetItemDto, RunArtifact, RunStatusDto } from '@atelier/shared'
 import { api } from '../../api/client.js'
+import { extractRunSummary } from './run-params.js'
 
 interface ArtifactLightboxProps {
-  artifact: RunArtifact
-  run: RunStatusDto
+  artifact?: RunArtifact
+  run?: RunStatusDto
+  asset?: AssetItemDto
   disabled?: boolean
   onClose: () => void
-  onStarToggle: (promptId: string, starred: boolean) => void
-  onRerun: (artifact: RunArtifact, promptId: string) => void
+  onStarToggle?: (promptId: string, starred: boolean) => void
+  onRerun?: (artifact: RunArtifact, promptId: string) => void
+  onAssetFavoriteToggle?: (asset: AssetItemDto) => void
+  onAssetRerun?: (asset: AssetItemDto) => void
+  onAddAssetToChat?: (asset: AssetItemDto) => void
 }
 
 export function ArtifactLightbox({
   artifact,
   run,
+  asset,
   disabled,
   onClose,
   onStarToggle,
   onRerun,
+  onAssetFavoriteToggle,
+  onAssetRerun,
+  onAddAssetToChat,
 }: ArtifactLightboxProps) {
-  const vars = run.vars ?? {}
-  const promptText = typeof vars.prompt === 'string' ? vars.prompt : ''
-  const negativeText = typeof vars.negative_prompt === 'string' ? vars.negative_prompt : ''
+  const [copiedPrompt, setCopiedPrompt] = useState(false)
+
+  const filePath = asset?.filePath ?? artifact?.path ?? ''
+  const kind = asset?.kind ?? artifact?.kind ?? 'image'
+  const width = asset?.width ?? artifact?.width ?? null
+  const height = asset?.height ?? artifact?.height ?? null
+  const workflowId = asset?.workflowId || run?.workflowId || ''
+  const vars = asset?.vars ?? run?.vars ?? {}
+  const starred = asset ? asset.favorite : Boolean(run?.starred)
+
+  const summary = useMemo(() => extractRunSummary(vars), [vars])
+  const positivePrompt = asset?.positivePrompt || summary.positivePrompt
+  const negativePrompt = asset?.negativePrompt || summary.negativePrompt
+  const seed = asset?.seed || (vars.seed !== undefined ? String(vars.seed) : '')
+
+  const handleCopyPrompt = (): void => {
+    if (!positivePrompt || !navigator.clipboard?.writeText) return
+    void navigator.clipboard.writeText(positivePrompt).then(() => {
+      setCopiedPrompt(true)
+      setTimeout(() => setCopiedPrompt(false), 1500)
+    }).catch(() => {})
+  }
 
   return (
     <div
@@ -32,13 +61,27 @@ export function ArtifactLightbox({
         className="flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-[var(--at-border-strong)] bg-[var(--at-surface)] text-[var(--at-ink)] shadow-2xl md:flex-row"
         onClick={e => e.stopPropagation()}
       >
-        {/* 左侧大图 */}
+        {/* 左侧媒体预览 */}
         <div className="flex flex-1 items-center justify-center bg-neutral-100 p-4 dark:bg-[#090a0d]">
-          <img
-            src={api.mediaUrl(artifact.path)}
-            alt={artifact.path}
-            className="max-h-[78vh] max-w-full rounded-lg object-contain"
-          />
+          {kind === 'video' ? (
+            <video
+              src={api.mediaUrl(filePath)}
+              controls
+              playsInline
+              className="max-h-[78vh] max-w-full rounded-lg"
+            />
+          ) : kind === 'audio' ? (
+            <div className="flex flex-col items-center gap-3 p-6">
+              <div className="text-sm font-medium text-[var(--at-ink)]">{asset?.fileName || filePath}</div>
+              <audio src={api.mediaUrl(filePath)} controls className="w-72" />
+            </div>
+          ) : (
+            <img
+              src={api.mediaUrl(filePath)}
+              alt={asset?.fileName || filePath}
+              className="max-h-[78vh] max-w-full rounded-lg object-contain"
+            />
+          )}
         </div>
 
         {/* 右侧参数抽屉 */}
@@ -58,39 +101,65 @@ export function ArtifactLightbox({
             <div>
               <div className="mb-1 text-[11px] text-[var(--at-ink-muted)]">工作流</div>
               <div className="rounded-lg bg-[var(--at-elevated)] px-2.5 py-1.5 font-mono text-[var(--at-ink)]">
-                {run.workflowId || 'unknown'}
+                {workflowId || 'unknown'}
               </div>
             </div>
 
-            {(artifact.width || artifact.height) && (
+            {(width || height || seed) && (
               <div className="grid grid-cols-2 gap-2">
-                <div className="rounded-lg bg-[var(--at-elevated)] px-2.5 py-1.5">
-                  <div className="text-[10px] text-[var(--at-ink-muted)]">分辨率</div>
-                  <div className="text-[var(--at-ink)]">{artifact.width} × {artifact.height}</div>
-                </div>
-                {vars.seed !== undefined && (
+                {(width || height) && (
+                  <div className="rounded-lg bg-[var(--at-elevated)] px-2.5 py-1.5">
+                    <div className="text-[10px] text-[var(--at-ink-muted)]">分辨率</div>
+                    <div className="text-[var(--at-ink)]">{width} × {height}</div>
+                  </div>
+                )}
+                {seed && (
                   <div className="rounded-lg bg-[var(--at-elevated)] px-2.5 py-1.5">
                     <div className="text-[10px] text-[var(--at-ink-muted)]">Seed</div>
-                    <div className="truncate font-mono text-[var(--at-ink)]">{String(vars.seed)}</div>
+                    <div className="truncate font-mono text-[var(--at-ink)]">{seed}</div>
                   </div>
                 )}
               </div>
             )}
 
-            {promptText && (
+            {summary.chips.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {summary.chips.map(chip => (
+                  <span
+                    key={`${chip.label}-${chip.value}`}
+                    className="inline-flex items-center gap-1 rounded-md border border-[var(--at-border)] bg-[var(--at-elevated)] px-2 py-0.5 text-[10px]"
+                  >
+                    <span className="text-[var(--at-ink-muted)]">{chip.label}</span>
+                    <span className="font-mono text-[var(--at-ink)]">{chip.value}</span>
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {positivePrompt && (
               <div>
-                <div className="mb-1 text-[11px] text-[var(--at-ink-muted)]">正向提示词</div>
+                <div className="mb-1 flex items-center justify-between text-[11px] text-[var(--at-ink-muted)]">
+                  <span>正向提示词</span>
+                  <button
+                    type="button"
+                    onClick={handleCopyPrompt}
+                    className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-[var(--at-ink-secondary)] hover:bg-[var(--at-hover)]"
+                  >
+                    {copiedPrompt ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
+                    {copiedPrompt ? '已复制' : '复制'}
+                  </button>
+                </div>
                 <div className="whitespace-pre-wrap rounded-lg bg-[var(--at-elevated)] p-2.5 leading-relaxed text-[var(--at-ink)]">
-                  {promptText}
+                  {positivePrompt}
                 </div>
               </div>
             )}
 
-            {negativeText && (
+            {negativePrompt && (
               <div>
                 <div className="mb-1 text-[11px] text-[var(--at-ink-muted)]">负向提示词</div>
                 <div className="whitespace-pre-wrap rounded-lg bg-[var(--at-elevated)] p-2.5 leading-relaxed text-[var(--at-ink-secondary)]">
-                  {negativeText}
+                  {negativePrompt}
                 </div>
               </div>
             )}
@@ -98,31 +167,52 @@ export function ArtifactLightbox({
             <div>
               <div className="mb-1 text-[11px] text-[var(--at-ink-muted)]">文件路径</div>
               <div className="break-all rounded-lg bg-[var(--at-elevated)] px-2.5 py-1.5 font-mono text-[10px] text-[var(--at-ink-secondary)]">
-                {artifact.path}
+                {filePath}
               </div>
             </div>
           </div>
 
-          <div className="mt-4 flex gap-2 border-t border-[var(--at-border)] pt-3">
+          <div className="mt-4 flex flex-wrap gap-2 border-t border-[var(--at-border)] pt-3">
+            {asset && onAddAssetToChat && (
+              <button
+                type="button"
+                onClick={() => {
+                  onAddAssetToChat(asset)
+                  onClose()
+                }}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--at-accent-border)] bg-[var(--at-accent-soft)] px-3 py-2 text-xs font-medium text-[var(--at-accent)] transition hover:opacity-90"
+              >
+                <MessageSquarePlus className="h-3.5 w-3.5" />
+                加入对话（引用参数）
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => onStarToggle(run.promptId, !run.starred)}
+              onClick={() => {
+                if (asset && onAssetFavoriteToggle) onAssetFavoriteToggle(asset)
+                else if (run && onStarToggle) onStarToggle(run.promptId, !run.starred)
+              }}
               className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition ${
-                run.starred
+                starred
                   ? 'border-[var(--at-accent-border)] bg-[var(--at-accent-soft)] text-[var(--at-accent)]'
                   : 'border-[var(--at-border-strong)] bg-[var(--at-elevated)] text-[var(--at-ink)] hover:bg-[var(--at-hover)]'
               }`}
             >
-              <Star className={`h-3.5 w-3.5 ${run.starred ? 'fill-current' : ''}`} />
-              {run.starred ? '已收藏' : '星标收藏'}
+              <Star className={`h-3.5 w-3.5 ${starred ? 'fill-current' : ''}`} />
+              {starred ? '已收藏' : '星标收藏'}
             </button>
             <button
               type="button"
               disabled={disabled}
               onClick={() => {
                 if (disabled) return
-                onRerun(artifact, run.promptId)
-                onClose()
+                if (asset && onAssetRerun) {
+                  onAssetRerun(asset)
+                  onClose()
+                } else if (artifact && run && onRerun) {
+                  onRerun(artifact, run.promptId)
+                  onClose()
+                }
               }}
               className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[var(--at-accent)] px-3 py-2 text-xs font-semibold text-[var(--at-accent-fg)] transition hover:bg-[var(--at-accent-hover)] disabled:cursor-not-allowed disabled:opacity-45"
             >

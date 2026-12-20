@@ -76,6 +76,36 @@ CREATE TABLE IF NOT EXISTS app_settings (
   value jsonb NOT NULL,
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+
+CREATE TABLE IF NOT EXISTS assets (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  file_path text NOT NULL UNIQUE,
+  file_name text NOT NULL,
+  kind text NOT NULL DEFAULT 'image',
+  mime text NOT NULL DEFAULT 'image/png',
+  bytes integer,
+  width integer,
+  height integer,
+  prompt_id text REFERENCES generation_runs(prompt_id) ON DELETE SET NULL,
+  conversation_id uuid REFERENCES conversations(id) ON DELETE SET NULL,
+  workflow_id text NOT NULL DEFAULT '',
+  checkpoint text NOT NULL DEFAULT '',
+  positive_prompt text NOT NULL DEFAULT '',
+  negative_prompt text NOT NULL DEFAULT '',
+  seed text NOT NULL DEFAULT '',
+  vars jsonb NOT NULL DEFAULT '{}'::jsonb,
+  favorite boolean NOT NULL DEFAULT false,
+  trashed_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_assets_active_created
+  ON assets (trashed_at, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_assets_favorite
+  ON assets (favorite, created_at DESC) WHERE trashed_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_assets_workflow
+  ON assets (workflow_id) WHERE trashed_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_assets_prompt_id
+  ON assets (prompt_id);
 `
 
 function resolveRepoRoot(): string {

@@ -3,6 +3,8 @@ import type { ChatRequestInput, LlmProviderId, ToolsetMode } from '@atelier/shar
 
 const ALLOWED_PROVIDERS = new Set<LlmProviderId>(['deepseek', 'gemini'])
 const ALLOWED_TOOLSETS = new Set<ToolsetMode>(['lite', 'core', 'full'])
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const MAX_ASSET_IDS = 8
 
 export function parseChatRequest(value: unknown): ChatRequestInput {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
@@ -38,8 +40,31 @@ export function parseChatRequest(value: unknown): ChatRequestInput {
     }
   }
 
-  if (text.trim() === '' && (!images || images.length === 0)) {
-    throw new BadRequestException('消息内容不能为空，请填写 text 或上传参考图')
+  let assetIds: string[] | undefined
+  if (raw.assetIds !== undefined) {
+    if (!Array.isArray(raw.assetIds)) {
+      throw new BadRequestException('字段 assetIds 必须是数组')
+    }
+    if (raw.assetIds.length > MAX_ASSET_IDS) {
+      throw new BadRequestException(`单次最多引用 ${MAX_ASSET_IDS} 个资产`)
+    }
+    const seen = new Set<string>()
+    assetIds = []
+    for (let i = 0; i < raw.assetIds.length; i += 1) {
+      const id = raw.assetIds[i]
+      if (typeof id !== 'string' || !UUID_RE.test(id.trim())) {
+        throw new BadRequestException(`字段 assetIds[${i}] 必须是合法 UUID`)
+      }
+      const clean = id.trim()
+      if (!seen.has(clean)) {
+        seen.add(clean)
+        assetIds.push(clean)
+      }
+    }
+  }
+
+  if (text.trim() === '' && (!images || images.length === 0) && (!assetIds || assetIds.length === 0)) {
+    throw new BadRequestException('消息内容不能为空，请填写 text、上传附件或引用资产')
   }
 
   let provider: LlmProviderId | undefined
@@ -82,6 +107,7 @@ export function parseChatRequest(value: unknown): ChatRequestInput {
   return {
     text,
     ...(images !== undefined ? { images } : {}),
+    ...(assetIds !== undefined && assetIds.length > 0 ? { assetIds } : {}),
     ...(provider !== undefined ? { provider } : {}),
     ...(model !== undefined ? { model } : {}),
     ...(toolset !== undefined ? { toolset } : {}),

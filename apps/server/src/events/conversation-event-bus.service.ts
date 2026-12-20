@@ -156,6 +156,18 @@ export class ConversationEventBus implements OnModuleDestroy {
     }
   }
 
+  broadcast(event: AtelierSseEvent): void {
+    if (this.allEntries.size === 0) return
+    for (const entry of [...this.allEntries]) {
+      try {
+        entry.send(event)
+      } catch {
+        this.removeEntry(entry)
+        entry.close()
+      }
+    }
+  }
+
   subscriberCount(conversationId?: string): number {
     if (conversationId === undefined) return this.allEntries.size
     return this.byConversation.get(conversationId)?.size ?? 0

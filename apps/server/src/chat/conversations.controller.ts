@@ -6,6 +6,7 @@ import {
   Get,
   Inject,
   NotFoundException,
+  Optional,
   Param,
   Patch,
   Post,
@@ -25,6 +26,7 @@ import { conversations, generationRuns, messages } from '../database/schema.js'
 import { SettingsService } from '../settings/settings.service.js'
 import { ConversationTurnLock } from '../agent/conversation-turn-lock.service.js'
 import { FollowupQueueService } from '../agent/followup-queue.service.js'
+import { AssetsService } from '../assets/assets.service.js'
 import { WorkbenchService } from '../workbench/workbench.service.js'
 
 function toConversationDto(row: typeof conversations.$inferSelect): ConversationDto {
@@ -66,6 +68,7 @@ export class ConversationsController {
     @Inject(ConversationTurnLock) private readonly turnLock: ConversationTurnLock,
     @Inject(WorkbenchService) private readonly workbench: WorkbenchService,
     @Inject(FollowupQueueService) private readonly followupQueue: FollowupQueueService,
+    @Optional() @Inject(AssetsService) private readonly assets?: AssetsService,
   ) {}
 
   @Get('conversations')
@@ -194,6 +197,7 @@ export class ConversationsController {
       .set({ starred: nextStarred })
       .where(eq(generationRuns.promptId, promptId))
       .returning()
+    await this.assets?.syncFavoriteFromRun(promptId, nextStarred)
     return toRunDto(row!)
   }
 }

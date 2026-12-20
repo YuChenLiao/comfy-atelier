@@ -1,0 +1,333 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type {
+  AssetItemDto,
+  ConversationDto,
+  GenerationRunDto,
+  LlmProviderId,
+  MessageDto,
+  ModelInfo,
+  PublicSettings,
+  RunArtifact,
+  RunStatusDto,
+  ToolsetMode,
+  WorkbenchStatusDto,
+} from '@atelier/shared'
+import { api } from '../../api/client.js'
+import { streamChatTurn } from '../../api/sse.js'
+import type { AttachedMedia } from './Composer.js'
+import { useConversationEvents } from './useConversationEvents.js'
+import { useConversationStreams } from './useConversationStreams.js'
+
+function appendUniqueMessage(prev: MessageDto[], msg: MessageDto): MessageDto[] {
+  return prev.some(m => m.id === msg.id) ? prev : [...prev, msg]
+}
+
+function mergeRunStatus(prev: Map<string, GenerationRunDto>, run: RunStatusDto): Map<string, GenerationRunDto> {
+  const existing = prev.get(run.promptId)
+  if (!existing) return prev
+  const next = new Map(prev)
+  next.set(run.promptId, {
+    ...existing,
+    state: run.state,
+    ...(run.artifacts && run.artifacts.length > 0 ? { artifacts: run.artifacts } : {}),
+    ...(run.error !== undefined ? { error: run.error } : {}),
+    ...(run.starred !== undefined ? { starred: run.starred } : {}),
+  })
+  return next
+}
+
+export function useChatSession() {
+  const [settings, setSettings] = useState<PublicSettings | null>(null)
+  const [workbench, setWorkbench] = useState<WorkbenchStatusDto | null>(null)
+  const [models, setModels] = useState<ModelInfo[]>([])
+  const [conversations, setConversations] = useState<ConversationDto[]>([])
+  const [activeId, setActiveId] = useState<string | null>(null)
+  const [messages, setMessages] = useState<MessageDto[]>([])
+  const [runsByPromptId, setRunsByPromptId] = useState<Map<string, GenerationRunDto>>(new Map())
+  const [latestAsset, setLatestAsset] = useState<AssetItemDto | null>(null)
+
+  const [provider, setProvider] = useState<LlmProviderId>('deepseek')
+  const [model, setModel] = useState('deepseek-chat')
+  const [toolset, setToolset] = useState<ToolsetMode>('lite')
+  const [isLoadingConversation, setIsLoadingConversation] = useState(false)
+  const [errorBanner, setErrorBanner] = useState('')
+
+  const activeIdRef = useRef<string | null>(null)
+  const loadSeqRef = useRef(0)
+  const skipNextLoadIdRef = useRef<string | null>(null)
+  const isLoadingRef = useRef(false)
+  const ownTurnIdsRef = useRef<Set<string>>(new Set())
+
+  const streams = useConversationStreams(activeId)
+  const isBusy = streams.isStreaming || isLoadingConversation
+
+  activeIdRef.current = activeId
+  isLoadingRef.current = isLoadingConversation
+
+  const refreshModels = useCallback(async () => {
+    const res = await api.listModels().catch(() => ({ models: [] }))
+    setModels(res.models)
+  }, [])
+
+  const refreshConversations = useCallback(async () => {
+    const convList = await api.listConversations().catch(() => null)
+    if (convList) setConversations(convList.conversations)
+  }, [])
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const [cfg, convList, wb] = await Promise.all([
+          api.getSettings(),
+          api.listConversations(),
+          api.getWorkbenchStatus().catch(() => null),
+        ])
+        setSettings(cfg)
+        setProvider(cfg.defaultProvider)
+        setModel(cfg.defaultModel)
+        setToolset(cfg.defaultToolset)
+        setConversations(convList.conversations)
+        setWorkbench(wb)
+        if (convList.conversations.length > 0) setActiveId(convList.conversations[0]!.id)
+        await refreshModels()
+      } catch (err) {
+        setErrorBanner(`连接后端服务失败：${err instanceof Error ? err.message : String(err)}`)
+      }
+    })()
+  }, [refreshModels])
+
+  useEffect(() => {
+    if (!activeId) {
+      loadSeqRef.current += 1
+      setIsLoadingConversation(false)
+      setMessages([])
+      setRunsByPromptId(new Map())
+      return
+    }
+    if (skipNextLoadIdRef.current === activeId) {
+      skipNextLoadIdRef.current = null
+      setIsLoadingConversation(false)
+      return
+    }
+    const seq = ++loadSeqRef.current
+    const ac = new AbortController()
+    setIsLoadingConversation(true)
+    void (async () => {
+      try {
+        const detail = await api.getConversation(activeId, ac.signal)
+        if (ac.signal.aborted || seq !== loadSeqRef.current || activeIdRef.current !== activeId) return
+        setMessages(detail.messages)
+        setProvider(detail.conversation.provider)
+        setModel(detail.conversation.model)
+        setToolset(detail.conversation.toolset)
+        setRunsByPromptId(new Map(detail.runs.map(r => [r.promptId, r])))
+        if (detail.activeTurn && !ownTurnIdsRef.current.has(detail.activeTurn.turnId)) {
+          streams.beginRemoteStream(activeId)
+        }
+      } catch (err) {
+        if (ac.signal.aborted || seq !== loadSeqRef.current) return
+        setErrorBanner(`加载会话失败：${err instanceof Error ? err.message : String(err)}`)
+      } finally {
+        if (seq === loadSeqRef.current) setIsLoadingConversation(false)
+      }
+    })()
+    return () => { ac.abort() }
+  }, [activeId])
+
+  const reloadConversationSnapshot = useCallback((conversationId: string) => {
+    void api.getConversation(conversationId).then(detail => {
+      if (activeIdRef.current !== conversationId) return
+      setMessages(detail.messages)
+      setRunsByPromptId(new Map(detail.runs.map(r => [r.promptId, r])))
+      if (detail.activeTurn && !ownTurnIdsRef.current.has(detail.activeTurn.turnId)) {
+        streams.beginRemoteStream(conversationId)
+      }
+    }).catch(() => {})
+  }, [streams])
+
+  const { sseConnected, liveStatusByPromptId } = useConversationEvents({
+    activeId,
+    ownTurnIdsRef,
+    onRemoteTurnActive: convId => streams.beginRemoteStream(convId),
+    onRemoteTurnEvent: (convId, ev) => {
+      streams.applyStreamEvent(convId, ev)
+      if (activeIdRef.current !== convId) return
+      if (ev.type === 'turn_start' && ev.userMessage) setMessages(prev => appendUniqueMessage(prev, ev.userMessage!))
+      else if (ev.type === 'message_committed') setMessages(prev => appendUniqueMessage(prev, ev.message))
+      else if (ev.type === 'turn_error') setErrorBanner(ev.message)
+      else if (ev.type === 'turn_end') void api.getWorkbenchStatus().then(setWorkbench).catch(() => {})
+    },
+    onRunRegistered: run => setRunsByPromptId(prev => new Map(prev).set(run.promptId, run)),
+    onRunUpdated: run => setRunsByPromptId(prev => mergeRunStatus(prev, run)),
+    onAssetCreated: asset => setLatestAsset(asset),
+    onConversationUpdated: (convId, title) => {
+      if (title) setConversations(prev => prev.map(c => (c.id === convId ? { ...c, title } : c)))
+    },
+    onReconnectSync: reloadConversationSnapshot,
+  })
+
+  const createConversation = async (skipInitialLoad = false): Promise<ConversationDto | null> => {
+    const conv = await api.createConversation({ provider, model, toolset })
+    if (skipInitialLoad) skipNextLoadIdRef.current = conv.id
+    setConversations(prev => [conv, ...prev])
+    setActiveId(conv.id)
+    setMessages([])
+    setRunsByPromptId(new Map())
+    return conv
+  }
+
+  const selectConversation = (id: string): void => {
+    if (id === activeIdRef.current) return
+    const prevId = activeIdRef.current
+    if (prevId && !streams.isConversationStreaming(prevId)) streams.clearStream(prevId)
+    setActiveId(id)
+  }
+
+  const deleteConversation = async (id: string): Promise<void> => {
+    if (streams.isConversationStreaming(id)) return
+    try {
+      await api.deleteConversation(id)
+      streams.clearStream(id)
+      setConversations(prev => {
+        const next = prev.filter(c => c.id !== id)
+        if (activeIdRef.current === id) setActiveId(next[0]?.id ?? null)
+        return next
+      })
+    } catch (err) {
+      setErrorBanner(`删除会话失败：${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
+  const sendMessage = async (
+    text: string,
+    images: AttachedMedia[],
+    assetIds?: string[],
+  ): Promise<boolean> => {
+    if (isLoadingRef.current) return false
+    const currentActiveId = activeIdRef.current
+    if (streams.isConversationStreaming(currentActiveId)) return false
+
+    setErrorBanner('')
+    let targetId = currentActiveId
+    try {
+      if (!targetId) {
+        const created = await createConversation(true)
+        if (!created) return false
+        targetId = created.id
+      }
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : String(err))
+      return false
+    }
+
+    const ac = new AbortController()
+    const clientTurnId = crypto.randomUUID()
+    ownTurnIdsRef.current.add(clientTurnId)
+    streams.beginStream(targetId, ac)
+
+    let accepted = false
+    let keepPartialOutput = false
+    try {
+      await streamChatTurn(
+        targetId,
+        {
+          text,
+          images: images.map(image => ({ uploadId: image.uploadId })),
+          ...(assetIds && assetIds.length > 0 ? { assetIds } : {}),
+          provider,
+          model,
+          toolset,
+          clientTurnId,
+        },
+        ev => {
+          const isVisible = activeIdRef.current === targetId
+          streams.applyStreamEvent(targetId, ev)
+          switch (ev.type) {
+            case 'turn_start':
+              accepted = true
+              if (isVisible && ev.userMessage) setMessages(prev => appendUniqueMessage(prev, ev.userMessage!))
+              break
+            case 'run_registered':
+              if (isVisible) setRunsByPromptId(prev => new Map(prev).set(ev.run.promptId, ev.run))
+              break
+            case 'message_committed':
+              if (isVisible) setMessages(prev => appendUniqueMessage(prev, ev.message))
+              break
+            case 'conversation_updated':
+              if (ev.title) {
+                setConversations(prev => prev.map(c => (c.id === ev.conversationId ? { ...c, title: ev.title! } : c)))
+              }
+              break
+            case 'turn_error':
+              if (isVisible) setErrorBanner(ev.message)
+              break
+            default:
+              break
+          }
+        },
+        ac.signal,
+      )
+      return true
+    } catch (err) {
+      if (!ac.signal.aborted) {
+        keepPartialOutput = true
+        if (activeIdRef.current === targetId) setErrorBanner(err instanceof Error ? err.message : String(err))
+      }
+      return accepted
+    } finally {
+      ownTurnIdsRef.current.delete(clientTurnId)
+      streams.finishStream(targetId, keepPartialOutput)
+      void api.getWorkbenchStatus().then(setWorkbench).catch(() => {})
+    }
+  }
+
+  const rerunRun = (artifact: RunArtifact, promptId: string): void => {
+    void (async () => {
+      try {
+        setErrorBanner('')
+        const nextRun = await api.rerunRun(promptId, artifact.path)
+        setRunsByPromptId(prev => new Map(prev).set(nextRun.promptId, nextRun))
+        void api.getWorkbenchStatus().then(setWorkbench).catch(() => {})
+      } catch (err) {
+        setErrorBanner(`重跑失败：${err instanceof Error ? err.message : String(err)}`)
+      }
+    })()
+  }
+
+  const rerunAsset = (asset: AssetItemDto): void => {
+    void (async () => {
+      try {
+        setErrorBanner('')
+        const res = await api.rerunAsset(asset.id, activeIdRef.current ?? undefined)
+        if (res.createdConversation) {
+          await refreshConversations()
+          setActiveId(res.conversationId)
+        } else if (activeIdRef.current === res.conversationId) {
+          setRunsByPromptId(prev => new Map(prev).set(res.run.promptId, res.run))
+        }
+        void api.getWorkbenchStatus().then(setWorkbench).catch(() => {})
+      } catch (err) {
+        setErrorBanner(`资产重跑失败：${err instanceof Error ? err.message : String(err)}`)
+      }
+    })()
+  }
+
+  return {
+    settings, setSettings,
+    workbench,
+    models, refreshModels,
+    conversations,
+    activeId,
+    messages,
+    runsByPromptId, setRunsByPromptId,
+    latestAsset,
+    provider, setProvider,
+    model, setModel,
+    setToolset,
+    errorBanner, setErrorBanner,
+    streams, isBusy,
+    sseConnected, liveStatusByPromptId,
+    createConversation, selectConversation, deleteConversation,
+    sendMessage, rerunRun, rerunAsset,
+  }
+}
