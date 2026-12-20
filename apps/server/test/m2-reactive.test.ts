@@ -295,7 +295,7 @@ test('FollowupQueue coalesces notices while busy, enforces read-only whitelist, 
         if (llmCalls === 1) {
           // Model tries to sneakily call comfyui_run AND atelier_enable_tools despite read-only guard
           yield { type: 'tool_call', callId: 'rogue-1', name: 'comfyui_run', args: {} }
-          yield { type: 'tool_call', callId: 'rogue-2', name: 'atelier_enable_tools', args: { groups: ['batch'] } }
+          yield { type: 'tool_call', callId: 'rogue-2', name: 'atelier_enable_tools', args: { groups: ['edit'] } }
           return
         }
         yield { type: 'text_delta', delta: '后台 3 张图都已完成！' }

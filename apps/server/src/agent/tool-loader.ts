@@ -1,21 +1,21 @@
 import type { ToolSpec } from 'agent-comfyui-workbench-core'
 import type { MessagePart } from '@atelier/shared'
 
-export type DynamicToolGroup = 'batch' | 'edit' | 'materials'
+export type DynamicToolGroup = 'edit' | 'materials'
 export type AutoToolGroup = 'asset_inspect' | 'material_inspect'
 export type SessionToolGroup = DynamicToolGroup | AutoToolGroup
 
 export const BASE_TOOL_NAMES = [
   'comfyui_workflow',
   'comfyui_run',
+  'comfyui_run_batch',
   'comfyui_runs',
   'comfyui_rerun',
 ] as const
 
-const DYNAMIC_GROUPS: readonly DynamicToolGroup[] = ['batch', 'edit', 'materials']
+const DYNAMIC_GROUPS: readonly DynamicToolGroup[] = ['edit', 'materials']
 
 export const GROUP_TOOL_NAMES: Record<SessionToolGroup, readonly string[]> = {
-  batch: ['comfyui_run_batch'],
   edit: ['comfyui_workflow_edit', 'comfyui_node_search', 'comfyui_doctor'],
   materials: [
     'comfyui_material',
@@ -31,7 +31,6 @@ export const GROUP_TOOL_NAMES: Record<SessionToolGroup, readonly string[]> = {
 }
 
 const ALL_GROUPS: readonly SessionToolGroup[] = [
-  'batch',
   'edit',
   'materials',
   'asset_inspect',
@@ -144,7 +143,6 @@ export function createSessionToolLoader(
     name: ENABLE_TOOLS_NAME,
     description:
       '按需加载额外 ComfyUI 扩展工具组（会话内单调追加，保持前缀缓存稳定）。可用分组：'
-      + 'batch（批量出图与参数网格 comfyui_run_batch）、'
       + 'edit（修改工作流节点、搜索节点与环境诊断 comfyui_workflow_edit / comfyui_node_search / comfyui_doctor）、'
       + 'materials（画风/角色/服饰/姿态/Danbooru 标签与提示词拼装素材库）。调用后下一步即可直接使用对应工具。',
     parameters: {
@@ -156,7 +154,7 @@ export function createSessionToolLoader(
           type: 'array',
           items: {
             type: 'string',
-            enum: ['batch', 'edit', 'materials'],
+            enum: ['edit', 'materials'],
           },
           description: '需要启用的工具分组列表',
         },
@@ -168,7 +166,7 @@ export function createSessionToolLoader(
       const newlyAddedTools: string[] = []
 
       for (const item of rawGroups) {
-        if (item === 'batch' || item === 'edit' || item === 'materials') {
+        if (item === 'edit' || item === 'materials') {
           const group: DynamicToolGroup = item
           validGroups.push(group)
           const added = enableGroups([group])
@@ -184,7 +182,7 @@ export function createSessionToolLoader(
         return {
           ok: false,
           code: 'invalid_groups',
-          message: '请至少提供一个有效分组：batch、edit 或 materials。',
+          message: '请至少提供一个有效分组：edit 或 materials。',
         }
       }
 
@@ -200,8 +198,8 @@ export function createSessionToolLoader(
   }
 
   // Strict append-only ordering for KV Prefix Cache stability:
-  // 1. Fixed Base 4 core tools
-  // 2. Fixed slot 5 meta-tool (never removed once dynamic tools exist)
+  // 1. Fixed Base 5 core tools (incl. comfyui_run_batch)
+  // 2. Fixed slot 6 meta-tool (never removed once dynamic tools exist)
   // 3. Any unknown custom tools (test stubs)
   // 4. Enabled groups in exact activation order, fixed order inside each group
   const computeActiveTools = (): ToolSpec[] => {

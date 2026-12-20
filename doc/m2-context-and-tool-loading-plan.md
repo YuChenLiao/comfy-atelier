@@ -7,9 +7,9 @@
 1. **废除 `lite / core / full` 档位**
    - 共享契约、HTTP API、`SettingsService`、`WorkbenchService` 与前端均移除 `ToolsetMode` / `toolset` / `defaultToolset`。
    - SQL DDL 保留 `conversations.toolset text NOT NULL DEFAULT 'lite'` 以兼容已有库；Drizzle Schema 移除该字段，新增 `enabled_tool_groups jsonb NOT NULL DEFAULT '[]'::jsonb` 与 `compact_before_seq bigint NOT NULL DEFAULT 0`（均附幂等 `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`）。
-2. **极简 5 工具核心 + 会话级单调按需加载（`apps/server/src/agent/tool-loader.ts`）**
-   - 新会话起步仅 5 个工具：固定 4 个高频核心（`comfyui_workflow` / `comfyui_run` / `comfyui_runs` / `comfyui_rerun`）+ 固定第 5 位 `atelier_enable_tools`（永不移除，保证扩展组挂载严格为纯尾部追加）。
-   - 动态扩展组（模型经 `atelier_enable_tools` 申领）：`batch`（`comfyui_run_batch`）、`edit`（`comfyui_workflow_edit` / `comfyui_node_search` / `comfyui_doctor`）、`materials`（7 个素材与 Danbooru 工具）。
+2. **极简 6 工具核心 + 会话级单调按需加载（`apps/server/src/agent/tool-loader.ts`）**
+   - 新会话起步仅 6 个工具：固定 5 个高频核心（`comfyui_workflow` / `comfyui_run` / `comfyui_run_batch` / `comfyui_runs` / `comfyui_rerun`）+ 固定第 6 位 `atelier_enable_tools`（永不移除，保证扩展组挂载严格为纯尾部追加）。
+   - 动态扩展组（模型经 `atelier_enable_tools` 申领）：`edit`（`comfyui_workflow_edit` / `comfyui_node_search` / `comfyui_doctor`）、`materials`（7 个素材与 Danbooru 工具）。
    - 确定性自动挂载组（0 额外轮次，扫描原始 DB 消息，删除资产/素材后仍单调保留）：`asset_inspect`（`atelier_inspect_asset`）、`material_inspect`（`atelier_inspect_material`）。
    - `buildSystemPrompt()` 统一为单份提示词，过滤掉 `@cwb/core` `WORKBENCH_LITE_SKILL_BODY` 中“先调 `comfyui_doctor`”的首行指令。
 3. **Reactive 自动简评回合前缀对齐 + 硬只读安全**

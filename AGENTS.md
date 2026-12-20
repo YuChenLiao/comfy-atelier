@@ -94,7 +94,7 @@ comfy-atelier/
    - 取消聊天回合不取消已提交的 ComfyUI 任务，但必须为所有未执行的 `tool_call`（含流式阶段与工具循环中途 abort）补写 `cancelled` `tool_result`，且 `messages` 按单调 `seq` 排序。
    - `generation_runs` 遵守 `canApplyRunState` 单调迁移，由 `RunSyncService` 订阅 `@cwb/core` `RunRegistry.subscribe()` 事件实时投影（30s 低频兜底）+ 零 DB 节流扇出 `run_updated` 到 `ConversationEventBus`；`GET /api/conversations/:id/events` 提供会话常驻 SSE，前端卡片在线时零轮询、断线自动降级轮询；`POST /api/conversations/:id/abort` 统一中止用户或 Reactive 回合。
    - 后台出图完成通过 `FollowupQueueService`（300ms 防抖合并 + `ConversationTurnLock.onRelease` 异步排空）触发 Reactive 简评回合（复用会话 `systemPrompt` / `tools[]` / `compactBeforeSeq` 对齐 Prefix Cache，执行层按 `REACTIVE_ALLOWED_TOOLS` 硬拦截写工具与 `atelier_enable_tools`）；`0-token` 重跑不传 `deliverNotice`。
-   - 新会话默认仅挂载 5 个工具（4 核心 + 固定第 5 位 `atelier_enable_tools`），扩展组按引用信号自动挂载或按需申领并持久化至 `conversations.enabled_tool_groups`（单调纯尾部追加）；历史重型 `tool_result` 与 Gemini 旧图 `inlineData` 按 `conversations.compact_before_seq` 水位线式只读投影折叠（DB 原文不变，保留最近 2 个非 `notice` 用户回合）。
+   - 新会话默认仅挂载 6 个工具（5 核心含 `comfyui_run_batch` + 固定第 6 位 `atelier_enable_tools`），扩展组（`edit` / `materials`）按引用信号自动挂载或按需申领并持久化至 `conversations.enabled_tool_groups`（单调纯尾部追加）；历史重型 `tool_result` 与 Gemini 旧图 `inlineData` 按 `conversations.compact_before_seq` 水位线式只读投影折叠（DB 原文不变，保留最近 2 个非 `notice` 用户回合）。
 
 ---
 

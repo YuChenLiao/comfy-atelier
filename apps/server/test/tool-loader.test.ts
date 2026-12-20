@@ -80,12 +80,13 @@ test('buildSystemPrompt strips mandatory first-step comfyui_doctor line from cor
   assert.match(prompt, /后台任务通知/)
 })
 
-test('createSessionToolLoader exposes minimal 5 tools and appends enabled groups strictly at tail', async () => {
+test('createSessionToolLoader exposes minimal 6 tools (incl. batch) and appends enabled groups strictly at tail', async () => {
   const loader = createSessionToolLoader(ALL_TOOLS)
   const initial = loader.getActiveToolDefs().map(t => t.name)
   assert.deepEqual(initial, [
     'comfyui_workflow',
     'comfyui_run',
+    'comfyui_run_batch',
     'comfyui_runs',
     'comfyui_rerun',
     ENABLE_TOOLS_NAME,
@@ -105,22 +106,15 @@ test('createSessionToolLoader exposes minimal 5 tools and appends enabled groups
   assert.deepEqual(res1.enabledGroups, ['materials'])
   assert.equal(res1.newlyAddedTools.includes('comfyui_character'), true)
   const afterMaterials = loader.getActiveToolDefs().map(t => t.name)
-  assert.equal(afterMaterials[4], ENABLE_TOOLS_NAME)
+  assert.equal(afterMaterials[5], ENABLE_TOOLS_NAME)
 
+  // Enabling final group keeps atelier_enable_tools permanently in slot 6 and strictly appends
   await enabler.execute({ groups: ['edit'] }, { callId: 'c2' })
-  const afterEdit = loader.getActiveToolDefs().map(t => t.name)
-  // Strict append-only prefix preservation: earlier tools stay at exact same indices
-  assert.deepEqual(afterEdit.slice(0, afterMaterials.length), afterMaterials)
-  assert.equal(afterEdit[4], ENABLE_TOOLS_NAME)
-  assert.equal(afterEdit.includes('comfyui_doctor'), true)
-  assert.equal(afterEdit.includes('comfyui_workflow_edit'), true)
-
-  // Enabling final group keeps atelier_enable_tools permanently in slot 5
-  await enabler.execute({ groups: ['batch'] }, { callId: 'c3' })
   const finalNames = loader.getActiveToolDefs().map(t => t.name)
-  assert.deepEqual(finalNames.slice(0, afterEdit.length), afterEdit)
-  assert.equal(finalNames[4], ENABLE_TOOLS_NAME)
-  assert.equal(finalNames.includes('comfyui_run_batch'), true)
+  assert.deepEqual(finalNames.slice(0, afterMaterials.length), afterMaterials)
+  assert.equal(finalNames[5], ENABLE_TOOLS_NAME)
+  assert.equal(finalNames.includes('comfyui_doctor'), true)
+  assert.equal(finalNames.includes('comfyui_workflow_edit'), true)
 })
 
 test('createSessionToolLoader rejects invalid groups gracefully', async () => {
