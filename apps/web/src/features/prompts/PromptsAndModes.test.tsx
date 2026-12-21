@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { PromptConfigDto, PromptSkillDto } from '@atelier/shared'
-import { api } from '../../api/client.js'
+import { api, ApiError } from '../../api/client.js'
 import {
   CreativeModesTab,
   detectSlashSkillTrigger,
@@ -36,6 +36,7 @@ const SAMPLE_SKILLS: PromptSkillDto[] = [
     description: '默认自由模式',
     body: 'free body',
     activation: 'pinned',
+    references: [],
     createdAt: '2026-01-01T00:00:00Z',
     updatedAt: '2026-01-01T00:00:00Z',
   },
@@ -47,6 +48,9 @@ const SAMPLE_SKILLS: PromptSkillDto[] = [
     description: '二次元赛璐璐',
     body: 'anime body',
     activation: 'pinned',
+    references: [
+      { path: 'references/prompt-layers.md', description: '分层词序', content: '# 分层' },
+    ],
     createdAt: '2026-01-01T00:00:00Z',
     updatedAt: '2026-01-01T00:00:00Z',
   },
@@ -58,6 +62,7 @@ const SAMPLE_SKILLS: PromptSkillDto[] = [
     description: '自定义水彩模式',
     body: 'watercolor body',
     activation: 'pinned',
+    references: [],
     createdAt: '2026-01-01T00:00:00Z',
     updatedAt: '2026-01-01T00:00:00Z',
   },
@@ -69,6 +74,7 @@ const SAMPLE_SKILLS: PromptSkillDto[] = [
     description: '防崩防多指',
     body: 'checklist body',
     activation: 'on_demand',
+    references: [],
     createdAt: '2026-01-01T00:00:00Z',
     updatedAt: '2026-01-01T00:00:00Z',
   },
@@ -120,8 +126,13 @@ describe('M4-E Prompts & Creative Modes UI', () => {
 
     await waitFor(() => {
       expect(screen.getByText('动漫插画')).toBeInTheDocument()
+      expect(screen.getByText('1 篇参考')).toBeInTheDocument()
       expect(screen.getByText('我的水彩')).toBeInTheDocument()
     })
+
+    // Export link points to zip for mode with references
+    const exportLinks = screen.getAllByRole('link', { name: /导出/ })
+    expect(exportLinks.some(a => a.getAttribute('href') === '/api/skills/anime-illustration/export?format=zip')).toBe(true)
 
     // Click card body to set default
     fireEvent.click(screen.getByRole('button', { name: /动漫插画/ }))
@@ -191,5 +202,43 @@ describe('M4-E Prompts & Creative Modes UI', () => {
     )
     fireEvent.mouseDown(screen.getByRole('option', { name: /\/quality-checklist/ }))
     expect(onSelect).toHaveBeenCalledWith(general[0])
+  })
+
+  it('CreativeModesTab handles 409 import conflict with auto-rename retry', async () => {
+    vi.spyOn(api, 'getPromptConfig').mockResolvedValue(BASE_CONFIG)
+    vi.spyOn(api, 'listSkills').mockResolvedValue({ skills: SAMPLE_SKILLS })
+    const importSpy = vi.spyOn(api, 'importSkill')
+      .mockRejectedValueOnce(new ApiError(409, 'ID「my-style」已存在', {
+        code: 'already_exists',
+        existingId: 'my-style',
+        existingTrust: 'user',
+        existingKind: 'mode',
+        resolvedKind: 'mode',
+      }))
+      .mockResolvedValueOnce({
+        skill: { ...SAMPLE_SKILLS[2]!, id: 'my-style-2' },
+        replaced: false,
+        renamedFrom: 'my-style',
+        importedReferences: 1,
+      })
+
+    const { container } = render(<CreativeModesTab />)
+    await waitFor(() => {
+      expect(screen.getByText('我的水彩')).toBeInTheDocument()
+    })
+
+    const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement
+    const file = new File(['# demo'], 'my-style.md', { type: 'text/markdown' })
+    fireEvent.change(fileInput, { target: { files: [file] } })
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '自动重命名导入' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: '覆盖自定义项' })).toBeInTheDocument()
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: '自动重命名导入' }))
+    await waitFor(() => {
+      expect(importSpy).toHaveBeenLastCalledWith(file, { kind: 'mode', conflict: 'rename' })
+    })
   })
 })

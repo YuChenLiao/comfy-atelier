@@ -175,9 +175,11 @@ CREATE TABLE IF NOT EXISTS prompt_skills (
   description text NOT NULL DEFAULT '',
   body text NOT NULL DEFAULT '',
   activation text NOT NULL DEFAULT 'on_demand',
+  ref_docs jsonb NOT NULL DEFAULT '[]'::jsonb,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE prompt_skills ADD COLUMN IF NOT EXISTS ref_docs jsonb NOT NULL DEFAULT '[]'::jsonb;
 CREATE INDEX IF NOT EXISTS idx_prompt_skills_kind_created
   ON prompt_skills (kind, created_at DESC);
 `

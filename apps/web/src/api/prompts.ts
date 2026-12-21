@@ -4,6 +4,8 @@ import type {
   PromptConfigDto,
   PromptConfigUpdateInput,
   PromptSkillDto,
+  SkillImportConflictMode,
+  SkillImportResultDto,
   SkillKind,
   UpdateSkillInput,
 } from '@atelier/shared'
@@ -45,4 +47,20 @@ export const promptsApi = {
     requestJson<{ ok: true; resetDefaultMode: boolean }>(`/api/skills/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     }),
+
+  exportSkillUrl: (id: string, format?: 'zip' | 'md') => {
+    const qs = format ? `?format=${format}` : ''
+    return `/api/skills/${encodeURIComponent(id)}/export${qs}`
+  },
+
+  importSkill: (file: File, opts?: { kind?: SkillKind; conflict?: SkillImportConflictMode }) => {
+    const form = new FormData()
+    form.append('file', file)
+    if (opts?.kind) form.append('kind', opts.kind)
+    if (opts?.conflict) form.append('conflict', opts.conflict)
+    return requestJson<SkillImportResultDto>('/api/skills/import', {
+      method: 'POST',
+      body: form,
+    })
+  },
 }

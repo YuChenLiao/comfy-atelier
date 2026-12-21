@@ -21,6 +21,7 @@ import type {
   RunState,
   SkillActivation,
   SkillKind,
+  SkillReferenceDto,
 } from '@atelier/shared'
 
 export interface ConversationModeSnapshot {
@@ -28,6 +29,7 @@ export interface ConversationModeSnapshot {
   name: string
   description: string
   body: string
+  references?: SkillReferenceDto[]
 }
 
 export const conversations = pgTable('conversations', {
@@ -161,6 +163,7 @@ export const promptSkills = pgTable('prompt_skills', {
   description: text('description').notNull().default(''),
   body: text('body').notNull().default(''),
   activation: text('activation').$type<SkillActivation>().notNull().default('on_demand'),
+  references: jsonb('ref_docs').$type<SkillReferenceDto[]>().notNull().default([]),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 })

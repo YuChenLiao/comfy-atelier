@@ -10,17 +10,25 @@ import {
   Post,
   Put,
   Query,
+  Res,
+  UploadedFile,
+  UseInterceptors,
 } from '@nestjs/common'
+import { FileInterceptor } from '@nestjs/platform-express'
+import type { Response } from 'express'
 import type {
   CreateSkillInput,
   DuplicateSkillInput,
   PromptConfigDto,
   PromptConfigUpdateInput,
   PromptSkillDto,
+  SkillImportConflictMode,
+  SkillImportResultDto,
   SkillKind,
   UpdateSkillInput,
 } from '@atelier/shared'
 import { PromptsService } from './prompts.service.js'
+import { MAX_BUNDLE_UPLOAD_BYTES } from './skill-bundle.js'
 
 @Controller('api')
 export class PromptsController {
@@ -68,6 +76,36 @@ export class PromptsController {
       throw new BadRequestException('请求体必须是 JSON 对象')
     }
     return this.prompts.updateSkill(id, body)
+  }
+
+  @Post('skills/import')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_BUNDLE_UPLOAD_BYTES } }))
+  importSkill(
+    @UploadedFile() file: { buffer: Buffer; originalname?: string } | undefined,
+    @Body() body: { kind?: string; conflict?: string } | undefined,
+  ): Promise<SkillImportResultDto> {
+    if (!file || !file.buffer) {
+      throw new BadRequestException('请上传 .zip 技能包或 .md 文件')
+    }
+    const defaultKind: SkillKind = body?.kind === 'mode' ? 'mode' : 'general'
+    const rawConflict = body?.conflict
+    const conflict: SkillImportConflictMode = rawConflict === 'rename' || rawConflict === 'overwrite'
+      ? rawConflict
+      : 'fail'
+    return this.prompts.importSkillFile(file, { defaultKind, conflict })
+  }
+
+  @Get('skills/:id/export')
+  async exportSkill(
+    @Param('id') id: string,
+    @Query('format') format: string | undefined,
+    @Res() res: Response,
+  ): Promise<void> {
+    const fmt = format === 'zip' || format === 'md' ? format : undefined
+    const out = await this.prompts.exportSkill(id, fmt)
+    res.setHeader('Content-Type', out.contentType)
+    res.setHeader('Content-Disposition', `attachment; filename="${out.filename}"`)
+    res.send(out.buffer)
   }
 
   @Post('skills/:id/duplicate')

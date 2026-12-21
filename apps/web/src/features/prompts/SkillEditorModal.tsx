@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { Check, Eye } from 'lucide-react'
-import type { PromptSkillDto, SkillActivation, SkillKind } from '@atelier/shared'
+import type { PromptSkillDto, SkillActivation, SkillKind, SkillReferenceDto } from '@atelier/shared'
 import { api } from '../../api/client.js'
 import { Banner, Modal, ModalHeader } from '../../components/index.js'
+import { SkillReferencesEditor } from './SkillReferencesEditor.js'
 
 interface SkillEditorModalProps {
   kind: SkillKind
@@ -29,6 +30,7 @@ export function SkillEditorModal({
   const [activation, setActivation] = useState<SkillActivation>(
     skill?.activation ?? (kind === 'mode' ? 'pinned' : 'on_demand'),
   )
+  const [references, setReferences] = useState<SkillReferenceDto[]>(skill?.references ?? [])
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
 
@@ -48,6 +50,7 @@ export function SkillEditorModal({
             name: name.trim(),
             description: description.trim(),
             body: body.trim(),
+            references,
             ...(kind === 'general' ? { activation } : {}),
           })
         : await api.createSkill({
@@ -56,6 +59,7 @@ export function SkillEditorModal({
             name: name.trim(),
             description: description.trim(),
             body: body.trim(),
+            references,
             ...(kind === 'general' ? { activation } : {}),
           })
       onSaved?.(saved)
@@ -93,6 +97,7 @@ export function SkillEditorModal({
             <pre className="whitespace-pre-wrap rounded-xl border border-[var(--at-border)] bg-[var(--at-elevated)] p-3 font-mono text-[11px] leading-relaxed text-[var(--at-ink)]">
               {skill.body}
             </pre>
+            <SkillReferencesEditor references={skill.references} readOnly />
           </>
         ) : (
           <>
@@ -169,6 +174,8 @@ export function SkillEditorModal({
                 className="at-input py-2 font-mono leading-relaxed"
               />
             </label>
+
+            <SkillReferencesEditor references={references} onChange={setReferences} />
           </>
         )}
 

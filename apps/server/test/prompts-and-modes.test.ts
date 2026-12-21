@@ -50,6 +50,7 @@ CREATE TABLE prompt_skills (
   description text NOT NULL DEFAULT '',
   body text NOT NULL DEFAULT '',
   activation text NOT NULL DEFAULT 'on_demand',
+  ref_docs jsonb NOT NULL DEFAULT '[]'::jsonb,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
@@ -290,6 +291,149 @@ test('tool security: mode_creator cannot be enabled via atelier_enable_tools and
     const saved = await saveTool.execute({ id: 'cel-art', name: '赛璐璐', description: 'desc', body: 'rules' }, {} as never) as { ok: boolean; mode?: { id: string } }
     assert.equal(saved.ok, true)
     assert.equal(saved.mode?.id, 'cel-art')
+  } finally {
+    await close()
+  }
+})
+
+test('references validation, progressive disclosure index, and frozen modeSnapshot atelier_read_skill', async () => {
+  const { db, close } = await createDb()
+  try {
+    const prompts = new PromptsService(db)
+
+    // Validation blocks path traversal, non-text extensions, and duplicate paths
+    await assert.rejects(
+      () => prompts.createSkill({
+        id: 'bad-ref-1',
+        kind: 'mode',
+        name: 'Bad',
+        body: 'body',
+        references: [{ path: '../secret.md', content: 'x' }],
+      }),
+      BadRequestException,
+    )
+    await assert.rejects(
+      () => prompts.createSkill({
+        id: 'bad-ref-2',
+        kind: 'mode',
+        name: 'Bad2',
+        body: 'body',
+        references: [{ path: 'references/pic.png', content: 'x' }],
+      }),
+      BadRequestException,
+    )
+    await assert.rejects(
+      () => prompts.createSkill({
+        id: 'bad-ref-3',
+        kind: 'mode',
+        name: 'Bad3',
+        body: 'body',
+        references: [
+          { path: 'references/a.md', content: '1' },
+          { path: 'references/A.md', content: '2' },
+        ],
+      }),
+      BadRequestException,
+    )
+
+    // Create mode with reference, freeze snapshot, then delete mode
+    const createdMode = await prompts.createSkill({
+      id: 'studio-photo',
+      kind: 'mode',
+      name: '棚拍模式',
+      description: '专业棚拍',
+      body: 'CORE MODE BODY',
+      references: [
+        { path: 'references/lighting.md', description: '三点布光法', content: 'KEY LIGHT + FILL + RIM' },
+      ],
+    })
+    const snapshot = await prompts.resolveModeSnapshot(createdMode.id)
+    const promptText = await prompts.assembleSystemPrompt({ modeId: createdMode.id, modeSnapshot: snapshot })
+    assert.ok(promptText.includes('references/lighting.md'))
+    assert.ok(!promptText.includes('KEY LIGHT + FILL + RIM'))
+
+    await prompts.deleteSkill(createdMode.id)
+    const readTool = createReadSkillTool(prompts, snapshot)
+    const refRes = await readTool.execute(
+      { skillId: 'studio-photo', referencePath: 'references/lighting.md' },
+      {} as never,
+    ) as { ok: boolean; content?: string }
+    assert.equal(refRes.ok, true)
+    assert.equal(refRes.content, 'KEY LIGHT + FILL + RIM')
+
+    // Cannot probe unrelated mode's reference
+    const blocked = await readTool.execute(
+      { skillId: 'anime-illustration', referencePath: 'references/prompt-layers.md' },
+      {} as never,
+    ) as { ok: boolean }
+    assert.equal(blocked.ok, false)
+  } finally {
+    await close()
+  }
+})
+
+test('ZIP and Markdown export/import round-trip with conflict modes (fail, rename, overwrite)', async () => {
+  const { db, close } = await createDb()
+  try {
+    const prompts = new PromptsService(db)
+    await prompts.createSkill({
+      id: 'export-demo',
+      kind: 'mode',
+      name: '导出演示模式',
+      description: '带参考文档的模式',
+      body: 'MAIN BODY CONTENT',
+      references: [
+        { path: 'references/palette.md', description: '配色表', content: '# 配色\n樱粉 + 象牙白' },
+      ],
+    })
+
+    const exportedZip = await prompts.exportSkill('export-demo', 'zip')
+    assert.equal(exportedZip.filename, 'export-demo.zip')
+    assert.equal(exportedZip.contentType, 'application/zip')
+
+    // Default conflict='fail' throws 409
+    await assert.rejects(
+      () => prompts.importSkillFile({ buffer: exportedZip.buffer, originalname: 'export-demo.zip' }, { defaultKind: 'mode', conflict: 'fail' }),
+      ConflictException,
+    )
+
+    // conflict='rename' creates export-demo-2 with references intact
+    const renamed = await prompts.importSkillFile(
+      { buffer: exportedZip.buffer, originalname: 'export-demo.zip' },
+      { defaultKind: 'mode', conflict: 'rename' },
+    )
+    assert.equal(renamed.skill.id, 'export-demo-2')
+    assert.equal(renamed.renamedFrom, 'export-demo')
+    assert.equal(renamed.importedReferences, 1)
+    assert.equal(renamed.skill.references[0]?.path, 'references/palette.md')
+
+    // conflict='overwrite' updates user custom mode
+    const overwritten = await prompts.importSkillFile(
+      { buffer: exportedZip.buffer, originalname: 'export-demo.zip' },
+      { defaultKind: 'mode', conflict: 'overwrite' },
+    )
+    assert.equal(overwritten.replaced, true)
+    assert.equal(overwritten.skill.id, 'export-demo')
+
+    // Plain markdown import without frontmatter infers name from heading and uses defaultKind
+    const mdBuf = Buffer.from('# 极简线稿\n\n使用黑白线稿风格。', 'utf8')
+    const mdImported = await prompts.importSkillFile(
+      { buffer: mdBuf, originalname: 'clean-lineart.md' },
+      { defaultKind: 'general', conflict: 'fail' },
+    )
+    assert.equal(mdImported.skill.id, 'clean-lineart')
+    assert.equal(mdImported.skill.kind, 'general')
+    assert.equal(mdImported.skill.name, '极简线稿')
+
+    // Builtin overwrite is forbidden
+    const builtinExport = await prompts.exportSkill('anime-illustration', 'zip')
+    await assert.rejects(
+      () => prompts.importSkillFile(
+        { buffer: builtinExport.buffer, originalname: 'anime-illustration.zip' },
+        { defaultKind: 'mode', conflict: 'overwrite' },
+      ),
+      ForbiddenException,
+    )
   } finally {
     await close()
   }

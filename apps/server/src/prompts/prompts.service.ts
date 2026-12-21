@@ -14,6 +14,8 @@ import type {
   PromptConfigUpdateInput,
   PromptSkillDto,
   SkillActivation,
+  SkillImportConflictMode,
+  SkillImportResultDto,
   SkillInvokePart,
   SkillKind,
   UpdateSkillInput,
@@ -30,18 +32,21 @@ import {
   DEFAULT_MODE_ID,
   isValidSkillActivation,
   MAX_CUSTOM_SKILLS,
-  MAX_SKILL_BODY_CHARS,
-  MAX_SKILL_DESC_CHARS,
-  MAX_SKILL_NAME_CHARS,
-  MAX_SLASH_SKILLS_PER_TURN,
   MAX_SYSTEM_PROMPT_CHARS,
   MODE_CREATOR_ID,
-  SKILL_SLUG_RE,
 } from './builtin-catalog.js'
+import { assembleFourLayerSystemPrompt, resolveSlashSkillsFromList } from './prompt-assembly.js'
+import {
+  assertValidSkillSlug,
+  exportSkillToMarkdown,
+  exportSkillToZip,
+  normalizeAndValidateReferences,
+  parseUploadedSkillFile,
+  slugifySkillName,
+  validateSkillFields,
+} from './skill-bundle.js'
 
 const PROMPTS_SETTINGS_KEY = 'prompts'
-const FENCED_CODE_RE = /```[\s\S]*?```/g
-const SLASH_SKILL_RE = /(?:^|[\s(（[【,，;；:：、])\/([a-z0-9][a-z0-9-]{0,47})(?=$|[\s,，.。;；:：!！?？、)）\]】]|[\u4e00-\u9fff])/g
 
 interface StoredPromptsConfig {
   systemPrompt?: string
@@ -59,19 +64,10 @@ function rowToSkillDto(row: typeof promptSkills.$inferSelect): PromptSkillDto {
     description: row.description,
     body: row.body,
     activation: row.activation,
+    references: Array.isArray(row.references) ? row.references : [],
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   }
-}
-
-function slugifyName(name: string): string {
-  const ascii = name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 32)
-  if (ascii && SKILL_SLUG_RE.test(ascii)) return ascii
-  return `skill-${Date.now().toString(36)}`
 }
 
 @Injectable()
@@ -244,6 +240,7 @@ export class PromptsService {
         name: found.name,
         description: found.description,
         body: found.body,
+        references: found.references,
       }
     }
     const fallback = BUILTIN_BY_ID.get(DEFAULT_MODE_ID)!
@@ -252,29 +249,8 @@ export class PromptsService {
       name: fallback.name,
       description: fallback.description,
       body: fallback.body,
+      references: fallback.references,
     }
-  }
-
-  private validateFields(fields: { name: string; description: string; body: string }): void {
-    const name = fields.name.trim()
-    if (!name || name.length > MAX_SKILL_NAME_CHARS) {
-      throw new BadRequestException(`名称长度必须为 1–${MAX_SKILL_NAME_CHARS} 字符`)
-    }
-    if (fields.description.trim().length > MAX_SKILL_DESC_CHARS) {
-      throw new BadRequestException(`简介长度不能超过 ${MAX_SKILL_DESC_CHARS} 字符`)
-    }
-    const body = fields.body.trim()
-    if (!body || body.length > MAX_SKILL_BODY_CHARS) {
-      throw new BadRequestException(`正文长度必须为 1–${MAX_SKILL_BODY_CHARS} 字符`)
-    }
-  }
-
-  private assertValidSlug(rawId: string): string {
-    const id = rawId.trim().toLowerCase()
-    if (!SKILL_SLUG_RE.test(id)) {
-      throw new BadRequestException('ID 仅支持小写字母、数字和连字符，且须以字母或数字开头（1–48 字符）')
-    }
-    return id
   }
 
   async createSkill(input: CreateSkillInput): Promise<PromptSkillDto> {
@@ -284,11 +260,11 @@ export class PromptsService {
     const name = typeof input.name === 'string' ? input.name.trim() : ''
     const description = typeof input.description === 'string' ? input.description.trim() : ''
     const body = typeof input.body === 'string' ? input.body.trim() : ''
-    this.validateFields({ name, description, body })
+    validateSkillFields({ name, description, body })
 
     const id = input.id !== undefined && input.id.trim() !== ''
-      ? this.assertValidSlug(input.id)
-      : slugifyName(name)
+      ? assertValidSkillSlug(input.id)
+      : slugifySkillName(name)
 
     if (BUILTIN_BY_ID.has(id)) {
       throw new ConflictException(`ID「${id}」已被内置条目占用，请更换其他 ID`)
@@ -308,11 +284,12 @@ export class PromptsService {
       : isValidSkillActivation(input.activation)
         ? input.activation
         : 'on_demand'
+    const references = normalizeAndValidateReferences(input.references)
 
     const now = new Date()
     const [row] = await this.db
       .insert(promptSkills)
-      .values({ id, kind: input.kind, name, description, body, activation, createdAt: now, updatedAt: now })
+      .values({ id, kind: input.kind, name, description, body, activation, references, createdAt: now, updatedAt: now })
       .returning()
     return rowToSkillDto(row!)
   }
@@ -343,15 +320,19 @@ export class PromptsService {
     const nextName = patch.name !== undefined ? patch.name.trim() : existing.name
     const nextDesc = patch.description !== undefined ? patch.description.trim() : existing.description
     const nextBody = patch.body !== undefined ? patch.body.trim() : existing.body
-    this.validateFields({ name: nextName, description: nextDesc, body: nextBody })
+    validateSkillFields({ name: nextName, description: nextDesc, body: nextBody })
 
-    let nextActivation = existing.activation
-    if (patch.activation !== undefined) {
-      if (!isValidSkillActivation(patch.activation)) {
-        throw new BadRequestException(`无效的技能激活状态：${String(patch.activation)}`)
-      }
-      nextActivation = existing.kind === 'mode' ? 'pinned' : patch.activation
-    }
+    const nextActivation = patch.activation !== undefined
+      ? (() => {
+          if (!isValidSkillActivation(patch.activation)) {
+            throw new BadRequestException(`无效的技能激活状态：${String(patch.activation)}`)
+          }
+          return existing.kind === 'mode' ? 'pinned' : patch.activation
+        })()
+      : existing.activation
+    const nextReferences = patch.references !== undefined
+      ? normalizeAndValidateReferences(patch.references)
+      : existing.references
 
     const [updated] = await this.db
       .update(promptSkills)
@@ -360,6 +341,7 @@ export class PromptsService {
         description: nextDesc,
         body: nextBody,
         activation: nextActivation,
+        references: nextReferences,
         updatedAt: new Date(),
       })
       .where(eq(promptSkills.id, clean))
@@ -372,7 +354,7 @@ export class PromptsService {
     if (!source || source.hidden) {
       throw new NotFoundException(`找不到可复制的来源：${sourceId}`)
     }
-    const newId = this.assertValidSlug(input.id)
+    const newId = assertValidSkillSlug(input.id)
     const newName = input.name?.trim() || `${source.name} (副本)`
     return this.createSkill({
       id: newId,
@@ -381,6 +363,7 @@ export class PromptsService {
       description: source.description,
       body: source.body,
       activation: source.kind === 'mode' ? 'pinned' : source.activation,
+      references: source.references,
     })
   }
 
@@ -405,86 +388,102 @@ export class PromptsService {
     return { ok: true, resetDefaultMode }
   }
 
+  async exportSkill(id: string, format?: 'zip' | 'md'): Promise<{
+    filename: string
+    contentType: string
+    buffer: Buffer
+  }> {
+    const skill = await this.getSkill(id)
+    if (!skill || skill.hidden) {
+      throw new NotFoundException(`找不到可导出的技能或模式：${id}`)
+    }
+    const useZip = format === 'zip' || (format !== 'md' && skill.references.length > 0)
+    return useZip ? exportSkillToZip(skill) : exportSkillToMarkdown(skill)
+  }
+
+  async importSkillFile(
+    file: { buffer: Buffer; originalname?: string },
+    opts?: { defaultKind?: SkillKind; conflict?: SkillImportConflictMode },
+  ): Promise<SkillImportResultDto> {
+    const fallbackKind: SkillKind = opts?.defaultKind === 'mode' ? 'mode' : 'general'
+    const conflict: SkillImportConflictMode = opts?.conflict ?? 'fail'
+    const parsed = parseUploadedSkillFile(file, fallbackKind)
+    const desiredId = parsed.id ?? slugifySkillName(parsed.name)
+    const fields = {
+      name: parsed.name,
+      description: parsed.description,
+      body: parsed.body,
+      activation: parsed.activation,
+      references: parsed.references,
+    }
+
+    const existing = await this.getSkill(desiredId)
+    if (!existing) {
+      const created = await this.createSkill({ id: desiredId, kind: parsed.kind, ...fields })
+      return { skill: created, replaced: false, importedReferences: created.references.length }
+    }
+
+    if (conflict === 'overwrite') {
+      if (existing.trust !== 'user' || existing.kind !== parsed.kind) {
+        throw new ForbiddenException(`ID「${desiredId}」为内置只读条目或类型不匹配，不可覆盖`)
+      }
+      const updated = await this.updateSkill(desiredId, fields)
+      return { skill: updated, replaced: true, importedReferences: updated.references.length }
+    }
+
+    if (conflict === 'rename') {
+      let suffix = 2
+      let candidate = ''
+      while (suffix < 200) {
+        const base = desiredId.slice(0, 48 - String(suffix).length - 1).replace(/-+$/, '') || 'skill'
+        candidate = `${base}-${suffix}`
+        if (!(await this.getSkill(candidate))) break
+        suffix += 1
+      }
+      const created = await this.createSkill({ id: candidate, kind: parsed.kind, ...fields })
+      return { skill: created, replaced: false, renamedFrom: desiredId, importedReferences: created.references.length }
+    }
+
+    throw new ConflictException({
+      code: 'already_exists',
+      existingId: existing.id,
+      existingTrust: existing.trust,
+      existingKind: existing.kind,
+      resolvedKind: parsed.kind,
+      message: `ID「${existing.id}」已存在（${existing.trust === 'system' ? '内置只读' : '自定义'}），请选择自动重命名或覆盖`,
+    })
+  }
+
   async hasOnDemandGeneralSkills(): Promise<boolean> {
     const skills = await this.listSkills('general')
     return skills.some(s => s.activation === 'on_demand')
+  }
+
+  async hasReadableReferencesForSession(modeSnapshot?: ConversationModeSnapshot | null): Promise<boolean> {
+    if (modeSnapshot?.references && modeSnapshot.references.length > 0) return true
+    const general = await this.listSkills('general')
+    return general.some(s => s.activation !== 'off' && s.references.length > 0)
   }
 
   async assembleSystemPrompt(opts: {
     modeId: string
     modeSnapshot?: ConversationModeSnapshot | null
   }): Promise<string> {
-    const sections: string[] = [buildSystemPrompt()]
-    const cfg = await this.getConfig()
-
-    // L1: Global studio persona / system prompt
-    const l1 = cfg.systemPrompt.trim()
-    if (l1 !== '') {
-      sections.push([
-        '## 用户自定义画室系统提示词（L1）',
-        '（以下偏好可覆写上文沟通风格与创作倾向，但严禁违背 L0 中的异步提交、安全路径与后台简评护栏）',
-        l1,
-      ].join('\n'))
-    }
-
-    // L2: General skills (deterministic id asc ordering for both pinned & on_demand)
-    const generalSkills = (await this.listSkills('general'))
-      .sort((a, b) => a.id.localeCompare(b.id))
-    const pinned = generalSkills.filter(s => s.activation === 'pinned')
-    const onDemand = generalSkills.filter(s => s.activation === 'on_demand')
-
-    if (pinned.length > 0 || onDemand.length > 0) {
-      const l2Lines: string[] = ['## 通用创作技能（L2）']
-      for (const s of pinned) {
-        l2Lines.push(`### [${s.id}] ${s.name}\n${s.body}`)
-      }
-      if (onDemand.length > 0) {
-        l2Lines.push('### 按需可用技能目录（匹配场景时调用 `atelier_read_skill(skillId)` 获取完整正文；若用户消息已附带对应 `<skill_content>` 则无需重复读取）')
-        for (const s of onDemand) {
-          l2Lines.push(`- \`${s.id}\` (${s.name}): ${s.description || '通用创作技能'}`)
-        }
-      }
-      sections.push(l2Lines.join('\n\n'))
-    }
-
-    // L3: Creative mode skill (frozen snapshot preferred for KV stability)
-    const mode = opts.modeSnapshot ?? await this.resolveModeSnapshot(opts.modeId)
-    if (mode.body.trim() !== '') {
-      sections.push([
-        `## 当前创作模式：${mode.name}（L3 · ${mode.id}）`,
-        mode.body.trim(),
-      ].join('\n'))
-    }
-
-    return sections.join('\n\n')
+    const [cfg, generalSkills, mode] = await Promise.all([
+      this.getConfig(),
+      this.listSkills('general'),
+      opts.modeSnapshot ? Promise.resolve(opts.modeSnapshot) : this.resolveModeSnapshot(opts.modeId),
+    ])
+    return assembleFourLayerSystemPrompt({
+      systemPromptL1: cfg.systemPrompt,
+      generalSkills,
+      mode,
+    })
   }
 
   async resolveSlashSkills(text: string): Promise<SkillInvokePart[]> {
     if (!text || !text.includes('/')) return []
-    const stripped = text.replace(FENCED_CODE_RE, ' ')
-    const enabledGeneral = (await this.listSkills('general'))
-      .filter(s => s.activation === 'on_demand' || s.activation === 'pinned')
-    if (enabledGeneral.length === 0) return []
-    const byId = new Map(enabledGeneral.map(s => [s.id, s]))
-
-    const seen = new Set<string>()
-    const parts: SkillInvokePart[] = []
-    SLASH_SKILL_RE.lastIndex = 0
-    let match: RegExpExecArray | null
-    while ((match = SLASH_SKILL_RE.exec(stripped)) !== null) {
-      const slug = match[1]
-      if (!slug || seen.has(slug)) continue
-      const found = byId.get(slug)
-      if (!found) continue
-      seen.add(slug)
-      parts.push({
-        type: 'skill_invoke',
-        skillId: found.id,
-        name: found.name,
-        body: found.body,
-      })
-      if (parts.length >= MAX_SLASH_SKILLS_PER_TURN) break
-    }
-    return parts
+    const generalSkills = await this.listSkills('general')
+    return resolveSlashSkillsFromList(text, generalSkills)
   }
 }

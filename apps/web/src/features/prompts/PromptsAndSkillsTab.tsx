@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Check, ChevronDown, ChevronRight, Copy, Eye, Pencil, Plus, Trash2 } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, Copy, Download, Eye, Pencil, Plus, Trash2 } from 'lucide-react'
 import type { PromptConfigDto, PromptSkillDto, SkillActivation } from '@atelier/shared'
 import { api } from '../../api/client.js'
 import { Banner, InlineConfirm } from '../../components/index.js'
 import { CopySkillModal } from './CopySkillModal.js'
 import { SkillEditorModal } from './SkillEditorModal.js'
+import { SkillImportTrigger } from './SkillImportTrigger.js'
 
 const PINNED_SOFT_BUDGET = 2400
 
@@ -206,21 +207,34 @@ export function PromptsAndSkillsTab({ onMutated }: PromptsAndSkillsTabProps) {
 
       {/* L2 General Skills */}
       <section className="space-y-2.5 rounded-xl border border-[var(--at-border-strong)] bg-[var(--at-surface)] p-3.5">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <div className="font-semibold text-[var(--at-ink)]">L2 通用创作技能（跨题材 SOP）</div>
             <div className="mt-0.5 text-[10px] text-[var(--at-ink-muted)]">
               「按需」仅占一行目录索引，模型自动读取或由你在输入框键入 <code className="font-mono">/skill-id</code> 触发
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => setEditorState({ open: true, skill: null, readOnly: false })}
-            className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[var(--at-accent)] px-2.5 py-1 text-[11px] font-medium text-[var(--at-accent-fg)] hover:bg-[var(--at-accent-hover)]"
-          >
-            <Plus className="h-3 w-3" />
-            新建通用技能
-          </button>
+          <div className="flex flex-wrap items-center justify-end gap-1.5">
+            <SkillImportTrigger
+              defaultKind="general"
+              label="导入"
+              onImported={res => {
+                void reload()
+                onMutated?.()
+                const refHint = res.importedReferences > 0 ? `（含 ${res.importedReferences} 篇参考文档）` : ''
+                setNotice(`${res.replaced ? '已覆盖导入' : '已导入'}「${res.skill.name}」${refHint}`)
+              }}
+              onError={msg => setError(msg)}
+            />
+            <button
+              type="button"
+              onClick={() => setEditorState({ open: true, skill: null, readOnly: false })}
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[var(--at-accent)] px-2.5 py-1 text-[11px] font-medium text-[var(--at-accent-fg)] hover:bg-[var(--at-accent-hover)]"
+            >
+              <Plus className="h-3 w-3" />
+              新建通用技能
+            </button>
+          </div>
         </div>
 
         {pinnedChars > PINNED_SOFT_BUDGET && (
@@ -246,6 +260,11 @@ export function PromptsAndSkillsTab({ onMutated }: PromptsAndSkillsTabProps) {
                     <span className="rounded bg-[var(--at-surface)] px-1.5 py-0.5 text-[10px] text-[var(--at-ink-secondary)]">
                       {skill.trust === 'system' ? '内置' : '自定义'}
                     </span>
+                    {skill.references.length > 0 && (
+                      <span className="rounded bg-[var(--at-accent-soft)] px-1.5 py-0.5 text-[10px] text-[var(--at-accent)]">
+                        {skill.references.length} 篇参考
+                      </span>
+                    )}
                   </div>
                   {skill.description && (
                     <div className="mt-0.5 text-[11px] text-[var(--at-ink-muted)]">{skill.description}</div>
@@ -303,6 +322,14 @@ export function PromptsAndSkillsTab({ onMutated }: PromptsAndSkillsTabProps) {
                   <Copy className="h-3 w-3" />
                   复制
                 </button>
+                <a
+                  href={api.exportSkillUrl(skill.id, skill.references.length > 0 ? 'zip' : 'md')}
+                  download
+                  className="inline-flex items-center gap-1 rounded-md border border-[var(--at-border-strong)] bg-[var(--at-surface)] px-2 py-0.5 text-[10px] text-[var(--at-ink-secondary)] hover:text-[var(--at-ink)]"
+                >
+                  <Download className="h-3 w-3" />
+                  导出
+                </a>
                 {skill.trust === 'user' && (
                   <InlineConfirm
                     idleLabel="删除"

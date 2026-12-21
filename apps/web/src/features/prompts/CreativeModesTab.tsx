@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Check, Copy, Eye, Pencil, Plus, Sparkles, Trash2 } from 'lucide-react'
+import { Check, Copy, Download, Eye, Pencil, Plus, Sparkles, Trash2 } from 'lucide-react'
 import type { PromptConfigDto, PromptSkillDto } from '@atelier/shared'
 import { api } from '../../api/client.js'
 import { Banner, InlineConfirm, Switch } from '../../components/index.js'
 import { CopySkillModal } from './CopySkillModal.js'
 import { SkillEditorModal } from './SkillEditorModal.js'
+import { SkillImportTrigger } from './SkillImportTrigger.js'
 
 interface CreativeModesTabProps {
   onMutated?: () => void
@@ -114,17 +115,30 @@ export function CreativeModesTab({
     const group = modes.filter(m => m.trust === trust)
     return (
       <section key={trust} className="space-y-2">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-1.5">
           <h3 className="text-[11px] font-semibold text-[var(--at-ink-secondary)]">{heading}</h3>
           {trust === 'user' && (
-            <button
-              type="button"
-              onClick={() => setEditorState({ open: true, skill: null, readOnly: false })}
-              className="inline-flex items-center gap-1 rounded-md border border-[var(--at-border-strong)] bg-[var(--at-elevated)] px-2 py-0.5 text-[11px] text-[var(--at-ink)] hover:border-[var(--at-accent-border)] hover:text-[var(--at-accent)]"
-            >
-              <Plus className="h-3 w-3" />
-              手动新建模式
-            </button>
+            <div className="flex flex-wrap items-center justify-end gap-1.5">
+              <SkillImportTrigger
+                defaultKind="mode"
+                label="导入模式"
+                onImported={res => {
+                  void reload()
+                  onMutated?.()
+                  const refHint = res.importedReferences > 0 ? `（含 ${res.importedReferences} 篇参考文档）` : ''
+                  setNotice(`${res.replaced ? '已覆盖导入' : '已导入'}「${res.skill.name}」${refHint}`)
+                }}
+                onError={msg => setError(msg)}
+              />
+              <button
+                type="button"
+                onClick={() => setEditorState({ open: true, skill: null, readOnly: false })}
+                className="inline-flex items-center gap-1 rounded-md border border-[var(--at-border-strong)] bg-[var(--at-elevated)] px-2 py-0.5 text-[11px] text-[var(--at-ink)] hover:border-[var(--at-accent-border)] hover:text-[var(--at-accent)]"
+              >
+                <Plus className="h-3 w-3" />
+                手动新建模式
+              </button>
+            </div>
           )}
         </div>
 
@@ -154,6 +168,11 @@ export function CreativeModesTab({
                     <span className="rounded bg-[var(--at-surface)] px-1.5 py-0.5 text-[10px] text-[var(--at-ink-muted)]">
                       {trust === 'system' ? '内置' : '自定义'}
                     </span>
+                    {mode.references.length > 0 && (
+                      <span className="rounded bg-[var(--at-accent-soft)] px-1.5 py-0.5 text-[10px] text-[var(--at-accent)]">
+                        {mode.references.length} 篇参考
+                      </span>
+                    )}
                     {isDefault && (
                       <span className="inline-flex items-center gap-0.5 rounded-full bg-[var(--at-accent)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--at-accent-fg)]">
                         <Check className="h-2.5 w-2.5" />
@@ -197,6 +216,14 @@ export function CreativeModesTab({
                     <Copy className="h-3 w-3" />
                     复制
                   </button>
+                  <a
+                    href={api.exportSkillUrl(mode.id, mode.references.length > 0 ? 'zip' : 'md')}
+                    download
+                    className="inline-flex items-center gap-1 rounded-md border border-[var(--at-border-strong)] bg-[var(--at-surface)] px-2 py-0.5 text-[10px] text-[var(--at-ink-secondary)] hover:text-[var(--at-ink)]"
+                  >
+                    <Download className="h-3 w-3" />
+                    导出
+                  </a>
                   {trust === 'user' && (
                     <InlineConfirm
                       idleLabel="删除"

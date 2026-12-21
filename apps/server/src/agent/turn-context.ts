@@ -29,6 +29,7 @@ export function assembleAgentTools(opts: {
   ragSearch?: RagSearchService
   vision?: VlmCritiqueService
   prompts?: PromptsService
+  activeModeSnapshot?: ConversationModeSnapshot | null
   allowMaterialize: boolean
   preferredVisionTarget?: { provider: LlmProviderId; model: string }
 }): ToolSpec[] {
@@ -44,7 +45,9 @@ export function assembleAgentTools(opts: {
       ...(opts.vision ? { vision: opts.vision, preferredVisionTarget: opts.preferredVisionTarget } : {}),
       allowMaterialize: opts.allowMaterialize,
     }),
-    ...(opts.prompts ? [createReadSkillTool(opts.prompts), createSaveCreativeModeTool(opts.prompts)] : []),
+    ...(opts.prompts
+      ? [createReadSkillTool(opts.prompts, opts.activeModeSnapshot), createSaveCreativeModeTool(opts.prompts)]
+      : []),
   ]
 }
 
@@ -86,7 +89,10 @@ export async function prepareTurnPromptContext(opts: {
   const frozenModeSnapshot = opts.existingSnapshot
     ?? (opts.freezeSnapshot ? await opts.prompts.resolveModeSnapshot(opts.modeId) : null)
 
-  if (await opts.prompts.hasOnDemandGeneralSkills()) {
+  if (
+    (await opts.prompts.hasOnDemandGeneralSkills())
+    || (await opts.prompts.hasReadableReferencesForSession(frozenModeSnapshot))
+  ) {
     extraGroups.push('skill_read')
   }
 

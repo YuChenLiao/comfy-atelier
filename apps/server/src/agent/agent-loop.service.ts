@@ -12,6 +12,7 @@ import { AssetsService } from '../assets/assets.service.js'
 import { DRIZZLE } from '../database/database.module.js'
 import type { AtelierDb } from '../database/database.module.js'
 import { conversations, messages } from '../database/schema.js'
+import type { ConversationModeSnapshot } from '../database/schema.js'
 import { ConversationEventBus } from '../events/conversation-event-bus.service.js'
 import { LlmRouterService } from '../llm/llm-router.service.js'
 import type { LlmToolDef } from '../llm/llm.types.js'
@@ -83,6 +84,7 @@ export class AgentLoopService implements OnModuleInit {
   private getAllTools(
     allowMaterialize = true,
     preferredVisionTarget?: { provider: LlmProviderId; model: string },
+    activeModeSnapshot?: ConversationModeSnapshot | null,
   ): ToolSpec[] {
     return assembleAgentTools({
       workbench: this.workbench,
@@ -91,6 +93,7 @@ export class AgentLoopService implements OnModuleInit {
       ragSearch: this.ragSearch,
       vision: this.vision,
       prompts: this.prompts,
+      activeModeSnapshot,
       allowMaterialize,
       preferredVisionTarget,
     })
@@ -198,7 +201,7 @@ export class AgentLoopService implements OnModuleInit {
 
       const rawHistory = await this.loadRawHistory(conversationId)
       const toolSession = createSessionToolLoader(
-        this.getAllTools(true, { provider, model }),
+        this.getAllTools(true, { provider, model }, promptCtx.frozenModeSnapshot),
         parseStoredToolGroups(conv.enabledToolGroups),
       )
       toolSession.enableGroups([...detectRequiredGroupsFromHistory(rawHistory), ...promptCtx.extraGroups])
@@ -317,7 +320,7 @@ export class AgentLoopService implements OnModuleInit {
         existingSnapshot: conv.modeSnapshot,
         freezeSnapshot: false,
       })
-      const reactiveAllTools = this.getAllTools(false, { provider, model })
+      const reactiveAllTools = this.getAllTools(false, { provider, model }, reactivePromptCtx.frozenModeSnapshot)
       // Prefix-aligned tool list (never mutates enabled_tool_groups or watermark).
       const reactiveToolSession = createSessionToolLoader(
         reactiveAllTools,
