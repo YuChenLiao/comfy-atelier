@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Check, ChevronLeft, ChevronRight, Copy, MessageSquarePlus, RefreshCw, Star, X } from 'lucide-react'
+import { Check, ChevronLeft, ChevronRight, Copy, MessageSquarePlus, Paintbrush, RefreshCw, Star, X } from 'lucide-react'
 import type { AssetItemDto, RunArtifact, RunStatusDto } from '@atelier/shared'
 import { api } from '../../api/client.js'
 import { inferMediaKind } from './batch-grid.js'
+import { MaskEditorCanvas } from './MaskEditorCanvas.js'
+import type { RegionEditDraft } from './mask-canvas-utils.js'
 import { extractRunSummary } from './run-params.js'
 
 interface ArtifactLightboxProps {
   artifact?: RunArtifact
+  artifactIndex?: number
   run?: RunStatusDto
   asset?: AssetItemDto
   disabled?: boolean
@@ -19,6 +22,7 @@ interface ArtifactLightboxProps {
   onStarToggle?: (promptId: string, starred: boolean) => void
   onRerun?: (artifact: RunArtifact, promptId: string) => void
   onAddRunArtifactToChat?: (promptId: string, artifact: RunArtifact) => void
+  onApplyRegionEdit?: (draft: RegionEditDraft, instruction?: string) => void
   onAssetFavoriteToggle?: (asset: AssetItemDto) => void
   onAssetRerun?: (asset: AssetItemDto) => void
   onAddAssetToChat?: (asset: AssetItemDto) => void
@@ -26,6 +30,7 @@ interface ArtifactLightboxProps {
 
 export function ArtifactLightbox({
   artifact,
+  artifactIndex,
   run,
   asset,
   disabled,
@@ -34,32 +39,39 @@ export function ArtifactLightbox({
   onStarToggle,
   onRerun,
   onAddRunArtifactToChat,
+  onApplyRegionEdit,
   onAssetFavoriteToggle,
   onAssetRerun,
   onAddAssetToChat,
 }: ArtifactLightboxProps) {
   const [copiedPrompt, setCopiedPrompt] = useState(false)
+  const [editMode, setEditMode] = useState(false)
+
+  const filePath = asset?.filePath ?? artifact?.path ?? ''
+  const kind = asset?.kind ?? (artifact ? inferMediaKind(artifact) : 'image')
+
+  useEffect(() => {
+    setEditMode(false)
+  }, [filePath])
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent): void => {
       const tag = (e.target as HTMLElement | null)?.tagName
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
       if (e.key === 'Escape') {
-        onClose()
-      } else if (batchNav && batchNav.total > 1 && e.key === 'ArrowLeft') {
+        if (editMode) setEditMode(false)
+        else onClose()
+      } else if (!editMode && batchNav && batchNav.total > 1 && e.key === 'ArrowLeft') {
         e.preventDefault()
         batchNav.onNavigate((batchNav.index - 1 + batchNav.total) % batchNav.total)
-      } else if (batchNav && batchNav.total > 1 && e.key === 'ArrowRight') {
+      } else if (!editMode && batchNav && batchNav.total > 1 && e.key === 'ArrowRight') {
         e.preventDefault()
         batchNav.onNavigate((batchNav.index + 1) % batchNav.total)
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [onClose, batchNav])
-
-  const filePath = asset?.filePath ?? artifact?.path ?? ''
-  const kind = asset?.kind ?? (artifact ? inferMediaKind(artifact) : 'image')
+  }, [onClose, batchNav, editMode])
   const width = asset?.width ?? artifact?.width ?? null
   const height = asset?.height ?? artifact?.height ?? null
   const workflowId = asset?.workflowId || run?.workflowId || ''
@@ -82,8 +94,26 @@ export function ArtifactLightbox({
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
-      onClick={onClose}
+      onClick={() => {
+        if (!editMode) onClose()
+      }}
     >
+      {editMode && kind === 'image' && onApplyRegionEdit ? (
+        <div onClick={e => e.stopPropagation()} className="flex w-full justify-center">
+          <MaskEditorCanvas
+            key={filePath}
+            imageUrl={api.mediaUrl(filePath)}
+            baseAssetId={asset?.id}
+            basePromptId={!asset ? run?.promptId : undefined}
+            baseArtifactIndex={!asset ? artifactIndex : undefined}
+            onCancel={() => setEditMode(false)}
+            onConfirm={(draft, instruction) => {
+              onApplyRegionEdit(draft, instruction)
+              setEditMode(false)
+            }}
+          />
+        </div>
+      ) : (
       <div
         className="flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-[var(--at-border-strong)] bg-[var(--at-surface)] text-[var(--at-ink)] shadow-2xl md:flex-row"
         onClick={e => e.stopPropagation()}
@@ -227,6 +257,16 @@ export function ArtifactLightbox({
           </div>
 
           <div className="mt-4 flex flex-wrap gap-2 border-t border-[var(--at-border)] pt-3">
+            {kind === 'image' && onApplyRegionEdit && (
+              <button
+                type="button"
+                onClick={() => setEditMode(true)}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs font-medium text-rose-600 transition hover:bg-rose-500/20 dark:text-rose-300"
+              >
+                <Paintbrush className="h-3.5 w-3.5" />
+                局部重绘 / 标注重绘区
+              </button>
+            )}
             {((asset && onAddAssetToChat) || (artifact && run && onAddRunArtifactToChat)) && (
               <button
                 type="button"
@@ -277,6 +317,7 @@ export function ArtifactLightbox({
           </div>
         </div>
       </div>
+      )}
     </div>
   )
 }

@@ -1,9 +1,10 @@
 import { forwardRef, useImperativeHandle, useRef, useState } from 'react'
 import { ArrowUp, Paperclip, Square, Upload } from 'lucide-react'
-import type { AssetItemDto, LlmProviderId, ModelInfo } from '@atelier/shared'
+import type { AssetItemDto, LlmProviderId, ModelInfo, RegionEditInput } from '@atelier/shared'
 import { api } from '../../api/client.js'
 import { materialRefKey } from '../materials/index.js'
 import type { MaterialRefSelection } from '../materials/index.js'
+import type { RegionEditDraft } from '../runs/index.js'
 import { ComposerRefChips } from './ComposerRefChips.js'
 import type { AttachedMediaItem } from './ComposerRefChips.js'
 
@@ -28,6 +29,7 @@ export interface ComposerHandle {
   addAssetRef: (asset: AssetItemDto) => void
   addAssetRefs: (assets: AssetItemDto[]) => AddAssetRefsResult
   addMaterialRef: (mat: MaterialRefSelection) => void
+  addRegionEdit: (draft: RegionEditDraft) => boolean
   insertText: (snippet: string) => void
 }
 
@@ -39,6 +41,7 @@ interface ComposerProps {
     attachments: AttachedMedia[],
     assetIds?: string[],
     materialRefs?: MaterialRefPayload[],
+    regionEdits?: RegionEditInput[],
   ) => Promise<boolean> | boolean | void
   onStop: () => void
   model?: string
@@ -72,6 +75,14 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     setAssetRefs(next)
   }
   const [materialRefs, setMaterialRefs] = useState<MaterialRefSelection[]>([])
+  const [regionEdits, setRegionEdits] = useState<RegionEditDraft[]>([])
+  const regionEditsRef = useRef<RegionEditDraft[]>([])
+
+  const updateRegionEdits = (updater: (prev: RegionEditDraft[]) => RegionEditDraft[]): void => {
+    const next = updater(regionEditsRef.current)
+    regionEditsRef.current = next
+    setRegionEdits(next)
+  }
   const [uploading, setUploading] = useState(false)
   const [uploadError, setUploadError] = useState('')
   const [isDragOver, setIsDragOver] = useState(false)
@@ -152,6 +163,16 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         return [...prev, mat]
       })
     },
+    addRegionEdit: (draft: RegionEditDraft): boolean => {
+      if (regionEditsRef.current.length >= 4) {
+        setUploadError('单次最多附加 4 处局部重绘区域')
+        return false
+      }
+      updateRegionEdits(prev => [...prev, draft])
+      setUploadError('')
+      requestAnimationFrame(() => textareaRef.current?.focus())
+      return true
+    },
     insertText: (snippet: string) => {
       const clean = snippet.trim()
       if (!clean) return
@@ -170,7 +191,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   }))
 
   const hasAnyContent = Boolean(
-    text.trim() || attachments.length > 0 || assetRefs.length > 0 || materialRefs.length > 0,
+    text.trim() || attachments.length > 0 || assetRefs.length > 0 || materialRefs.length > 0 || regionEdits.length > 0,
   )
 
   const submit = (): void => {
@@ -180,10 +201,12 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     const draftAttachments = attachments
     const draftAssetRefs = assetRefsRef.current
     const draftMaterialRefs = materialRefs
+    const draftRegionEdits = regionEditsRef.current
     setText('')
     setAttachments([])
     updateAssetRefs(() => [])
     setMaterialRefs([])
+    updateRegionEdits(() => [])
     setUploadError('')
 
     const assetIds = draftAssetRefs.map(a => a.id)
@@ -192,12 +215,31 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       kind: m.kind,
       ...(m.slot ? { slot: m.slot } : {}),
     }))
+    const regionPayloads: RegionEditInput[] = draftRegionEdits.map(r => ({
+      ...(r.baseAssetId ? { baseAssetId: r.baseAssetId } : {}),
+      ...(r.basePromptId ? { basePromptId: r.basePromptId } : {}),
+      ...(r.baseArtifactIndex !== undefined ? { baseArtifactIndex: r.baseArtifactIndex } : {}),
+      ...(r.baseUploadId ? { baseUploadId: r.baseUploadId } : {}),
+      ...(r.maskUploadId ? { maskUploadId: r.maskUploadId } : {}),
+      annotatedUploadId: r.annotatedUploadId,
+      mode: r.mode,
+      maskCoverage: r.maskCoverage,
+      bboxes: r.bboxes,
+    }))
 
-    const sendPromise = matPayloads.length > 0
-      ? onSend(trimmed, draftAttachments, assetIds.length > 0 ? assetIds : undefined, matPayloads)
-      : assetIds.length > 0
-        ? onSend(trimmed, draftAttachments, assetIds)
-        : onSend(trimmed, draftAttachments)
+    const sendPromise = regionPayloads.length > 0
+      ? onSend(
+          trimmed,
+          draftAttachments,
+          assetIds.length > 0 ? assetIds : undefined,
+          matPayloads.length > 0 ? matPayloads : undefined,
+          regionPayloads,
+        )
+      : matPayloads.length > 0
+        ? onSend(trimmed, draftAttachments, assetIds.length > 0 ? assetIds : undefined, matPayloads)
+        : assetIds.length > 0
+          ? onSend(trimmed, draftAttachments, assetIds)
+          : onSend(trimmed, draftAttachments)
 
     void Promise.resolve(sendPromise).then(accepted => {
       if (accepted === false) {
@@ -205,6 +247,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         setAttachments(prev => (prev.length === 0 ? draftAttachments : prev))
         updateAssetRefs(prev => (prev.length === 0 ? draftAssetRefs : prev))
         setMaterialRefs(prev => (prev.length === 0 ? draftMaterialRefs : prev))
+        updateRegionEdits(prev => (prev.length === 0 ? draftRegionEdits : prev))
       }
     })
   }
@@ -253,9 +296,11 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         <ComposerRefChips
           assetRefs={assetRefs}
           materialRefs={materialRefs}
+          regionEdits={regionEdits}
           attachments={attachments}
           onRemoveAssetRef={id => updateAssetRefs(prev => prev.filter(a => a.id !== id))}
           onRemoveMaterialRef={key => setMaterialRefs(prev => prev.filter(m => materialRefKey(m) !== key))}
+          onRemoveRegionEdit={id => updateRegionEdits(prev => prev.filter(r => r.id !== id))}
           onRemoveAttachment={idx => setAttachments(prev => prev.filter((_, i) => i !== idx))}
         />
 

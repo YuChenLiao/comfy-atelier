@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import { GoogleGenAI } from '@google/genai'
 import type { Content, Part } from '@google/genai'
 import type { MessageDto, ModelInfo } from '@atelier/shared'
-import { formatNoticeText } from './llm.types.js'
+import { formatNoticeText, formatRegionEditPrompt } from './llm.types.js'
 import type { LlmAdapter, LlmStreamChunk, LlmTurnInput } from './llm.types.js'
 
 export function buildGeminiContents(
@@ -100,6 +100,30 @@ export function buildGeminiContents(
                 }
               } catch {
                 // 读图失败仍保留文本路径
+              }
+            }
+          }
+        } else if (p.type === 'region_edit') {
+          parts.push({ text: formatRegionEditPrompt(p) })
+          if (!skipInline) {
+            const preScaled = inlineImageMap?.get(p.annotatedPath)
+            if (preScaled) {
+              parts.push({ inlineData: { mimeType: preScaled.mimeType, data: preScaled.data } })
+            } else if (inlineImageMap === undefined) {
+              try {
+                if (fs.existsSync(p.annotatedPath)) {
+                  const stat = fs.statSync(p.annotatedPath)
+                  if (stat.size > 0 && stat.size <= 4 * 1024 * 1024) {
+                    parts.push({
+                      inlineData: {
+                        mimeType: 'image/png',
+                        data: fs.readFileSync(p.annotatedPath).toString('base64'),
+                      },
+                    })
+                  }
+                }
+              } catch {
+                // 读图失败仍保留结构化坐标文本
               }
             }
           }

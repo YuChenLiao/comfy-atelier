@@ -14,6 +14,7 @@ Comfy Atelier 是基于 `agent-comfyui-workbench-core` 构建的对话式多模�
 - M3-B 前端知识库与引用 UI 计划：[doc/m3-b-rag-ui-plan.md](doc/m3-b-rag-ui-plan.md)
 - M4-A 两阶段自动审图计划：[doc/m4-a-vision-critique-plan.md](doc/m4-a-vision-critique-plan.md)
 - M4-B 批次挑图网格计划：[doc/m4-b-batch-grid-picker-plan.md](doc/m4-b-batch-grid-picker-plan.md)
+- M4-C 局部重绘蒙版画布计划：[doc/m4-c-region-edit-mask-plan.md](doc/m4-c-region-edit-mask-plan.md)
 - 调度与状态流转图：[doc/diagrams/README.md](doc/diagrams/README.md)
 
 ---
@@ -63,8 +64,8 @@ comfy-atelier/
             ├── materials/     # 素材库域：MaterialsPanel、MaterialCard（统一加入对话）、CollectionGrid、详情/个人素材/合集弹窗、dsh 导入导出
             ├── workflows/     # 工作流域：WorkflowsPanel、grouping、WorkflowCard（无运行设置/云端映射）、WorkflowImportModal
             ├── knowledge/     # 知识库域：KnowledgePanel（混合检索工作台与命中联动）、KnowledgeIndexCard（4 源向量覆盖率、同步/中止控制）
-            ├── chat/          # 对话域：ChatTimeline、ToolMessageBlock（按 ToolResultPart 分发 RAG/审图/批次/单卡）、Composer（附件拖放、原子 addAssetRefs、模型选择）、useChatSession/Events/Streams
-            ├── runs/          # 生图任务域：GenerationRunCard、BatchGridCard（X/Y 矩阵/平铺网格/粘性 Pick Bar）、BatchCompareModal（双图并排 Diff）、ArtifactLightbox（批次翻页与 @引用）、useBatchRunStatuses、轮询状态机
+            ├── chat/          # 对话域：ChatTimeline（含 RegionEditBubbleCard）、ToolMessageBlock（按 ToolResultPart 分发 RAG/审图/批次/单卡）、Composer（附件拖放、原子 addAssetRefs/addRegionEdit、模型选择）、useChatSession/Events/Streams
+            ├── runs/          # 生图任务域：GenerationRunCard、BatchGridCard（X/Y 矩阵/平铺网格/粘性 Pick Bar）、BatchCompareModal（双图并排 Diff）、ArtifactLightbox（批次翻页、@引用与 MaskEditorCanvas 局部重绘蒙版画布）、useBatchRunStatuses、轮询状态机
             └── settings/      # 配置域：SettingsModal（双 Tab：模型与对话 + EmbeddingSettingsTab 向量引擎配置）
 ```
 

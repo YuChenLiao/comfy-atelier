@@ -7,6 +7,7 @@ import type {
   MessageDto,
   ModelInfo,
   PublicSettings,
+  RegionEditInput,
   RunArtifact,
   RunStatusDto,
   WorkbenchStatusDto,
@@ -203,6 +204,7 @@ export function useChatSession() {
     images: AttachedMedia[],
     assetIds?: string[],
     materialRefs?: MaterialRefPayload[],
+    regionEdits?: RegionEditInput[],
   ): Promise<boolean> => {
     if (isLoadingRef.current) return false
     const currentActiveId = activeIdRef.current
@@ -236,6 +238,7 @@ export function useChatSession() {
           images: images.map(image => ({ uploadId: image.uploadId })),
           ...(assetIds && assetIds.length > 0 ? { assetIds } : {}),
           ...(materialRefs && materialRefs.length > 0 ? { materialRefs } : {}),
+          ...(regionEdits && regionEdits.length > 0 ? { regionEdits } : {}),
           provider,
           model,
           clientTurnId,

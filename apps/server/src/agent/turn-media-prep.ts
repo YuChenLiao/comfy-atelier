@@ -32,6 +32,11 @@ export async function prepareHistoryInlineImages(
           seen.add(part.path)
           paths.push(part.path)
         }
+      } else if (part.type === 'region_edit') {
+        if (part.annotatedPath && !seen.has(part.annotatedPath)) {
+          seen.add(part.annotatedPath)
+          paths.push(part.annotatedPath)
+        }
       }
     }
   }

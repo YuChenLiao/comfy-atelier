@@ -1,0 +1,111 @@
+import '@testing-library/jest-dom/vitest'
+import { createRef } from 'react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { RegionEditPart, RunStatusDto } from '@atelier/shared'
+import { Composer, RegionEditBubbleCard } from '../chat/index.js'
+import type { ComposerHandle } from '../chat/index.js'
+import { ArtifactLightbox } from './ArtifactLightbox.js'
+import type { RegionEditDraft } from './mask-canvas-utils.js'
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
+
+describe('M4-C Lightbox edit-mode guards, Composer regionEdits & RegionEditBubbleCard', () => {
+  it('guards Escape and backdrop clicks in ArtifactLightbox edit mode without closing the lightbox', () => {
+    const onClose = vi.fn()
+    const onNavigate = vi.fn()
+    const art = { path: '/out/p0.png', width: 1024, height: 1024 }
+    const run: RunStatusDto = { promptId: 'p0', state: 'done', workflowId: 't2i', starred: false, artifacts: [art] }
+
+    render(
+      <ArtifactLightbox
+        artifact={art}
+        artifactIndex={0}
+        run={run}
+        batchNav={{ index: 0, total: 3, onNavigate }}
+        onClose={onClose}
+        onApplyRegionEdit={() => {}}
+      />,
+    )
+
+    // Enter edit mode
+    fireEvent.click(screen.getByRole('button', { name: '局部重绘 / 标注重绘区' }))
+    expect(screen.getByText('局部重绘与区域标注')).toBeInTheDocument()
+
+    // ArrowRight is blocked during edit mode
+    fireEvent.keyDown(window, { key: 'ArrowRight' })
+    expect(onNavigate).not.toHaveBeenCalled()
+
+    // Escape exits edit mode instead of closing lightbox
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(onClose).not.toHaveBeenCalled()
+    expect(screen.getByText('作品详情')).toBeInTheDocument()
+
+    // Second Escape closes lightbox
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('enforces Composer 4-item regionEdits cap, sends regionEdits as 5th arg, and rolls back on rejected send', async () => {
+    const onSend = vi.fn().mockResolvedValue(false)
+    const ref = createRef<ComposerHandle>()
+    render(<Composer ref={ref} isStreaming={false} onSend={onSend} onStop={() => {}} />)
+
+    const makeDraft = (i: number): RegionEditDraft => ({
+      id: `re-${i}`,
+      baseAssetId: '11111111-2222-4333-8444-555555555555',
+      maskUploadId: `u-mask-${i}`,
+      annotatedUploadId: `u-ann-${i}`,
+      annotatedPreviewUrl: `/api/media/file?path=ann-${i}.png`,
+      mode: 'inpaint',
+      maskCoverage: 0.12,
+      bboxes: [{ x: 0.1, y: 0.1, w: 0.3, h: 0.3 }],
+      width: 1024,
+      height: 1024,
+    })
+
+    let ok4 = false
+    let ok5 = true
+    act(() => {
+      ref.current?.addRegionEdit(makeDraft(1))
+      ref.current?.addRegionEdit(makeDraft(2))
+      ref.current?.addRegionEdit(makeDraft(3))
+      ok4 = Boolean(ref.current?.addRegionEdit(makeDraft(4)))
+      ok5 = Boolean(ref.current?.addRegionEdit(makeDraft(5)))
+    })
+    expect(ok4).toBe(true)
+    expect(ok5).toBe(false)
+    expect(screen.getByText(/单次最多附加 4 处局部重绘区域/)).toBeInTheDocument()
+
+    // Submit with empty text (allowed when regionEdits > 0); rejected send restores chips
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '发送' }))
+      await Promise.resolve()
+    })
+    expect(onSend).toHaveBeenCalledTimes(1)
+    expect(onSend.mock.calls[0]?.[4]?.length).toBe(4)
+    expect(screen.getAllByAltText('局部重绘预览').length).toBe(4)
+  })
+
+  it('renders RegionEditBubbleCard with mode, coverage, dimensions, and bbox notes', () => {
+    const part: RegionEditPart = {
+      type: 'region_edit',
+      basePath: '/out/base.png',
+      maskPath: '/out/mask.png',
+      annotatedPath: '/out/ann.png',
+      width: 1024,
+      height: 1536,
+      mode: 'both',
+      maskCoverage: 0.142,
+      bboxes: [{ x: 0.1, y: 0.2, w: 0.3, h: 0.3, note: '把右手修自然' }],
+    }
+    render(<RegionEditBubbleCard part={part} />)
+    expect(screen.getByText('蒙版 + 批注')).toBeInTheDocument()
+    expect(screen.getByText('14.2%')).toBeInTheDocument()
+    expect(screen.getByText('1024×1536 · 1 处区域')).toBeInTheDocument()
+    expect(screen.getByText(/把右手修自然/)).toBeInTheDocument()
+  })
+})

@@ -3,6 +3,8 @@ export { ArtifactLightbox } from './ArtifactLightbox.js'
 export { BatchGridCard } from './BatchGridCard.js'
 export type { BatchAddToChatOutcome } from './BatchGridCard.js'
 export { BatchCompareModal } from './BatchCompareModal.js'
+export { MaskEditorCanvas } from './MaskEditorCanvas.js'
+export type { MaskCommand, RegionBoxItem, RegionEditDraft } from './mask-canvas-utils.js'
 export { parseBatchToolResult, computeBatchVarDiffs, inferMediaKind } from './batch-grid.js'
 export type {
   BatchArtifactTarget,

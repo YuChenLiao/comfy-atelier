@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import { ChevronDown, ChevronRight, Film, Layers, Music, Sparkles, Wrench } from 'lucide-react'
-import type { AssetRefPart, GenerationRunDto, MaterialRefPart, MessageDto, RunArtifact, RunStatusDto } from '@atelier/shared'
+import type { AssetRefPart, GenerationRunDto, MaterialRefPart, MessageDto, RegionEditPart, RunArtifact, RunStatusDto } from '@atelier/shared'
 import { api } from '../../api/client.js'
 import { cropViewportStyle, MATERIAL_ROLE_LABELS, materialRefKey } from '../materials/index.js'
 import { GenerationRunCard, parseBatchToolResult } from '../runs/index.js'
 import type { BatchAddToChatOutcome, BatchLightboxItem, ParsedBatchResult } from '../runs/index.js'
+import { RegionEditBubbleCard } from './RegionEditBubbleCard.js'
 import { ToolMessageBlock } from './ToolMessageBlock.js'
 
 function formatToolDisplayName(name: string): string {
@@ -172,12 +173,14 @@ export function ChatTimeline({
             const mediaParts = msg.parts.filter(p => p.type === 'image')
             const assetRefParts = msg.parts.filter((p): p is AssetRefPart => p.type === 'asset_ref')
             const materialRefParts = msg.parts.filter((p): p is MaterialRefPart => p.type === 'material_ref')
+            const regionEditParts = msg.parts.filter((p): p is RegionEditPart => p.type === 'region_edit')
             if (
               notices.length > 0
               && texts.length === 0
               && mediaParts.length === 0
               && assetRefParts.length === 0
               && materialRefParts.length === 0
+              && regionEditParts.length === 0
             ) {
               return (
                 <div key={msg.id} className="flex items-center justify-center py-1">
@@ -285,6 +288,13 @@ export function ChatTimeline({
                           </button>
                         )
                       })}
+                    </div>
+                  )}
+                  {regionEditParts.length > 0 && (
+                    <div className="flex flex-wrap gap-2">
+                      {regionEditParts.map((rePart, idx) => (
+                        <RegionEditBubbleCard key={`${rePart.annotatedPath}-${idx}`} part={rePart} />
+                      ))}
                     </div>
                   )}
                   {mediaParts.length > 0 && (

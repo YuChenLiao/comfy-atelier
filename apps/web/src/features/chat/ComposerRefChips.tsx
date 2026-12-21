@@ -1,8 +1,9 @@
-import { Film, Layers, Music, Sparkles, X } from 'lucide-react'
+import { Film, Layers, Music, Paintbrush, Sparkles, X } from 'lucide-react'
 import type { AssetItemDto } from '@atelier/shared'
 import { api } from '../../api/client.js'
 import { cropViewportStyle, MATERIAL_ROLE_LABELS, materialRefKey } from '../materials/index.js'
 import type { MaterialRefSelection } from '../materials/index.js'
+import type { RegionEditDraft } from '../runs/index.js'
 
 export interface AttachedMediaItem {
   uploadId: string
@@ -14,21 +15,25 @@ export interface AttachedMediaItem {
 interface ComposerRefChipsProps {
   assetRefs: AssetItemDto[]
   materialRefs: MaterialRefSelection[]
+  regionEdits?: RegionEditDraft[]
   attachments: AttachedMediaItem[]
   onRemoveAssetRef: (id: string) => void
   onRemoveMaterialRef: (key: string) => void
+  onRemoveRegionEdit?: (id: string) => void
   onRemoveAttachment: (index: number) => void
 }
 
 export function ComposerRefChips({
   assetRefs,
   materialRefs,
+  regionEdits = [],
   attachments,
   onRemoveAssetRef,
   onRemoveMaterialRef,
+  onRemoveRegionEdit,
   onRemoveAttachment,
 }: ComposerRefChipsProps) {
-  if (assetRefs.length === 0 && materialRefs.length === 0 && attachments.length === 0) return null
+  if (assetRefs.length === 0 && materialRefs.length === 0 && regionEdits.length === 0 && attachments.length === 0) return null
 
   return (
     <div className="mb-2 flex flex-wrap gap-2 px-1">
@@ -119,6 +124,45 @@ export function ComposerRefChips({
             >
               <X className="h-3 w-3" />
             </button>
+          </div>
+        )
+      })}
+
+      {regionEdits.map(re => {
+        const covPct = Math.round(re.maskCoverage * 1000) / 10
+        const modeText = re.mode === 'inpaint' ? '重绘' : re.mode === 'annotate' ? '批注' : '重绘+批注'
+        return (
+          <div
+            key={`region:${re.id}`}
+            className="inline-flex max-w-[260px] items-center gap-2 rounded-lg border border-rose-500/35 bg-rose-500/10 py-1 pl-1 pr-2 text-xs text-[var(--at-ink)]"
+          >
+            <img
+              src={re.annotatedPreviewUrl}
+              alt="局部重绘预览"
+              className="h-9 w-9 shrink-0 rounded-md object-cover"
+            />
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1 text-[11px] font-medium text-rose-600 dark:text-rose-300">
+                <Paintbrush className="h-3 w-3 shrink-0" />
+                <span>{modeText}</span>
+              </div>
+              <div className="truncate text-[10px] text-[var(--at-ink-muted)]">
+                {re.maskCoverage > 0 ? `遮罩 ${covPct}%` : ''}
+                {re.maskCoverage > 0 && re.bboxes.length > 0 ? ' · ' : ''}
+                {re.bboxes.length > 0 ? `${re.bboxes.length} 处标注` : `${re.width}×${re.height}`}
+              </div>
+            </div>
+            {onRemoveRegionEdit && (
+              <button
+                type="button"
+                title="移除局部重绘"
+                aria-label="移除局部重绘"
+                onClick={() => onRemoveRegionEdit(re.id)}
+                className="rounded p-0.5 text-[var(--at-ink-muted)] hover:text-rose-500"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            )}
           </div>
         )
       })}

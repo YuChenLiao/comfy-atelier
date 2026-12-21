@@ -63,6 +63,8 @@ function estimateReclaimableWeight(
         weight += imageEstimatedChars
       } else if (part.type === 'asset_ref' && part.kind === 'image') {
         weight += imageEstimatedChars
+      } else if (part.type === 'region_edit') {
+        weight += imageEstimatedChars
       } else if (
         part.type === 'material_ref'
         && part.kind === 'entry'

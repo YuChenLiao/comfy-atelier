@@ -85,7 +85,7 @@ export function detectRequiredGroupsFromHistory(
 
   for (const row of rows) {
     for (const part of row.parts) {
-      if (part.type === 'asset_ref') {
+      if (part.type === 'asset_ref' || (part.type === 'region_edit' && part.assetId)) {
         add('asset_inspect')
       } else if (part.type === 'material_ref') {
         add('material_inspect')

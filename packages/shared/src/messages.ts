@@ -75,6 +75,30 @@ export interface MaterialRefPart {
   promptSummary?: string
 }
 
+export type RegionEditMode = 'inpaint' | 'annotate' | 'both'
+
+export interface NormalizedBBox {
+  x: number
+  y: number
+  w: number
+  h: number
+  note?: string
+}
+
+export interface RegionEditPart {
+  type: 'region_edit'
+  basePath: string
+  assetId?: string
+  promptId?: string
+  maskPath?: string
+  annotatedPath: string
+  width: number
+  height: number
+  mode: RegionEditMode
+  maskCoverage: number
+  bboxes: NormalizedBBox[]
+}
+
 export type MessagePart =
   | TextPart
   | ReasoningPart
@@ -84,6 +108,7 @@ export type MessagePart =
   | NoticePart
   | AssetRefPart
   | MaterialRefPart
+  | RegionEditPart
 
 export interface ConversationDto {
   id: string
@@ -120,6 +145,18 @@ export interface UpdateConversationInput {
   model?: string
 }
 
+export interface RegionEditInput {
+  baseAssetId?: string
+  basePromptId?: string
+  baseArtifactIndex?: number
+  baseUploadId?: string
+  maskUploadId?: string
+  annotatedUploadId: string
+  mode: RegionEditMode
+  maskCoverage: number
+  bboxes: NormalizedBBox[]
+}
+
 export interface ChatRequestInput {
   text: string
   /** Opaque ids issued by POST /api/media/upload; never filesystem paths. */
@@ -128,6 +165,8 @@ export interface ChatRequestInput {
   assetIds?: string[]
   /** Material references ('<packId>:<id>') attached via "Add to chat"; never filesystem paths. */
   materialRefs?: Array<{ ref: string; kind?: 'entry' | 'collection'; slot?: string }>
+  /** Server-issued region-edit payloads (base + mask/annotated uploads + normalized bboxes). */
+  regionEdits?: RegionEditInput[]
   provider?: LlmProviderId
   model?: string
   /** Client-generated turn UUID used to deduplicate POST /chat against GET /events. */

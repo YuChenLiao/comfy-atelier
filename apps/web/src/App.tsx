@@ -25,7 +25,7 @@ import {
 } from './features/materials/index.js'
 import type { MaterialRefSelection } from './features/materials/index.js'
 import { ArtifactLightbox, mergeStatusMonotonic, resolveRunArtifactsToAssets } from './features/runs/index.js'
-import type { BatchAddToChatOutcome, BatchLightboxItem } from './features/runs/index.js'
+import type { BatchAddToChatOutcome, BatchLightboxItem, RegionEditDraft } from './features/runs/index.js'
 import { SettingsModal } from './features/settings/index.js'
 import type { SettingsModalTab } from './features/settings/index.js'
 import { WorkflowsPanel } from './features/workflows/index.js'
@@ -91,6 +91,13 @@ export function App() {
 
   const handleAddAssetToChat = (asset: AssetItemDto): void => {
     composerRef.current?.addAssetRef(asset)
+    if (galleryExpanded) setGalleryExpanded(false)
+  }
+
+  const handleApplyRegionEdit = (draft: RegionEditDraft, instruction?: string): void => {
+    const added = composerRef.current?.addRegionEdit(draft)
+    if (added && instruction) composerRef.current?.insertText(instruction)
+    setLightbox(null)
     if (galleryExpanded) setGalleryExpanded(false)
   }
 
@@ -383,6 +390,7 @@ export function App() {
               onAssetFavoriteToggle={asset => void handleAssetFavoriteToggle(asset)}
               onAssetRerun={session.rerunAsset}
               onAddAssetToChat={handleAddAssetToChat}
+              onApplyRegionEdit={handleApplyRegionEdit}
             />
           )
         }
@@ -406,9 +414,14 @@ export function App() {
         if (liveRun) {
           resolvedRun = mergeStatusMonotonic(resolvedRun, liveRun, authoritativeStar)
         }
+        const artifactIdx = Math.max(
+          0,
+          (resolvedRun.artifacts ?? []).findIndex(a => a.path === activeItem.artifact.path),
+        )
         return (
           <ArtifactLightbox
             artifact={activeItem.artifact}
+            artifactIndex={artifactIdx}
             run={resolvedRun}
             disabled={session.isBusy}
             batchNav={lightbox.items.length > 1 ? {
@@ -420,6 +433,7 @@ export function App() {
             onStarToggle={(pid, s) => void handleStarToggle(pid, s)}
             onRerun={session.rerunRun}
             onAddRunArtifactToChat={handleAddRunArtifactToChat}
+            onApplyRegionEdit={handleApplyRegionEdit}
           />
         )
       })()}

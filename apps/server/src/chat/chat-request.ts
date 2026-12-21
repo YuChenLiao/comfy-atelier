@@ -1,12 +1,131 @@
 import { BadRequestException } from '@nestjs/common'
-import type { ChatRequestInput, LlmProviderId } from '@atelier/shared'
+import type { ChatRequestInput, LlmProviderId, NormalizedBBox, RegionEditInput, RegionEditMode } from '@atelier/shared'
 
 const ALLOWED_PROVIDERS = new Set<LlmProviderId>(['deepseek', 'gemini'])
+const ALLOWED_REGION_MODES = new Set<RegionEditMode>(['inpaint', 'annotate', 'both'])
+const FORBIDDEN_PATH_KEYS = ['path', 'basePath', 'maskPath', 'annotatedPath'] as const
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const MATERIAL_REF_RE = /^[a-z0-9][a-z0-9_-]{0,48}:[^\r\n\\/]{1,128}$/i
 const MATERIAL_SLOT_RE = /^[^\r\n\\/]{1,64}$/
 const MAX_ASSET_IDS = 8
 const MAX_MATERIAL_REFS = 8
+const MAX_REGION_EDITS = 4
+const MAX_REGION_BBOXES = 16
+
+function parseRegionEdits(rawVal: unknown): RegionEditInput[] {
+  if (!Array.isArray(rawVal)) {
+    throw new BadRequestException('字段 regionEdits 必须是数组')
+  }
+  if (rawVal.length > MAX_REGION_EDITS) {
+    throw new BadRequestException(`单次最多附加 ${MAX_REGION_EDITS} 处局部重绘区域`)
+  }
+  const out: RegionEditInput[] = []
+  for (let i = 0; i < rawVal.length; i += 1) {
+    const item = rawVal[i]
+    if (item === null || typeof item !== 'object' || Array.isArray(item)) {
+      throw new BadRequestException(`字段 regionEdits[${i}] 必须是对象`)
+    }
+    const rec = item as Record<string, unknown>
+    for (const badKey of FORBIDDEN_PATH_KEYS) {
+      if (badKey in rec) {
+        throw new BadRequestException(`字段 regionEdits[${i}] 不允许直接传入本地路径字段 ${badKey}`)
+      }
+    }
+
+    const baseAssetId = typeof rec.baseAssetId === 'string' && rec.baseAssetId.trim() !== '' ? rec.baseAssetId.trim() : undefined
+    const basePromptId = typeof rec.basePromptId === 'string' && rec.basePromptId.trim() !== '' ? rec.basePromptId.trim() : undefined
+    const baseUploadId = typeof rec.baseUploadId === 'string' && rec.baseUploadId.trim() !== '' ? rec.baseUploadId.trim() : undefined
+    const locatorCount = Number(Boolean(baseAssetId)) + Number(Boolean(basePromptId)) + Number(Boolean(baseUploadId))
+    if (locatorCount !== 1) {
+      throw new BadRequestException(`字段 regionEdits[${i}] 必须且仅能指定 baseAssetId、basePromptId 或 baseUploadId 之一`)
+    }
+    if (baseAssetId && !UUID_RE.test(baseAssetId)) {
+      throw new BadRequestException(`字段 regionEdits[${i}].baseAssetId 必须是合法 UUID`)
+    }
+    if ((basePromptId && basePromptId.length > 128) || (baseUploadId && baseUploadId.length > 128)) {
+      throw new BadRequestException(`字段 regionEdits[${i}] 底图标识长度超限`)
+    }
+
+    let baseArtifactIndex: number | undefined
+    if (rec.baseArtifactIndex !== undefined) {
+      if (typeof rec.baseArtifactIndex !== 'number' || !Number.isInteger(rec.baseArtifactIndex) || rec.baseArtifactIndex < 0 || rec.baseArtifactIndex > 100) {
+        throw new BadRequestException(`字段 regionEdits[${i}].baseArtifactIndex 必须是 0..100 的整数`)
+      }
+      baseArtifactIndex = rec.baseArtifactIndex
+    }
+
+    if (typeof rec.mode !== 'string' || !ALLOWED_REGION_MODES.has(rec.mode as RegionEditMode)) {
+      throw new BadRequestException(`字段 regionEdits[${i}].mode 无效`)
+    }
+    const mode = rec.mode as RegionEditMode
+
+    if (typeof rec.annotatedUploadId !== 'string' || rec.annotatedUploadId.trim() === '' || rec.annotatedUploadId.length > 128) {
+      throw new BadRequestException(`字段 regionEdits[${i}].annotatedUploadId 必须是非空上传凭证`)
+    }
+    const annotatedUploadId = rec.annotatedUploadId.trim()
+
+    let maskUploadId: string | undefined
+    if (rec.maskUploadId !== undefined) {
+      if (typeof rec.maskUploadId !== 'string' || rec.maskUploadId.trim() === '' || rec.maskUploadId.length > 128) {
+        throw new BadRequestException(`字段 regionEdits[${i}].maskUploadId 格式无效`)
+      }
+      maskUploadId = rec.maskUploadId.trim()
+    }
+    if ((mode === 'inpaint' || mode === 'both') && !maskUploadId) {
+      throw new BadRequestException(`字段 regionEdits[${i}] 在 ${mode} 模式下必须提供 maskUploadId`)
+    }
+
+    if (typeof rec.maskCoverage !== 'number' || !Number.isFinite(rec.maskCoverage) || rec.maskCoverage < 0 || rec.maskCoverage > 1) {
+      throw new BadRequestException(`字段 regionEdits[${i}].maskCoverage 必须是 0..1 的有限数字`)
+    }
+
+    if (!Array.isArray(rec.bboxes) || rec.bboxes.length > MAX_REGION_BBOXES) {
+      throw new BadRequestException(`字段 regionEdits[${i}].bboxes 必须是长度不超过 ${MAX_REGION_BBOXES} 的数组`)
+    }
+    const bboxes: NormalizedBBox[] = []
+    for (let j = 0; j < rec.bboxes.length; j += 1) {
+      const b = rec.bboxes[j]
+      if (!b || typeof b !== 'object' || Array.isArray(b)) {
+        throw new BadRequestException(`字段 regionEdits[${i}].bboxes[${j}] 必须是对象`)
+      }
+      const br = b as Record<string, unknown>
+      const { x, y, w, h } = br
+      if (
+        typeof x !== 'number' || !Number.isFinite(x) || x < 0 || x > 1
+        || typeof y !== 'number' || !Number.isFinite(y) || y < 0 || y > 1
+        || typeof w !== 'number' || !Number.isFinite(w) || w <= 0 || w > 1
+        || typeof h !== 'number' || !Number.isFinite(h) || h <= 0 || h > 1
+      ) {
+        throw new BadRequestException(`字段 regionEdits[${i}].bboxes[${j}] 坐标无效`)
+      }
+      let note: string | undefined
+      if (br.note !== undefined) {
+        if (typeof br.note !== 'string') {
+          throw new BadRequestException(`字段 regionEdits[${i}].bboxes[${j}].note 必须是字符串`)
+        }
+        const cleanNote = br.note.replace(/[\r\n\x00-\x1f]+/g, ' ').trim().slice(0, 200)
+        if (cleanNote !== '') note = cleanNote
+      }
+      bboxes.push({ x, y, w, h, ...(note ? { note } : {}) })
+    }
+    if ((mode === 'annotate' || mode === 'both') && bboxes.length === 0) {
+      throw new BadRequestException(`字段 regionEdits[${i}] 在 ${mode} 模式下至少需要 1 个标注框`)
+    }
+
+    out.push({
+      ...(baseAssetId ? { baseAssetId } : {}),
+      ...(basePromptId ? { basePromptId } : {}),
+      ...(baseArtifactIndex !== undefined ? { baseArtifactIndex } : {}),
+      ...(baseUploadId ? { baseUploadId } : {}),
+      ...(maskUploadId ? { maskUploadId } : {}),
+      annotatedUploadId,
+      mode,
+      maskCoverage: rec.maskCoverage,
+      bboxes,
+    })
+  }
+  return out
+}
 
 export function parseChatRequest(value: unknown): ChatRequestInput {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
@@ -110,11 +229,14 @@ export function parseChatRequest(value: unknown): ChatRequestInput {
     }
   }
 
+  const regionEdits = raw.regionEdits !== undefined ? parseRegionEdits(raw.regionEdits) : undefined
+
   if (
     text.trim() === ''
     && (!images || images.length === 0)
     && (!assetIds || assetIds.length === 0)
     && (!materialRefs || materialRefs.length === 0)
+    && (!regionEdits || regionEdits.length === 0)
   ) {
     throw new BadRequestException('消息内容不能为空，请填写 text、上传附件或引用资产/素材')
   }
@@ -153,6 +275,7 @@ export function parseChatRequest(value: unknown): ChatRequestInput {
     ...(images !== undefined ? { images } : {}),
     ...(assetIds !== undefined && assetIds.length > 0 ? { assetIds } : {}),
     ...(materialRefs !== undefined && materialRefs.length > 0 ? { materialRefs } : {}),
+    ...(regionEdits !== undefined && regionEdits.length > 0 ? { regionEdits } : {}),
     ...(provider !== undefined ? { provider } : {}),
     ...(model !== undefined ? { model } : {}),
     ...(clientTurnId !== undefined ? { clientTurnId } : {}),

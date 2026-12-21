@@ -141,6 +141,9 @@ export function useBatchRunStatuses({
 
       if (sseConnected) {
         if (live) merged = mergeStatusMonotonic(merged, live, authoritativeStar)
+        if (polled && (!live || (polled.state !== merged.state && canApplyClientRunState(merged.state, polled.state)))) {
+          merged = mergeStatusMonotonic(merged, polled, authoritativeStar)
+        }
       } else {
         // When SSE is disconnected, frozen pre-disconnect liveStatus must yield to fresher fallback polls
         if (live) merged = mergeStatusMonotonic(merged, live, authoritativeStar)

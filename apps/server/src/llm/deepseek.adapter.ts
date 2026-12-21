@@ -1,6 +1,6 @@
 import crypto from 'node:crypto'
 import type { MessageDto, ModelInfo } from '@atelier/shared'
-import { formatNoticeText } from './llm.types.js'
+import { formatNoticeText, formatRegionEditPrompt } from './llm.types.js'
 import type { LlmAdapter, LlmStreamChunk, LlmTurnInput } from './llm.types.js'
 
 export type OpenAiContentPart =
@@ -105,6 +105,14 @@ export function buildDeepSeekMessages(
           if (!skipInline && resolvedMaterialImages) {
             const matKey = `${p.ref}#${p.slot ?? ''}`
             const img = resolvedMaterialImages.get(matKey)
+            if (img) {
+              imageParts.push({ type: 'image_url', image_url: { url: `data:${img.mimeType};base64,${img.data}` } })
+            }
+          }
+        } else if (p.type === 'region_edit') {
+          imgRefs.push(formatRegionEditPrompt(p))
+          if (!skipInline) {
+            const img = inlineImageMap?.get(p.annotatedPath)
             if (img) {
               imageParts.push({ type: 'image_url', image_url: { url: `data:${img.mimeType};base64,${img.data}` } })
             }

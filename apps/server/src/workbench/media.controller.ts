@@ -113,6 +113,7 @@ export class MediaController {
     const ext = path.extname(resolved).toLowerCase()
     res.setHeader('Content-Type', MIME_BY_EXT[ext] ?? 'application/octet-stream')
     res.setHeader('Cache-Control', 'private, max-age=3600')
+    res.setHeader('Vary', 'Origin')
     fs.createReadStream(resolved).pipe(res)
   }
 

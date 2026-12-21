@@ -1,3 +1,4 @@
+import sharp from 'sharp'
 import { PERSONAL_PACK_ID } from 'agent-comfyui-workbench-core/materials'
 import type {
   AssetRefPart,
@@ -6,9 +7,12 @@ import type {
   MaterialRefPart,
   MessageDto,
   MessagePart,
+  RegionEditPart,
 } from '@atelier/shared'
 import type { AssetsService } from '../assets/assets.service.js'
 import type { MaterialsService } from '../materials/materials.service.js'
+import { readFileHeadBytes } from '../vision/vlm-critique-helpers.js'
+import { detectImageType } from '../workbench/image-upload.js'
 import type { WorkbenchService } from '../workbench/workbench.service.js'
 
 export interface ResolveTurnInputResult {
@@ -93,11 +97,128 @@ export async function resolveTurnInputParts(
     }
   }
 
+  const resolvedRegionEdits: RegionEditPart[] = []
+  if (input.regionEdits && input.regionEdits.length > 0) {
+    for (const edit of input.regionEdits) {
+      const annUpload = deps.workbench.resolveUpload(edit.annotatedUploadId)
+      if (!annUpload || !annUpload.mime.startsWith('image/') || !deps.workbench.isAuthorizedPath(annUpload.path)) {
+        return { ok: false, code: 'invalid_region_edit', message: '区域标注预览图上传凭证无效、非图片或已过期，请重新提交。' }
+      }
+
+      let maskPath: string | undefined
+      if (edit.maskUploadId) {
+        const maskUpload = deps.workbench.resolveUpload(edit.maskUploadId)
+        if (!maskUpload || !maskUpload.mime.startsWith('image/') || !deps.workbench.isAuthorizedPath(maskUpload.path)) {
+          return { ok: false, code: 'invalid_region_edit', message: '重绘蒙版上传凭证无效、非图片或已过期，请重新提交。' }
+        }
+        try {
+          await sharp(maskUpload.path, { failOn: 'error', limitInputPixels: 100_000_000 }).metadata()
+        } catch {
+          return { ok: false, code: 'invalid_region_edit', message: '重绘蒙版图像损坏或无法解码，请重新绘制。' }
+        }
+        maskPath = maskUpload.path
+      }
+
+      let basePath = ''
+      let assetId: string | undefined
+      let promptId: string | undefined
+
+      if (edit.baseAssetId) {
+        if (!deps.assets) {
+          return { ok: false, code: 'invalid_region_edit', message: '当前服务未启用资产库模块，无法解析局部重绘底图。' }
+        }
+        try {
+          const [item] = await deps.assets.resolveActiveByIds([edit.baseAssetId])
+          if (!item || item.kind !== 'image') {
+            return { ok: false, code: 'invalid_region_edit', message: '局部重绘底图必须是活跃的图像资产。' }
+          }
+          basePath = item.filePath
+          assetId = item.id
+          if (item.promptId) promptId = item.promptId
+        } catch (err) {
+          return { ok: false, code: 'invalid_region_edit', message: err instanceof Error ? err.message : '引用的底图资产无效' }
+        }
+      } else if (edit.basePromptId) {
+        const runStatus = await deps.workbench.getRunStatus(edit.basePromptId)
+        const idx = edit.baseArtifactIndex ?? 0
+        if (!runStatus?.artifacts || idx < 0 || idx >= runStatus.artifacts.length) {
+          return { ok: false, code: 'invalid_region_edit', message: `任务 ${edit.basePromptId} 的第 ${idx + 1} 张产物不存在或已越界。` }
+        }
+        const artifact = runStatus.artifacts[idx]!
+        let matchedActiveImageAsset = false
+        if (deps.assets) {
+          const allForPrompt = typeof deps.assets.listAllByPromptId === 'function'
+            ? await deps.assets.listAllByPromptId(edit.basePromptId)
+            : await deps.assets.listByPromptId(edit.basePromptId)
+          const matched = allForPrompt.find(a => a.filePath === artifact.path)
+          if (matched?.trashedAt) {
+            return { ok: false, code: 'invalid_region_edit', message: '该产物已移入回收站，无法作为局部重绘底图。' }
+          }
+          if (matched && matched.kind !== 'image') {
+            return { ok: false, code: 'invalid_region_edit', message: '仅支持对图像产物进行局部重绘。' }
+          }
+          if (matched) {
+            assetId = matched.id
+            matchedActiveImageAsset = true
+          }
+        }
+        if (!deps.workbench.isAuthorizedPath(artifact.path)) {
+          return { ok: false, code: 'invalid_region_edit', message: '底图路径未通过授权校验。' }
+        }
+        if (!matchedActiveImageAsset) {
+          const head = readFileHeadBytes(artifact.path, 64)
+          if (!head || !detectImageType(head)) {
+            return { ok: false, code: 'invalid_region_edit', message: '该任务产物不是受支持的图像文件。' }
+          }
+        }
+        basePath = artifact.path
+        promptId = edit.basePromptId
+      } else if (edit.baseUploadId) {
+        const baseUpload = deps.workbench.resolveUpload(edit.baseUploadId)
+        if (!baseUpload || !baseUpload.mime.startsWith('image/') || !deps.workbench.isAuthorizedPath(baseUpload.path)) {
+          return { ok: false, code: 'invalid_region_edit', message: '底图上传凭证无效、非图片或已过期。' }
+        }
+        basePath = baseUpload.path
+      } else {
+        return { ok: false, code: 'invalid_region_edit', message: '局部重绘缺少合法底图定位符。' }
+      }
+
+      let width = 0
+      let height = 0
+      try {
+        const meta = await sharp(basePath, { failOn: 'error', limitInputPixels: 100_000_000 }).metadata()
+        const swapped = typeof meta.orientation === 'number' && meta.orientation >= 5 && meta.orientation <= 8
+        width = (swapped ? meta.height : meta.width) ?? 0
+        height = (swapped ? meta.width : meta.height) ?? 0
+      } catch {
+        return { ok: false, code: 'invalid_region_edit', message: '局部重绘底图无法解码。' }
+      }
+      if (width <= 0 || height <= 0) {
+        return { ok: false, code: 'invalid_region_edit', message: '无法读取局部重绘底图尺寸。' }
+      }
+
+      resolvedRegionEdits.push({
+        type: 'region_edit',
+        basePath,
+        ...(assetId ? { assetId } : {}),
+        ...(promptId ? { promptId } : {}),
+        ...(maskPath ? { maskPath } : {}),
+        annotatedPath: annUpload.path,
+        width,
+        height,
+        mode: edit.mode,
+        maskCoverage: edit.maskCoverage,
+        bboxes: edit.bboxes,
+      })
+    }
+  }
+
   const parts: MessagePart[] = []
   if (input.text.trim() !== '') parts.push({ type: 'text', text: input.text.trim() })
   for (const img of resolvedImages) parts.push(img)
   for (const asset of resolvedAssets) parts.push(asset)
   for (const mat of resolvedMaterials) parts.push(mat)
+  for (const re of resolvedRegionEdits) parts.push(re)
   return { ok: true, parts }
 }
 

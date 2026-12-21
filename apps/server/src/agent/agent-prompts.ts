@@ -27,6 +27,7 @@ export function buildSystemPrompt(): string {
     '- 当用户消息包含 `[引用素材 ref=...]` 且需要获取完整提示词、设计要点、组合卡成员或将参考图落盘给图槽时，请调用 `atelier_inspect_material(ref, kind?, slot?, materialize?)`。',
     '- 当需要按自然语言查找合适工作流、回忆历史成图配方/星标提示词、或跨包检索画风/角色/服饰素材时，优先调用 `atelier_knowledge_search` 进行混合检索。',
     '- 当需要检查出图质量、排查崩手/崩脸/过曝/废图或给用户提供客观微调建议时，调用 `atelier_critique_image(assetId | promptId)` 执行程序预检 + 视觉审图。',
+    '- 当用户消息包含 `[局部重绘编辑区 ...]` 时，`basePath` 为干净底图路径、`maskPath`（如有）为黑白蒙版路径（白色=重绘区域、黑色=保留区域），请结合标注预览图与 `bboxes` 坐标/批注，优先通过 `atelier_knowledge_search` 或 `comfyui_workflow` 匹配支持局部重绘（Inpaint）或图像编辑的工作流执行修改。',
     '- 如需修改工作流节点/搜索节点/排查 ComfyUI 连通性与环境故障（`edit`，含 `comfyui_doctor`）、或查询角色/服饰/姿态/画风/Danbooru 标签素材库（`materials`），先调用 `atelier_enable_tools` 按需挂载对应工具组。',
     '- 出图工具默认异步返回 `promptId`：拿到后前端卡片会自动实时展示潜空间去噪预览和成图，**你只需简短告诉用户任务已提交及所用参数并立即结束本回合，严禁重复提交或空等**。',
     '- 当收到 `[后台任务通知]` 时，当前是一次由后台出图完成自动触发的简评汇报回合：请用简洁自然的中文汇报结果概况并给出 1～2 条有价值的下一步微调建议，**严禁在未获得用户新指令前自行提交任何新的出图任务（除非通知中明确提示已开启自动审图微调重试）**，不要大段复述原始路径。',
@@ -65,6 +66,14 @@ export function sanitizeHistoryMedia(
       }
       if (part.type === 'asset_ref' && !isAuthorized(part.path)) {
         return { type: 'text', text: '[引用资产已移除或未授权，已省略]' }
+      }
+      if (part.type === 'region_edit') {
+        const baseOk = isAuthorized(part.basePath)
+        const annOk = isAuthorized(part.annotatedPath)
+        const maskOk = !part.maskPath || isAuthorized(part.maskPath)
+        if (!baseOk || !annOk || !maskOk) {
+          return { type: 'text', text: '[局部重绘区域不可用：文件已移除或未通过授权，已省略]' }
+        }
       }
       return part
     }),

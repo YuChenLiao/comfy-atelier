@@ -1,4 +1,4 @@
-import type { LlmProviderId, MessageDto, ModelInfo } from '@atelier/shared'
+import type { LlmProviderId, MessageDto, ModelInfo, RegionEditPart } from '@atelier/shared'
 
 export interface LlmToolDef {
   name: string
@@ -59,6 +59,34 @@ export function formatNoticeText(text: string, opts?: { remainingRetries?: numbe
     return `[后台任务通知]\n${text}`
   }
   return `[后台任务通知]\n${text}\n[提示：以上为后台任务自动通知，仅汇报结果与下一步建议，严禁自行提交新任务]`
+}
+
+export function formatRegionEditPrompt(part: RegionEditPart): string {
+  const modeLabel = part.mode === 'inpaint'
+    ? '涂抹蒙版重绘'
+    : part.mode === 'annotate'
+      ? '红框区域批注'
+      : '涂抹蒙版 + 红框批注'
+  const cov = `${Math.round(part.maskCoverage * 1000) / 10}%`
+  const maskClause = part.maskPath
+    ? ` | 蒙版路径(白色=重绘区域,黑色=保留区域)=${part.maskPath}`
+    : ''
+  const assetClause = part.assetId
+    ? ` | assetId=${part.assetId}（如需原图完整参数请调 atelier_inspect_asset）`
+    : ''
+  const header = `[局部重绘编辑区 | 模式=${modeLabel} | 尺寸=${part.width}×${part.height} | 遮罩占比=${cov} | 底图路径=${part.basePath}${maskClause}${assetClause}]`
+  if (part.bboxes.length === 0) return header
+  const lines = part.bboxes.map((b, idx) => {
+    const px = Math.round(b.x * part.width)
+    const py = Math.round(b.y * part.height)
+    const pw = Math.round(b.w * part.width)
+    const ph = Math.round(b.h * part.height)
+    const norm = `[${b.x.toFixed(3)}, ${b.y.toFixed(3)}, ${b.w.toFixed(3)}, ${b.h.toFixed(3)}]`
+    const pix = `(${px},${py},${pw}×${ph})`
+    const note = b.note ? ` 批注="${b.note}"` : ''
+    return `  #${idx + 1} 区域 norm=${norm} px=${pix}${note}`
+  })
+  return `${header}\n${lines.join('\n')}`
 }
 
 export interface LlmAdapter {

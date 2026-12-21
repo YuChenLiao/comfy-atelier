@@ -56,9 +56,28 @@ export function parseCritiqueToolResult(part: ToolResultPart): ParsedCritiqueRes
     }))
     .filter(f => f.message !== '')
 
-  const rawMetrics = prog.metrics && typeof prog.metrics === 'object' && !Array.isArray(prog.metrics)
-    ? (prog.metrics as ProgrammaticCritiqueReport['metrics'])
-    : null
+  const finiteNum = (v: unknown, fallback = 0): number => (typeof v === 'number' && Number.isFinite(v) ? v : fallback)
+  let rawMetrics: ProgrammaticCritiqueReport['metrics'] = null
+  if (prog.metrics && typeof prog.metrics === 'object' && !Array.isArray(prog.metrics)) {
+    const rm = prog.metrics as Record<string, unknown>
+    if (typeof rm.width === 'number' && Number.isFinite(rm.width) && typeof rm.height === 'number' && Number.isFinite(rm.height)) {
+      rawMetrics = {
+        width: rm.width,
+        height: rm.height,
+        format: typeof rm.format === 'string' ? rm.format : 'unknown',
+        bytes: finiteNum(rm.bytes),
+        entropy: finiteNum(rm.entropy),
+        sharpness: finiteNum(rm.sharpness),
+        meanLuma: finiteNum(rm.meanLuma),
+        contrastStdev: finiteNum(rm.contrastStdev),
+        highlightClipRatio: finiteNum(rm.highlightClipRatio),
+        shadowClipRatio: finiteNum(rm.shadowClipRatio),
+        oversaturatedRatio: finiteNum(rm.oversaturatedRatio),
+        isOpaque: typeof rm.isOpaque === 'boolean' ? rm.isOpaque : true,
+        actualAspect: finiteNum(rm.actualAspect, rm.height > 0 ? rm.width / rm.height : 1),
+      }
+    }
+  }
 
   let vlm: VlmCritiqueReport | undefined
   if (obj.vlm && typeof obj.vlm === 'object' && !Array.isArray(obj.vlm)) {
