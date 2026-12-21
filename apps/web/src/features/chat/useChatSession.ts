@@ -143,6 +143,8 @@ export function useChatSession(opts?: { onSkillsMutated?: () => void }) {
         setPipelines(detail.pipelines ?? [])
         if (detail.activeTurn && !ownTurnIdsRef.current.has(detail.activeTurn.turnId)) {
           streams.beginRemoteStream(activeId)
+        } else if (!detail.activeTurn) {
+          streams.clearRemoteStream(activeId)
         }
       } catch (err) {
         if (ac.signal.aborted || seq !== loadSeqRef.current) return
@@ -162,6 +164,8 @@ export function useChatSession(opts?: { onSkillsMutated?: () => void }) {
       setPipelines(detail.pipelines ?? [])
       if (detail.activeTurn && !ownTurnIdsRef.current.has(detail.activeTurn.turnId)) {
         streams.beginRemoteStream(conversationId)
+      } else if (!detail.activeTurn) {
+        streams.clearRemoteStream(conversationId)
       }
     }).catch(() => {})
   }, [streams])
@@ -170,16 +174,29 @@ export function useChatSession(opts?: { onSkillsMutated?: () => void }) {
     activeId,
     ownTurnIdsRef,
     onRemoteTurnActive: convId => streams.beginRemoteStream(convId),
+    onRemoteTurnIdle: convId => streams.clearRemoteStream(convId),
     onRemoteTurnEvent: (convId, ev) => {
       streams.applyStreamEvent(convId, ev)
-      if (ev.type === 'tool_call_end' && ev.name === 'atelier_save_creative_mode' && !ev.isError) {
-        onSkillsMutatedRef.current?.()
+      if (ev.type === 'tool_call_end' && !ev.isError) {
+        if (ev.name === 'atelier_save_creative_mode') onSkillsMutatedRef.current?.()
+        if (ev.name === 'comfyui_workflow' || ev.name === 'comfyui_workflow_edit') {
+          void api.listWorkflows().then(r => setWorkflows(r.workflows)).catch(() => {})
+        }
+        if (
+          activeIdRef.current === convId
+          && (ev.name === 'atelier_start_pipeline' || ev.name === 'atelier_cancel_pipeline')
+          && ev.result
+          && typeof ev.result === 'object'
+        ) {
+          const p = (ev.result as { pipeline?: PipelineRunDto }).pipeline
+          if (p && p.conversationId === convId) setPipelines(prev => upsertPipeline(prev, p))
+        }
       }
       if (activeIdRef.current !== convId) return
       if (ev.type === 'turn_start' && ev.userMessage) setMessages(prev => appendUniqueMessage(prev, ev.userMessage!))
       else if (ev.type === 'message_committed') setMessages(prev => appendUniqueMessage(prev, ev.message))
       else if (ev.type === 'turn_error') setErrorBanner(ev.message)
-      else if (ev.type === 'turn_end') void api.getWorkbenchStatus().then(setWorkbench).catch(() => {})
+      else if (ev.type === 'turn_end') refreshWorkbench()
     },
     onRunRegistered: run => setRunsByPromptId(prev => new Map(prev).set(run.promptId, run)),
     onRunUpdated: run => setRunsByPromptId(prev => mergeRunStatus(prev, run)),
@@ -311,8 +328,20 @@ export function useChatSession(opts?: { onSkillsMutated?: () => void }) {
               }
               break
             case 'tool_call_end':
-              if (ev.name === 'atelier_save_creative_mode' && !ev.isError) {
-                onSkillsMutatedRef.current?.()
+              if (!ev.isError) {
+                if (ev.name === 'atelier_save_creative_mode') onSkillsMutatedRef.current?.()
+                if (ev.name === 'comfyui_workflow' || ev.name === 'comfyui_workflow_edit') {
+                  void api.listWorkflows().then(r => setWorkflows(r.workflows)).catch(() => {})
+                }
+                if (
+                  isVisible
+                  && (ev.name === 'atelier_start_pipeline' || ev.name === 'atelier_cancel_pipeline')
+                  && ev.result
+                  && typeof ev.result === 'object'
+                ) {
+                  const p = (ev.result as { pipeline?: PipelineRunDto }).pipeline
+                  if (p && p.conversationId === targetId) setPipelines(prev => upsertPipeline(prev, p))
+                }
               }
               break
             case 'turn_error':
@@ -334,7 +363,7 @@ export function useChatSession(opts?: { onSkillsMutated?: () => void }) {
     } finally {
       ownTurnIdsRef.current.delete(clientTurnId)
       streams.finishStream(targetId, keepPartialOutput)
-      void api.getWorkbenchStatus().then(setWorkbench).catch(() => {})
+      refreshWorkbench()
     }
   }
 
@@ -372,13 +401,22 @@ export function useChatSession(opts?: { onSkillsMutated?: () => void }) {
   const advancePipeline = useCallback(async (pipelineId: string, input: AdvancePipelineInput): Promise<void> => {
     setErrorBanner('')
     const updated = await api.advancePipeline(pipelineId, input)
-    setPipelines(prev => upsertPipeline(prev, updated))
+    if (activeIdRef.current === updated.conversationId) {
+      setPipelines(prev => upsertPipeline(prev, updated))
+    }
   }, [])
 
   const cancelPipeline = useCallback(async (pipelineId: string): Promise<void> => {
     setErrorBanner('')
-    const updated = await api.cancelPipeline(pipelineId)
-    setPipelines(prev => upsertPipeline(prev, updated))
+    try {
+      const updated = await api.cancelPipeline(pipelineId)
+      if (activeIdRef.current === updated.conversationId) {
+        setPipelines(prev => upsertPipeline(prev, updated))
+      }
+    } catch (err) {
+      setErrorBanner(`取消流水线失败：${err instanceof Error ? err.message : String(err)}`)
+      throw err
+    }
   }, [])
 
   const pipelineCtx = useMemo(

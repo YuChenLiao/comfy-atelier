@@ -281,7 +281,7 @@ export function WorkflowsPanel({
               <button
                 type="button"
                 aria-label="刷新工作流"
-                onClick={() => void load(true)}
+                onClick={() => void load(true).then(() => onWorkflowsChanged?.())}
                 className="rounded-md border border-[var(--at-border)] bg-[var(--at-surface)] p-1 text-[var(--at-ink-secondary)] hover:text-[var(--at-accent)]"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
@@ -452,8 +452,7 @@ export function WorkflowsPanel({
           onNotice={showToast}
           onBatchReport={setBatchReport}
           onImported={() => {
-            void load(true)
-            onWorkflowsChanged?.()
+            void load(true).then(() => onWorkflowsChanged?.())
           }}
         />
       )}

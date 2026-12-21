@@ -12,6 +12,8 @@ import type { AtelierSseEvent, WorkflowSurfaceDto } from '@atelier/shared'
 import * as schema from '../src/database/schema.js'
 import type { AtelierDb } from '../src/database/database.module.js'
 import type { ConversationEventBus } from '../src/events/conversation-event-bus.service.js'
+import { ConversationTurnLock } from '../src/agent/conversation-turn-lock.service.js'
+import { createPipelineTools } from '../src/agent/pipeline-tools.js'
 import { PipelinesService } from '../src/pipelines/pipelines.service.js'
 import type { PipelineAgentBridge, PipelineAgentRefineRequest } from '../src/pipelines/pipelines.service.js'
 import type { VlmCritiqueService } from '../src/vision/vlm-critique.service.js'
@@ -207,12 +209,12 @@ function createHarness(db: AtelierDb, tmpDir: string) {
 
   const settleRun = async (
     promptId: string,
-    state: 'done' | 'failed' | 'cancelled',
+    state: 'done' | 'failed' | 'cancelled' | 'unknown',
     artifacts: Array<{ path: string; width?: number; height?: number }> = [],
   ) => {
     const [updated] = await db
       .update(schema.generationRuns)
-      .set({ state, artifacts, finishedAt: new Date() })
+      .set({ state, artifacts, finishedAt: state === 'unknown' ? null : new Date() })
       .where(eq(schema.generationRuns.promptId, promptId))
       .returning()
     if (updated) {
@@ -385,6 +387,7 @@ test('PipelinesService manual+agent override (409 busy, handoff & no-run revert)
     await makePng(img2)
     await h.settleRun(autoPipe.draftPromptIds[0]!, 'done', [{ path: img1, width: 64, height: 64 }])
     await h.settleRun(autoPipe.draftPromptIds[1]!, 'done', [{ path: img2, width: 64, height: 64 }])
+    await new Promise(r => setTimeout(r, 30))
 
     const afterAuto = await svc.getById(autoPipe.id)
     assert.equal(afterAuto.status, 'refining')
@@ -400,6 +403,7 @@ test('PipelinesService manual+agent override (409 busy, handoff & no-run revert)
       refine: { mode: 'deterministic', workflowId: 'upscale_2x' },
     })
     await h.settleRun(degPipe.draftPromptIds[0]!, 'done', [{ path: img1, width: 64, height: 64 }])
+    await new Promise(r => setTimeout(r, 30))
     const afterDeg = await svc.getById(degPipe.id)
     assert.equal(afterDeg.status, 'awaiting_pick')
 
@@ -445,6 +449,140 @@ test('PipelinesService manual+agent override (409 busy, handoff & no-run revert)
       .where(eq(schema.pipelineRuns.id, degPipe.id))
     await svc.reconcilePipelinesOnStartup()
     assert.equal((await svc.getById(degPipe.id)).status, 'awaiting_pick')
+
+    svc.onModuleDestroy()
+  } finally {
+    await client.close()
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  }
+})
+
+test('M5-A review regressions: unified abort/turnId, unknown draft preservation, discardConversation aborts scoring, tool sessionId & SkillReadGate, bare-file 403 & strict validation', async () => {
+  const client = new PGlite()
+  await client.exec(DDL)
+  const db = drizzle(client, { schema }) as unknown as AtelierDb
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'atelier-pipe-reg-'))
+
+  try {
+    const [conv] = await db.insert(schema.conversations).values({ title: 'pipe-reg' }).returning()
+    const [otherConv] = await db.insert(schema.conversations).values({ title: 'other' }).returning()
+    const h = createHarness(db, tmpDir)
+    const turnLock = new ConversationTurnLock()
+    let scoringAborted = false
+
+    const fakeVision = {
+      critiqueImage: async ({ signal }: { signal?: AbortSignal }) => {
+        await new Promise<void>((_, reject) => {
+          signal?.addEventListener('abort', () => {
+            scoringAborted = true
+            reject(new Error('aborted'))
+          })
+        })
+        throw new Error('unreachable')
+      },
+    } as unknown as VlmCritiqueService
+
+    let gateAllowed = false
+    ;(h.workbench.runtime as unknown as { skillGate: Record<string, unknown> }).skillGate.check = () => (
+      gateAllowed
+        ? { allowed: true }
+        : { allowed: false, code: 'workflow_skill_unread', message: '请先阅读 Skill' }
+    )
+
+    let activeRefineReq: PipelineAgentRefineRequest | null = null
+    const svc = new PipelinesService(db, h.workbench, h.runSync, h.workflows, undefined, fakeVision, h.eventBus)
+    svc.registerAgentBridge({
+      isLocked: cid => turnLock.isLocked(cid),
+      tryAcquire: (cid, turnId, abortController) => turnLock.tryAcquire(cid, { turnId, source: 'pipeline', abortController }),
+      onLockRelease: listener => turnLock.onRelease(listener),
+      runRefineTurn: req => { activeRefineReq = req },
+    })
+    svc.onModuleInit()
+
+    // 1. Strict validation: non-string title, invalid pickMode, invalid refineMode, bare CWD file package.json
+    await assert.rejects(
+      () => svc.startPipeline({ conversationId: conv!.id, draftWorkflowId: 't2i_draft', title: 123 as unknown as string }),
+      /字符串/,
+    )
+    await assert.rejects(
+      () => svc.startPipeline({ conversationId: conv!.id, draftWorkflowId: 't2i_draft', pickMode: 'bogus' as 'manual' }),
+      /挑图模式/,
+    )
+    await assert.rejects(
+      () => svc.startPipeline({ conversationId: conv!.id, draftWorkflowId: 't2i_draft', refine: { mode: 'bogus' as 'agent' } }),
+      /精修模式/,
+    )
+    await assert.rejects(
+      () => svc.startPipeline({ conversationId: conv!.id, draftWorkflowId: 't2i_draft', draftVars: { ref_image: 'package.json' } }),
+      /未授权/,
+    )
+
+    // 2. createPipelineTools: SkillReadGate blocks unread tool pipeline; get/cancel fail closed without sessionId
+    const pTools = createPipelineTools(svc)
+    const startTool = pTools.find(t => t.name === 'atelier_start_pipeline')!
+    const getTool = pTools.find(t => t.name === 'atelier_get_pipeline')!
+    const cancelTool = pTools.find(t => t.name === 'atelier_cancel_pipeline')!
+
+    const blockedStart = (await startTool.execute(
+      { draftWorkflowId: 't2i_draft', draftCount: 1 },
+      { callId: 'c1', sessionId: conv!.id },
+    )) as { ok: boolean; message?: string }
+    assert.equal(blockedStart.ok, false)
+    assert.match(blockedStart.message ?? '', /Skill/)
+
+    const noSessGet = (await getTool.execute({ pipelineId: conv!.id }, { callId: 'c2' })) as { ok: boolean; code?: string }
+    assert.equal(noSessGet.ok, false)
+    assert.equal(noSessGet.code, 'missing_session')
+    const noSessCancel = (await cancelTool.execute({ pipelineId: conv!.id }, { callId: 'c3' })) as { ok: boolean; code?: string }
+    assert.equal(noSessCancel.ok, false)
+    assert.equal(noSessCancel.code, 'missing_session')
+
+    // 3. 'unknown' draft does NOT prematurely fail pipeline on restart; subsequent 'done' advances cleanly
+    const unknownPipe = await svc.startPipeline({
+      conversationId: conv!.id,
+      draftWorkflowId: 't2i_draft',
+      draftCount: 1,
+      pickMode: 'manual',
+      refine: { mode: 'agent' },
+    })
+    await h.settleRun(unknownPipe.draftPromptIds[0]!, 'unknown')
+    assert.equal((await svc.getById(unknownPipe.id)).status, 'drafting')
+
+    const img = path.join(tmpDir, 'u1.png')
+    await makePng(img)
+    await h.settleRun(unknownPipe.draftPromptIds[0]!, 'done', [{ path: img, width: 64, height: 64 }])
+    assert.equal((await svc.getById(unknownPipe.id)).status, 'awaiting_pick')
+
+    // Cross-conversation getTool denied
+    const crossGet = (await getTool.execute({ pipelineId: unknownPipe.id }, { callId: 'c4', sessionId: otherConv!.id })) as { ok: boolean; code?: string }
+    assert.equal(crossGet.ok, false)
+    assert.equal(crossGet.code, 'forbidden')
+
+    // 4. Unified turnId + AbortController: turnLock.abort(convId) aborts active agent refine signal, and late attachRefineRun on cancelled pipeline cancels the late run
+    await svc.advancePipeline(unknownPipe.id, { promptId: unknownPipe.draftPromptIds[0]!, refineMode: 'agent' })
+    assert.ok(activeRefineReq !== null)
+    const activeTurn = turnLock.getActiveTurn(conv!.id)
+    assert.equal(activeTurn?.turnId, (activeRefineReq as PipelineAgentRefineRequest).turnId)
+    assert.equal(turnLock.abort(conv!.id), true)
+    assert.equal((activeRefineReq as PipelineAgentRefineRequest).signal.aborted, true)
+    await svc.cancelPipeline(unknownPipe.id)
+    await svc.attachRefineRun(unknownPipe.id, 'late-orphan-run')
+    assert.ok(h.cancelledRuns.includes('late-orphan-run'))
+    ;(activeRefineReq as PipelineAgentRefineRequest).releaseLock()
+
+    // 5. discardConversation aborts in-flight VLM scoring
+    const scorePipe = await svc.startPipeline({
+      conversationId: conv!.id,
+      draftWorkflowId: 't2i_draft',
+      draftCount: 1,
+      pickMode: 'auto_vlm',
+      refine: { mode: 'agent' },
+    })
+    await h.settleRun(scorePipe.draftPromptIds[0]!, 'done', [{ path: img, width: 64, height: 64 }])
+    await new Promise(r => setTimeout(r, 20))
+    svc.discardConversation(conv!.id)
+    await new Promise(r => setTimeout(r, 20))
+    assert.equal(scoringAborted, true)
 
     svc.onModuleDestroy()
   } finally {

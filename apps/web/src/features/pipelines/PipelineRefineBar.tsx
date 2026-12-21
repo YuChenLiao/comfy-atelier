@@ -33,10 +33,6 @@ export function PipelineRefineBar({
     () => workflows.filter(w => w.enabled && w.imageSlots.length > 0),
     [workflows],
   )
-  const fallbackWorkflows = useMemo(
-    () => (imageWorkflows.length > 0 ? imageWorkflows : workflows.filter(w => w.enabled)),
-    [imageWorkflows, workflows],
-  )
 
   useEffect(() => {
     setMode(pipeline.refine.mode)
@@ -45,10 +41,10 @@ export function PipelineRefineBar({
   }, [pipeline.id, pipeline.refine.mode, pipeline.refine.workflowId, pipeline.refine.instruction])
 
   useEffect(() => {
-    if (mode === 'deterministic' && !workflowId && fallbackWorkflows.length > 0) {
-      setWorkflowId(fallbackWorkflows[0]!.workflowId)
+    if (mode === 'deterministic' && !imageWorkflows.some(w => w.workflowId === workflowId)) {
+      setWorkflowId(imageWorkflows[0]?.workflowId ?? '')
     }
-  }, [mode, workflowId, fallbackWorkflows])
+  }, [mode, workflowId, imageWorkflows])
 
   const handleSubmit = async (): Promise<void> => {
     if (!selectedCandidate) {
@@ -117,10 +113,10 @@ export function PipelineRefineBar({
             disabled={submitting || busy}
             className="min-w-[180px] flex-1 rounded-lg border border-[var(--at-border)] bg-[var(--at-surface)] px-2.5 py-1.5 text-xs text-[var(--at-ink)] focus:border-[var(--at-accent)] focus:outline-none"
           >
-            {fallbackWorkflows.length === 0 ? (
-              <option value="">暂无已启用带图槽的工作流</option>
+            {imageWorkflows.length === 0 ? (
+              <option value="">暂无已启用带图槽的工作流，请切换「交由 Agent 决策精修」</option>
             ) : (
-              fallbackWorkflows.map(w => (
+              imageWorkflows.map(w => (
                 <option key={w.workflowId} value={w.workflowId}>
                   {w.title || w.workflowId} ({w.workflowId})
                 </option>

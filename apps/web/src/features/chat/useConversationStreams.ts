@@ -160,6 +160,13 @@ export function useConversationStreams(activeId: string | null) {
     [updateStream],
   )
 
+  const clearRemoteStream = useCallback(
+    (conversationId: string) => {
+      updateStream(conversationId, prev => (prev.abortController ? prev : null))
+    },
+    [updateStream],
+  )
+
   const abortStream = useCallback((conversationId: string | null) => {
     if (!conversationId) return
     streamsRef.current[conversationId]?.abortController?.abort()
@@ -191,6 +198,7 @@ export function useConversationStreams(activeId: string | null) {
     applyStreamEvent,
     finishStream,
     clearStream,
+    clearRemoteStream,
     abortStream,
     isConversationStreaming,
   }

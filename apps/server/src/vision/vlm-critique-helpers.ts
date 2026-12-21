@@ -18,6 +18,7 @@ export interface AuthorizedRunArtifactResult {
   assetId?: string
   workflowId?: string
   positivePrompt?: string
+  negativePrompt?: string
   vars?: Record<string, unknown>
 }
 
@@ -53,13 +54,19 @@ export async function resolveAuthorizedRunArtifactImage(
 ): Promise<AuthorizedRunArtifactResult | AuthorizedRunArtifactError> {
   const pid = input.promptId.trim()
   const idx = input.artifactIndex ?? 0
+  const runStatus = await deps.workbench.getRunStatus(pid)
+  const artifacts = runStatus?.artifacts ?? []
+  const safeIdx = Math.max(0, Math.floor(idx))
+  const artifact = input.fallbackToFirstOnOob
+    ? (artifacts[safeIdx] ?? artifacts[0])
+    : (idx >= 0 && idx < artifacts.length ? artifacts[idx] : undefined)
+
   let allForPrompt: AssetItemDto[] = []
   if (deps.assets) {
     allForPrompt = typeof deps.assets.listAllByPromptId === 'function'
       ? await deps.assets.listAllByPromptId(pid)
       : await deps.assets.listByPromptId(pid)
-    if (input.preferAssetsLookup) {
-      const safeIdx = Math.max(0, Math.floor(idx))
+    if (input.preferAssetsLookup && !artifact?.path) {
       const picked = allForPrompt[safeIdx] ?? (input.fallbackToFirstOnOob ? allForPrompt[0] : undefined)
       if (picked) {
         if (picked.trashedAt) return { ok: false, status: 400, message: '引用的资产已移入回收站，拒绝读取' }
@@ -73,17 +80,12 @@ export async function resolveAuthorizedRunArtifactImage(
           assetId: picked.id,
           ...(picked.workflowId ? { workflowId: picked.workflowId } : {}),
           ...(picked.positivePrompt ? { positivePrompt: picked.positivePrompt } : {}),
+          ...(picked.negativePrompt ? { negativePrompt: picked.negativePrompt } : {}),
           ...(picked.vars ? { vars: picked.vars } : {}),
         }
       }
     }
   }
-
-  const runStatus = await deps.workbench.getRunStatus(pid)
-  const artifacts = runStatus?.artifacts ?? []
-  const artifact = input.fallbackToFirstOnOob
-    ? (artifacts[Math.max(0, Math.floor(idx))] ?? artifacts[0])
-    : (idx >= 0 && idx < artifacts.length ? artifacts[idx] : undefined)
   if (!artifact?.path) {
     return { ok: false, status: 400, message: `任务 ${pid} 的第 ${idx + 1} 张产物不存在或已越界。` }
   }
@@ -111,6 +113,7 @@ export async function resolveAuthorizedRunArtifactImage(
     ...(matched ? { assetId: matched.id } : {}),
     ...(runStatus?.workflowId ? { workflowId: runStatus.workflowId } : {}),
     ...(matched?.positivePrompt ? { positivePrompt: matched.positivePrompt } : {}),
+    ...(matched?.negativePrompt ? { negativePrompt: matched.negativePrompt } : {}),
     ...(runStatus?.vars ? { vars: runStatus.vars } : {}),
   }
 }

@@ -13,7 +13,7 @@ import type { VlmCritiqueService } from '../vision/vlm-critique.service.js'
 import { scoreCandidatesWithVlm } from './pipeline-executor.js'
 import { extractSeedLabel, pickBestVlmCandidate } from './pipeline-helpers.js'
 
-const SETTLED_STATES = new Set(['done', 'failed', 'cancelled', 'unknown'])
+const TERMINAL_RUN_STATES = new Set(['done', 'failed', 'cancelled'])
 const ACTIVE_PIPELINE_STATUSES: PipelineStatus[] = ['drafting', 'scoring', 'awaiting_pick', 'refining']
 const MAX_DRAFT_COUNT = 8
 
@@ -21,7 +21,8 @@ export interface PipelineProgressDeps {
   db: AtelierDb
   assets?: AssetsService
   vision?: VlmCritiqueService
-  scoringControllers: Map<string, AbortController>
+  scoringControllers: Map<string, { conversationId: string; controller: AbortController }>
+  isAgentRefineActive: (pipelineId: string) => boolean
   serialize: <T>(pipelineId: string, fn: () => Promise<T>) => Promise<T>
   publish: (row: typeof pipelineRuns.$inferSelect) => PipelineRunDto
   advanceFromAutoVlm: (pipelineId: string, input: AdvancePipelineInput) => Promise<PipelineRunDto>
@@ -41,18 +42,22 @@ export async function runCheckPipelineProgress(
         ? await deps.db.select().from(generationRuns).where(inArray(generationRuns.promptId, row.draftPromptIds))
         : []
       const byId = new Map(runs.map(r => [r.promptId, r]))
-      const allSettled = row.draftPromptIds.length > 0
+      const allTerminal = row.draftPromptIds.length > 0
         && row.draftPromptIds.every(pid => {
           const st = byId.get(pid)?.state
-          return st !== undefined && SETTLED_STATES.has(st)
+          return st !== undefined && TERMINAL_RUN_STATES.has(st)
         })
-      if (!allSettled) return
+      if (!allTerminal) return
 
       const candidates: PipelineDraftCandidateDto[] = []
       for (const pid of row.draftPromptIds) {
         const r = byId.get(pid)
         if (!r || r.state !== 'done' || !r.artifacts || r.artifacts.length === 0) continue
-        const assetList = deps.assets ? await deps.assets.listByPromptId(pid).catch(() => []) : []
+        let assetList = deps.assets ? await deps.assets.listByPromptId(pid).catch(() => []) : []
+        if (deps.assets && assetList.length === 0) {
+          await deps.assets.ingestFromRun(r).catch(() => undefined)
+          assetList = await deps.assets.listByPromptId(pid).catch(() => [])
+        }
         r.artifacts.forEach((art, idx) => {
           const matchedAsset = assetList.find(a => a.filePath === art.path) ?? assetList[idx]
           candidates.push({
@@ -101,7 +106,7 @@ export async function runCheckPipelineProgress(
         .select()
         .from(generationRuns)
         .where(eq(generationRuns.promptId, row.refinePromptId))
-      if (!run || !SETTLED_STATES.has(run.state) || run.state === 'unknown') return
+      if (!run || !TERMINAL_RUN_STATES.has(run.state)) return
       if (run.state === 'done' && run.artifacts.length > 0) {
         const [doneRow] = await deps.db
           .update(pipelineRuns)
@@ -115,7 +120,7 @@ export async function runCheckPipelineProgress(
           .where(and(eq(pipelineRuns.id, pipelineId), eq(pipelineRuns.status, 'refining')))
           .returning()
         if (doneRow) deps.publish(doneRow)
-      } else {
+      } else if (!deps.isAgentRefineActive(pipelineId)) {
         const [failed] = await deps.db
           .update(pipelineRuns)
           .set({
@@ -131,7 +136,9 @@ export async function runCheckPipelineProgress(
     }
   })
 
-  if (shouldScore) await runAutoVlmScoringPhase(deps, pipelineId)
+  if (shouldScore) {
+    void runAutoVlmScoringPhase(deps, pipelineId).catch(() => undefined)
+  }
 }
 
 async function runAutoVlmScoringPhase(
@@ -139,11 +146,12 @@ async function runAutoVlmScoringPhase(
   pipelineId: string,
 ): Promise<void> {
   if (!deps.vision) return
+  const [row] = await deps.db.select().from(pipelineRuns).where(eq(pipelineRuns.id, pipelineId))
+  if (!row || row.status !== 'scoring') return
   const ctrl = new AbortController()
-  deps.scoringControllers.set(pipelineId, ctrl)
+  deps.scoringControllers.set(pipelineId, { conversationId: row.conversationId, controller: ctrl })
   try {
-    const [row] = await deps.db.select().from(pipelineRuns).where(eq(pipelineRuns.id, pipelineId))
-    if (!row || row.status !== 'scoring' || ctrl.signal.aborted) return
+    if (ctrl.signal.aborted) return
 
     const scored = await scoreCandidatesWithVlm(deps.vision, row.candidates, ctrl.signal, MAX_DRAFT_COUNT)
     if (ctrl.signal.aborted) return
@@ -193,7 +201,7 @@ async function runAutoVlmScoringPhase(
       .returning()
     if (fallback) deps.publish(fallback)
   } finally {
-    if (deps.scoringControllers.get(pipelineId) === ctrl) {
+    if (deps.scoringControllers.get(pipelineId)?.controller === ctrl) {
       deps.scoringControllers.delete(pipelineId)
     }
   }

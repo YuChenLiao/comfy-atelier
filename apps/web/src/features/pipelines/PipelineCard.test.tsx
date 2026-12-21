@@ -103,4 +103,58 @@ describe('PipelineCard', () => {
     fireEvent.click(screen.getByRole('button', { name: '取消流水线' }))
     await waitFor(() => expect(onCancel).toHaveBeenCalledWith('pipe-1'))
   })
+
+  it('auto-selects highest VLM candidate after scoring->awaiting_pick, excludes T2I workflows, and surfaces cancel errors inline', async () => {
+    const onAdvance = vi.fn<(id: string, input: AdvancePipelineInput) => Promise<void>>().mockResolvedValue(undefined)
+    const onCancel = vi.fn<(id: string) => Promise<void>>().mockRejectedValue(new Error('网络中断'))
+    const t2iOnly: WorkflowListItemDto[] = [
+      { ...WORKFLOWS[0]!, workflowId: 't2i_only', title: '纯文生图', imageSlots: [] },
+    ]
+    const scoringPipe: PipelineRunDto = {
+      ...SAMPLE_PIPELINE,
+      status: 'scoring',
+      candidates: [
+        { promptId: 'p-1', artifactIndex: 0, path: '/tmp/d1.png', width: 512, height: 512 },
+        { promptId: 'p-2', artifactIndex: 0, path: '/tmp/d2.png', width: 512, height: 512 },
+      ],
+    }
+
+    const { rerender } = render(
+      <PipelineCard
+        pipeline={scoringPipe}
+        workflows={t2iOnly}
+        runsByPromptId={new Map()}
+        onAdvance={onAdvance}
+        onCancel={onCancel}
+      />,
+    )
+
+    // Transition scoring -> awaiting_pick with p-2 scoring higher (8.8 > 7.5)
+    rerender(
+      <PipelineCard
+        pipeline={{ ...SAMPLE_PIPELINE, refine: { mode: 'agent' } }}
+        workflows={t2iOnly}
+        runsByPromptId={new Map()}
+        onAdvance={onAdvance}
+        onCancel={onCancel}
+      />,
+    )
+
+    // Should auto-select p-2 (highest VLM score) rather than sticking on p-1
+    fireEvent.click(screen.getByRole('button', { name: /发给 Agent 精修/ }))
+    await waitFor(() => expect(onAdvance).toHaveBeenCalledTimes(1))
+    expect(onAdvance).toHaveBeenLastCalledWith('pipe-1', {
+      promptId: 'p-2',
+      artifactIndex: 0,
+      refineMode: 'agent',
+    })
+
+    // Deterministic dropdown must NOT show T2I workflow with 0 imageSlots
+    fireEvent.click(screen.getByRole('button', { name: /预设工作流直跑/ }))
+    expect(screen.queryByText(/纯文生图/)).toBeNull()
+
+    // Cancel failure is caught and rendered inline
+    fireEvent.click(screen.getByRole('button', { name: '取消流水线' }))
+    await waitFor(() => expect(screen.getByText('网络中断')).toBeTruthy())
+  })
 })

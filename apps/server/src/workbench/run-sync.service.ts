@@ -178,11 +178,13 @@ export class RunSyncService implements OnModuleInit, OnApplicationBootstrap, OnM
   async onRunRegistered(promptId: string, conversationId: string): Promise<void> {
     setBounded(this.promptToConversation, promptId, conversationId, MAX_PROMPT_CACHE_SIZE)
     const mem = this.workbench.runtime.driver.runs.get(promptId) as MemRunLike | undefined
+    let memChanged = false
     if (mem) {
-      await this.syncPromptFromMem(promptId, mem)
+      memChanged = await this.syncPromptFromMem(promptId, mem)
       this.publishLiveRun(conversationId, promptId, mem)
     }
-    // Always check DB row so runs that were already settled at INSERT time still trigger hooks.
+    if (memChanged) return
+    // Check DB row when mem did not transition it, so runs already settled at INSERT time still trigger hooks once.
     const [latestRow] = await this.db
       .select()
       .from(generationRuns)

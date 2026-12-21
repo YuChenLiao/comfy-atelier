@@ -15,7 +15,16 @@ import { RunSyncService } from '../workbench/run-sync.service.js'
 import { WorkbenchService } from '../workbench/workbench.service.js'
 import { WorkflowsService } from '../workflows/workflows.service.js'
 import { ensurePickedAssetForAgent, registerPipelineRuns, submitDeterministicRefineRun, submitPipelineDrafts } from './pipeline-executor.js'
-import { extractSidecarPromptVars, normalizeRefineConfig, resolveRefineImageSlot, toPipelineRunDto, validatePipelineVars } from './pipeline-helpers.js'
+import {
+  abortAndDeleteController,
+  abortControllerMapForConversation,
+  checkSkillGateForToolPipeline,
+  extractSidecarPromptVars,
+  normalizeRefineConfig,
+  resolveRefineImageSlot,
+  toPipelineRunDto,
+  validatePipelineVars,
+} from './pipeline-helpers.js'
 import { runCheckPipelineProgress, runStartupReconcilePipelines } from './pipeline-progress.js'
 
 const MAX_DRAFT_COUNT = 8
@@ -23,18 +32,20 @@ const MAX_DRAFT_COUNT = 8
 export interface PipelineAgentRefineRequest {
   pipelineId: string
   conversationId: string
+  turnId: string
+  signal: AbortSignal
   pipeline: PipelineRunDto
   pickedPath: string
   pickedAsset?: AssetItemDto | null
   instruction?: string
   releaseLock: () => void
   onRefineRunSubmitted: (promptId: string) => Promise<void>
-  onFinished: (outcome: { submittedPromptId?: string; error?: string }) => Promise<void>
+  onFinished: (outcome: { submittedPromptId?: string; aborted?: boolean; error?: string }) => Promise<void>
 }
 
 export interface PipelineAgentBridge {
   isLocked: (conversationId: string) => boolean
-  tryAcquire: (conversationId: string, turnId: string) => (() => void) | null
+  tryAcquire: (conversationId: string, turnId: string, abortController: AbortController) => (() => void) | null
   onLockRelease: (listener: (conversationId: string) => void) => () => void
   runRefineTurn: (req: PipelineAgentRefineRequest) => void
 }
@@ -49,7 +60,8 @@ interface DeferredAgentRefine {
 export class PipelinesService implements OnModuleInit, OnApplicationBootstrap, OnModuleDestroy {
   private readonly logger = new Logger(PipelinesService.name)
   private readonly queues = new Map<string, Promise<void>>()
-  private readonly scoringControllers = new Map<string, AbortController>()
+  private readonly scoringControllers = new Map<string, { conversationId: string; controller: AbortController }>()
+  private readonly agentRefineControllers = new Map<string, { conversationId: string; controller: AbortController }>()
   private readonly deferredAgentRefines = new Map<string, DeferredAgentRefine>()
   private unsubscribeRunSettled: (() => void) | null = null
   private unsubscribeLockRelease: (() => void) | null = null
@@ -93,8 +105,10 @@ export class PipelinesService implements OnModuleInit, OnApplicationBootstrap, O
     this.unsubscribeRunSettled = null
     this.unsubscribeLockRelease?.()
     this.unsubscribeLockRelease = null
-    for (const ctrl of this.scoringControllers.values()) ctrl.abort()
+    for (const item of this.scoringControllers.values()) item.controller.abort()
     this.scoringControllers.clear()
+    for (const item of this.agentRefineControllers.values()) item.controller.abort()
+    this.agentRefineControllers.clear()
     this.deferredAgentRefines.clear()
   }
 
@@ -125,7 +139,7 @@ export class PipelinesService implements OnModuleInit, OnApplicationBootstrap, O
 
   async listByConversation(conversationId: string): Promise<PipelineRunDto[]> {
     assertUuid(conversationId, 'conversationId')
-    const rows = await this.db.select().from(pipelineRuns).where(eq(pipelineRuns.conversationId, conversationId)).orderBy(desc(pipelineRuns.createdAt)).limit(20)
+    const rows = await this.db.select().from(pipelineRuns).where(eq(pipelineRuns.conversationId, conversationId)).orderBy(desc(pipelineRuns.createdAt)).limit(200)
     return rows.map(toPipelineRunDto)
   }
 
@@ -141,11 +155,20 @@ export class PipelinesService implements OnModuleInit, OnApplicationBootstrap, O
     return toPipelineRunDto(row)
   }
 
-  async startPipeline(input: StartPipelineInput, opts?: { source?: 'http' | 'tool' }): Promise<PipelineRunDto> {
+  async startPipeline(
+    input: StartPipelineInput,
+    opts?: { source?: 'http' | 'tool'; contextEpoch?: number; draftSkillAck?: string; refineSkillAck?: string },
+  ): Promise<PipelineRunDto> {
     assertUuid(input?.conversationId, 'conversationId')
     const [conv] = await this.db.select({ id: conversations.id }).from(conversations).where(eq(conversations.id, input.conversationId))
     if (!conv) throw new NotFoundException('会话不存在')
 
+    if (input.title !== undefined && typeof input.title !== 'string') {
+      throw new BadRequestException('title 必须是字符串')
+    }
+    if (input.pickMode !== undefined && input.pickMode !== 'manual' && input.pickMode !== 'auto_vlm') {
+      throw new BadRequestException(`无效的挑图模式：${String(input.pickMode)}（仅支持 manual 或 auto_vlm）`)
+    }
     const draftWorkflowId = typeof input.draftWorkflowId === 'string' ? input.draftWorkflowId.trim() : ''
     if (!draftWorkflowId) throw new BadRequestException('必须指定草图阶段工作流 draftWorkflowId')
     const draftSurface = await this.workflows.getDetail(draftWorkflowId)
@@ -158,7 +181,7 @@ export class PipelinesService implements OnModuleInit, OnApplicationBootstrap, O
       throw new BadRequestException(`draftCount 必须在 1 到 ${MAX_DRAFT_COUNT} 之间`)
     }
 
-    const pickMode: PipelinePickMode = input.pickMode === 'auto_vlm' ? 'auto_vlm' : 'manual'
+    const pickMode: PipelinePickMode = input.pickMode ?? 'manual'
     const refineConfig = normalizeRefineConfig(input.refine)
     if (refineConfig.mode === 'deterministic' && refineConfig.workflowId) {
       const refSurface = await this.workflows.getDetail(refineConfig.workflowId)
@@ -167,36 +190,41 @@ export class PipelinesService implements OnModuleInit, OnApplicationBootstrap, O
       if (refineConfig.vars) validatePipelineVars(refineConfig.vars, refSurface.inputs, this.workbench)
     }
 
-    const rawDraftVars = input.draftVars && typeof input.draftVars === 'object' && !Array.isArray(input.draftVars)
-      ? input.draftVars
-      : {}
+    if (opts?.source === 'tool') {
+      checkSkillGateForToolPipeline(this.workbench, { sessionId: input.conversationId, contextEpoch: opts.contextEpoch, workflowId: draftWorkflowId, ack: opts.draftSkillAck })
+      if (refineConfig.mode === 'deterministic' && refineConfig.workflowId) {
+        checkSkillGateForToolPipeline(this.workbench, { sessionId: input.conversationId, contextEpoch: opts.contextEpoch, workflowId: refineConfig.workflowId, ack: opts.refineSkillAck })
+      }
+    }
+
+    const rawDraftVars = input.draftVars && typeof input.draftVars === 'object' && !Array.isArray(input.draftVars) ? input.draftVars : {}
     const validatedDraftVars = validatePipelineVars(rawDraftVars, draftSurface.inputs, this.workbench)
     const pipelineId = crypto.randomUUID()
-
-    const { promptIds, varsByPromptId } = await submitPipelineDrafts(this.execDeps(), {
-      pipelineId,
-      conversationId: input.conversationId,
-      draftWorkflowId,
-      draftSurface,
-      draftCount,
-      validatedDraftVars,
+    const { promptIds, varsByPromptId, artifactsByPromptId } = await submitPipelineDrafts(this.execDeps(), {
+      pipelineId, conversationId: input.conversationId, draftWorkflowId, draftSurface, draftCount, validatedDraftVars,
     })
 
-    const title = (input.title?.trim() || `${draftSurface.title || draftWorkflowId} · ${draftCount}张草图流水线`).slice(0, 120)
-    const [inserted] = await this.db.insert(pipelineRuns).values({
-      id: pipelineId, conversationId: input.conversationId, title, status: 'drafting', pickMode,
-      draftWorkflowId, draftCount, draftVars: validatedDraftVars, draftPromptIds: promptIds, candidates: [], refineConfig,
-    }).returning()
+    const effectiveCount = promptIds.length
+    const title = (input.title?.trim() || `${draftSurface.title || draftWorkflowId} · ${effectiveCount}张草图流水线`).slice(0, 120)
+    const partialWarning = effectiveCount < draftCount ? `草图批次仅成功提交 ${effectiveCount}/${draftCount} 张` : null
+    let inserted: typeof pipelineRuns.$inferSelect | undefined
+    try {
+      const [row] = await this.db.insert(pipelineRuns).values({
+        id: pipelineId, conversationId: input.conversationId, title, status: 'drafting', pickMode,
+        draftWorkflowId, draftCount: effectiveCount, draftVars: validatedDraftVars, draftPromptIds: promptIds,
+        candidates: [], refineConfig, error: partialWarning,
+      }).returning()
+      inserted = row
+    } catch (err) {
+      for (const pid of promptIds) await this.runSync.cancelRun(pid).catch(() => undefined)
+      throw err
+    }
 
     await registerPipelineRuns(this.execDeps(), {
-      conversationId: input.conversationId,
-      pipelineId,
-      stage: 'draft',
-      workflowId: draftWorkflowId,
+      conversationId: input.conversationId, pipelineId, stage: 'draft', workflowId: draftWorkflowId,
       workflowHash: draftSurface.workflowHash ?? null,
-      entries: promptIds.map(pid => ({ promptId: pid, vars: varsByPromptId.get(pid) ?? validatedDraftVars })),
+      entries: promptIds.map(pid => ({ promptId: pid, vars: varsByPromptId.get(pid) ?? validatedDraftVars, artifacts: artifactsByPromptId.get(pid) })),
     })
-
     this.publish(inserted!)
     this.logger.log(`Pipeline started (${opts?.source ?? 'http'}): id=${pipelineId} drafts=${promptIds.length}`)
     await this.checkPipelineProgress(pipelineId)
@@ -244,9 +272,15 @@ export class PipelinesService implements OnModuleInit, OnApplicationBootstrap, O
     )
     if (!resolved.ok) throw new BadRequestException(resolved.message)
 
+    const switchedWorkflow = input.refineWorkflowId !== undefined
+      && input.refineWorkflowId.trim() !== ''
+      && input.refineWorkflowId.trim() !== (row.refineConfig.workflowId ?? '')
+    const baseRefine = switchedWorkflow
+      ? { mode: row.refineConfig.mode, ...(row.refineConfig.instruction ? { instruction: row.refineConfig.instruction } : {}) }
+      : row.refineConfig
     const nextRefine = normalizeRefineConfig({
-      ...row.refineConfig,
-      ...(input.refineMode ? { mode: input.refineMode } : {}),
+      ...baseRefine,
+      ...(input.refineMode !== undefined ? { mode: input.refineMode } : {}),
       ...(input.refineWorkflowId !== undefined ? { workflowId: input.refineWorkflowId } : {}),
       ...(input.imageVarKey !== undefined ? { imageVarKey: input.imageVarKey } : {}),
       ...(input.refineVars !== undefined ? { vars: input.refineVars } : {}),
@@ -260,7 +294,7 @@ export class PipelinesService implements OnModuleInit, OnApplicationBootstrap, O
       const imageVarKey = resolveRefineImageSlot(refSurface.inputs, nextRefine.imageVarKey)
       const validatedRefineVars = validatePipelineVars(nextRefine.vars ?? {}, refSurface.inputs, this.workbench)
       const sidecarPromptVars = extractSidecarPromptVars(
-        { positivePrompt: resolved.positivePrompt, vars: resolved.vars },
+        { positivePrompt: resolved.positivePrompt, negativePrompt: resolved.negativePrompt, vars: resolved.vars },
         refSurface.inputs,
       )
       const finalVars: Record<string, unknown> = {
@@ -268,32 +302,29 @@ export class PipelinesService implements OnModuleInit, OnApplicationBootstrap, O
         ...validatedRefineVars,
         [imageVarKey]: resolved.filePath,
       }
-      const { promptId: refinePromptId, effectiveVars } = await submitDeterministicRefineRun(this.execDeps(), {
-        pipelineId,
-        conversationId: row.conversationId,
-        refineConfig: nextRefine,
-        finalVars,
+      const { promptId: refinePromptId, effectiveVars, artifacts: refineInlineArts } = await submitDeterministicRefineRun(this.execDeps(), {
+        pipelineId, conversationId: row.conversationId, refineConfig: nextRefine, finalVars,
       })
       const [updated] = await this.db.update(pipelineRuns).set({
         status: 'refining', pickedPromptId, pickedArtifactIndex: artifactIndex, pickedAssetId: resolved.assetId ?? null,
         pickedPath: resolved.filePath, refineConfig: { ...nextRefine, imageVarKey }, refinePromptId, error: null, updatedAt: new Date(),
       }).where(and(eq(pipelineRuns.id, pipelineId), inArray(pipelineRuns.status, expectedStatuses))).returning()
-      if (!updated) throw new ConflictException('流水线状态已变更，请刷新重试')
-
+      if (!updated) {
+        await this.runSync.cancelRun(refinePromptId).catch(() => undefined)
+        throw new ConflictException('流水线状态已变更，请刷新重试')
+      }
       await registerPipelineRuns(this.execDeps(), {
-        conversationId: row.conversationId,
-        pipelineId,
-        stage: 'refine',
-        workflowId: nextRefine.workflowId,
-        workflowHash: refSurface.workflowHash ?? null,
-        entries: [{ promptId: refinePromptId, vars: effectiveVars }],
+        conversationId: row.conversationId, pipelineId, stage: 'refine', workflowId: nextRefine.workflowId,
+        workflowHash: refSurface.workflowHash ?? null, entries: [{ promptId: refinePromptId, vars: effectiveVars, artifacts: refineInlineArts }],
       })
       return this.publish(updated)
     }
 
     if (!this.agentBridge) throw new BadRequestException('Agent 精修桥接未就绪')
     const pickedAsset = await ensurePickedAssetForAgent(this.db, this.assets, pickedPromptId, artifactIndex, resolved.assetId)
-    const releaseLock = this.agentBridge.tryAcquire(row.conversationId, crypto.randomUUID())
+    const turnId = crypto.randomUUID()
+    const abortController = new AbortController()
+    const releaseLock = this.agentBridge.tryAcquire(row.conversationId, turnId, abortController)
     if (!releaseLock) {
       if (opts?.fromAutoVlm) {
         this.deferredAgentRefines.set(pipelineId, { pipelineId, conversationId: row.conversationId, input: { ...input, refineMode: 'agent' } })
@@ -317,15 +348,11 @@ export class PipelinesService implements OnModuleInit, OnApplicationBootstrap, O
       throw new ConflictException('流水线状态已变更，请刷新重试')
     }
 
+    this.agentRefineControllers.set(pipelineId, { conversationId: row.conversationId, controller: abortController })
     const dto = this.publish(updated)
     this.agentBridge.runRefineTurn({
-      pipelineId,
-      conversationId: row.conversationId,
-      pipeline: dto,
-      pickedPath: resolved.filePath,
-      pickedAsset,
-      instruction: nextRefine.instruction,
-      releaseLock,
+      pipelineId, conversationId: row.conversationId, turnId, signal: abortController.signal, pipeline: dto,
+      pickedPath: resolved.filePath, pickedAsset, instruction: nextRefine.instruction, releaseLock,
       onRefineRunSubmitted: async pid => { await this.attachRefineRun(pipelineId, pid) },
       onFinished: async outcome => { await this.handleAgentRefineFinished(pipelineId, outcome) },
     })
@@ -333,7 +360,14 @@ export class PipelinesService implements OnModuleInit, OnApplicationBootstrap, O
   }
 
   async attachRefineRun(pipelineId: string, promptId: string): Promise<void> {
+    let shouldCancelLate = false
     await this.serialize(pipelineId, async () => {
+      const [row] = await this.db.select().from(pipelineRuns).where(eq(pipelineRuns.id, pipelineId))
+      if (!row || row.status === 'cancelled') {
+        shouldCancelLate = true
+        return
+      }
+      if (row.status !== 'refining') return
       const [updated] = await this.db
         .update(pipelineRuns)
         .set({ refinePromptId: promptId, updatedAt: new Date() })
@@ -341,38 +375,38 @@ export class PipelinesService implements OnModuleInit, OnApplicationBootstrap, O
         .returning()
       if (updated) this.publish(updated)
     })
+    if (shouldCancelLate) {
+      await this.runSync.cancelRun(promptId).catch(() => undefined)
+      return
+    }
     await this.checkPipelineProgress(pipelineId)
   }
 
   private async handleAgentRefineFinished(
     pipelineId: string,
-    outcome: { submittedPromptId?: string; error?: string },
+    outcome: { submittedPromptId?: string; aborted?: boolean; error?: string },
   ): Promise<void> {
+    this.agentRefineControllers.delete(pipelineId)
     await this.serialize(pipelineId, async () => {
       const [row] = await this.db.select().from(pipelineRuns).where(eq(pipelineRuns.id, pipelineId))
       if (!row || row.status !== 'refining') return
       if (outcome.submittedPromptId || row.refinePromptId) {
         if (!row.refinePromptId && outcome.submittedPromptId) {
-          const [attached] = await this.db
-            .update(pipelineRuns)
+          const [attached] = await this.db.update(pipelineRuns)
             .set({ refinePromptId: outcome.submittedPromptId, updatedAt: new Date() })
-            .where(eq(pipelineRuns.id, pipelineId))
-            .returning()
+            .where(eq(pipelineRuns.id, pipelineId)).returning()
           if (attached) this.publish(attached)
         }
         return
       }
-      const nextStatus: PipelineStatus = outcome.error ? 'failed' : 'awaiting_pick'
-      const [reverted] = await this.db
-        .update(pipelineRuns)
-        .set({
-          status: nextStatus,
-          error: outcome.error ?? 'Agent 未在本回合提交精修任务，已退回选图阶段，可重新选择或切换预设工作流直跑',
-          updatedAt: new Date(),
-          ...(nextStatus === 'failed' ? { finishedAt: new Date() } : {}),
-        })
-        .where(eq(pipelineRuns.id, pipelineId))
-        .returning()
+      const nextStatus: PipelineStatus = outcome.error && !outcome.aborted ? 'failed' : 'awaiting_pick'
+      const msg = outcome.aborted
+        ? '精修回合已中止，已退回选图阶段，可重新选择继续'
+        : (outcome.error ?? 'Agent 未在本回合提交精修任务，已退回选图阶段，可重新选择或切换预设工作流直跑')
+      const [reverted] = await this.db.update(pipelineRuns).set({
+        status: nextStatus, error: msg, updatedAt: new Date(),
+        ...(nextStatus === 'failed' ? { finishedAt: new Date() } : {}),
+      }).where(eq(pipelineRuns.id, pipelineId)).returning()
       if (reverted) this.publish(reverted)
     })
     await this.checkPipelineProgress(pipelineId)
@@ -381,21 +415,15 @@ export class PipelinesService implements OnModuleInit, OnApplicationBootstrap, O
   async cancelPipeline(pipelineId: string): Promise<PipelineRunDto> {
     assertUuid(pipelineId, 'pipelineId')
     this.deferredAgentRefines.delete(pipelineId)
-    const scoringCtrl = this.scoringControllers.get(pipelineId)
-    if (scoringCtrl) {
-      scoringCtrl.abort()
-      this.scoringControllers.delete(pipelineId)
-    }
+    abortAndDeleteController(this.scoringControllers, pipelineId)
+    abortAndDeleteController(this.agentRefineControllers, pipelineId)
     return this.serialize(pipelineId, async () => {
       const [row] = await this.db.select().from(pipelineRuns).where(eq(pipelineRuns.id, pipelineId))
       if (!row) throw new NotFoundException(`找不到流水线：${pipelineId}`)
       if (row.status === 'done' || row.status === 'cancelled' || row.status === 'failed') return toPipelineRunDto(row)
-
-      const [updated] = await this.db
-        .update(pipelineRuns)
+      const [updated] = await this.db.update(pipelineRuns)
         .set({ status: 'cancelled', error: '流水线已被用户取消', updatedAt: new Date(), finishedAt: new Date() })
-        .where(eq(pipelineRuns.id, pipelineId))
-        .returning()
+        .where(eq(pipelineRuns.id, pipelineId)).returning()
       for (const pid of [...row.draftPromptIds, ...(row.refinePromptId ? [row.refinePromptId] : [])]) {
         await this.runSync.cancelRun(pid).catch(() => undefined)
       }
@@ -407,6 +435,8 @@ export class PipelinesService implements OnModuleInit, OnApplicationBootstrap, O
     for (const [pid, item] of this.deferredAgentRefines.entries()) {
       if (item.conversationId === conversationId) this.deferredAgentRefines.delete(pid)
     }
+    abortControllerMapForConversation(this.scoringControllers, conversationId)
+    abortControllerMapForConversation(this.agentRefineControllers, conversationId)
   }
 
   private async flushDeferredForConversation(conversationId: string): Promise<void> {
@@ -423,6 +453,8 @@ export class PipelinesService implements OnModuleInit, OnApplicationBootstrap, O
   }
 
   private async handleRunSettled(promptId: string): Promise<void> {
+    await this.runSync.whenStartupReconciled()
+    if (this.destroyed) return
     const activeRows = await this.db
       .select()
       .from(pipelineRuns)
@@ -440,6 +472,7 @@ export class PipelinesService implements OnModuleInit, OnApplicationBootstrap, O
       assets: this.assets,
       vision: this.vision,
       scoringControllers: this.scoringControllers,
+      isAgentRefineActive: (id: string) => this.agentRefineControllers.has(id),
       serialize: <T>(id: string, fn: () => Promise<T>) => this.serialize(id, fn),
       publish: (row: typeof pipelineRuns.$inferSelect) => this.publish(row),
       advanceFromAutoVlm: (id: string, input: AdvancePipelineInput) =>

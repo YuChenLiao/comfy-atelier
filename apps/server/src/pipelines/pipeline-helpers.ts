@@ -1,3 +1,4 @@
+import fs from 'node:fs'
 import path from 'node:path'
 import { BadRequestException, ForbiddenException } from '@nestjs/common'
 import { readEntry } from 'agent-comfyui-workbench-core/workflow'
@@ -39,7 +40,13 @@ export function toPipelineRunDto(row: typeof pipelineRuns.$inferSelect): Pipelin
 }
 
 export function normalizeRefineConfig(raw?: Partial<PipelineRefineConfigDto>): PipelineRefineConfigDto {
-  const mode = raw?.mode === 'agent' ? 'agent' : 'deterministic'
+  let mode: 'deterministic' | 'agent' = 'deterministic'
+  if (raw?.mode !== undefined) {
+    if (raw.mode !== 'deterministic' && raw.mode !== 'agent') {
+      throw new BadRequestException(`无效的精修模式：${String(raw.mode)}（仅支持 deterministic 或 agent）`)
+    }
+    mode = raw.mode
+  }
   const workflowId = typeof raw?.workflowId === 'string' && raw.workflowId.trim() ? raw.workflowId.trim() : undefined
   const imageVarKey = typeof raw?.imageVarKey === 'string' && raw.imageVarKey.trim() ? raw.imageVarKey.trim() : undefined
   const vars = raw?.vars && typeof raw.vars === 'object' && !Array.isArray(raw.vars)
@@ -67,17 +74,23 @@ export function validatePipelineVars(
 
   for (const [key, value] of Object.entries(vars)) {
     const slot = byName.get(key)
-    if (surfaceInputs.length > 0 && !slot) {
+    if (!slot) {
       throw new BadRequestException(`工作流未暴露变量「${key}」`)
     }
-    const slotType = slot?.type?.toLowerCase() ?? ''
+    const slotType = slot.type.toLowerCase()
     if (
       MEDIA_SLOT_TYPES.has(slotType)
       && typeof value === 'string'
       && value.trim() !== ''
-      && (/[\\/]/.test(value) || path.isAbsolute(value))
     ) {
-      if (!workbench.isAuthorizedPath(value)) {
+      const trimmed = value.trim()
+      const looksLikeLocalPath = /[\\/]/.test(trimmed)
+        || path.isAbsolute(trimmed)
+        || trimmed.includes(':')
+        || trimmed === '.'
+        || trimmed === '..'
+        || fs.existsSync(trimmed)
+      if (looksLikeLocalPath && !workbench.isAuthorizedPath(trimmed)) {
         throw new ForbiddenException(`变量「${key}」引用了未授权的本地文件路径`)
       }
     }
@@ -188,6 +201,33 @@ export function pickBestVlmCandidate(
   return eligible[0] ?? null
 }
 
+export function checkSkillGateForToolPipeline(
+  workbench: WorkbenchService,
+  opts: { sessionId: string; contextEpoch?: number; workflowId: string; ack?: string },
+): void {
+  const skillGate = workbench.runtime?.skillGate
+  if (!skillGate || typeof skillGate.check !== 'function') return
+  const workflowsDir = workbench.runtime?.workflowsDir
+  const entry = workflowsDir ? readEntry(workflowsDir, opts.workflowId) : null
+  const gateCheck = skillGate.check({
+    mode: 'with-skill',
+    sessionId: opts.sessionId,
+    ...(opts.contextEpoch !== undefined ? { contextEpoch: opts.contextEpoch } : {}),
+    workflowId: opts.workflowId,
+    currentHash: entry?.skill?.hash,
+    ...(opts.ack ? { ack: opts.ack } : {}),
+    ...(entry?.skill?.ack ? { expectedAck: entry.skill.ack } : {}),
+  })
+  if (!gateCheck.allowed) {
+    throw new BadRequestException({
+      code: gateCheck.code ?? 'workflow_skill_unread',
+      workflowId: opts.workflowId,
+      message: gateCheck.message || `请先调用 comfyui_workflow(action="inspect", workflowId="${opts.workflowId}", section="skill") 阅读工作流说明后再启动流水线`,
+      recommendedInspect: { workflowId: opts.workflowId, section: 'skill' },
+    })
+  }
+}
+
 export function prepareSkillGateForPipeline(
   workbench: WorkbenchService,
   syntheticSessionId: string,
@@ -210,4 +250,27 @@ export function extractSeedLabel(vars: Record<string, unknown> | null | undefine
     if (typeof v === 'string' && v.trim()) return v.trim()
   }
   return undefined
+}
+
+export function abortControllerMapForConversation(
+  map: Map<string, { conversationId: string; controller: AbortController }>,
+  conversationId: string,
+): void {
+  for (const [pid, item] of map.entries()) {
+    if (item.conversationId === conversationId) {
+      item.controller.abort()
+      map.delete(pid)
+    }
+  }
+}
+
+export function abortAndDeleteController(
+  map: Map<string, { conversationId: string; controller: AbortController }>,
+  pipelineId: string,
+): void {
+  const entry = map.get(pipelineId)
+  if (entry) {
+    entry.controller.abort()
+    map.delete(pipelineId)
+  }
 }

@@ -127,7 +127,8 @@ export function ToolMessageBlock({
 
     const parsedPipeline = parsePipelineToolResult(part)
     if (parsedPipeline && onAdvancePipeline && onCancelPipeline) {
-      const livePipeline = pipelinesById?.get(parsedPipeline.pipelineId) ?? parsedPipeline.snapshot
+      const hydrated = pipelinesById?.get(parsedPipeline.pipelineId)
+      const livePipeline = hydrated ?? parsedPipeline.snapshot
       if (livePipeline) {
         blocks.push(
           <PipelineCard
@@ -137,6 +138,7 @@ export function ToolMessageBlock({
             runsByPromptId={runsByPromptId}
             liveStatusByPromptId={liveStatusByPromptId}
             busy={disabled}
+            isSnapshot={!hydrated}
             onAdvance={onAdvancePipeline}
             onCancel={onCancelPipeline}
             onOpenLightbox={onOpenLightbox}

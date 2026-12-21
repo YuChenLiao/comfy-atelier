@@ -3,8 +3,10 @@ import type {
   AssetItemDto,
   PipelineDraftCandidateDto,
   PipelineRefineConfigDto,
+  RunArtifact,
   WorkflowSurfaceDto,
 } from '@atelier/shared'
+import { normalizeRunArtifacts } from '../workbench/run-state.js'
 import type { AssetsService } from '../assets/assets.service.js'
 import { eq } from 'drizzle-orm'
 import type { AtelierDb } from '../database/database.module.js'
@@ -37,7 +39,11 @@ export async function submitPipelineDrafts(
     draftCount: number
     validatedDraftVars: Record<string, unknown>
   },
-): Promise<{ promptIds: string[]; varsByPromptId: Map<string, Record<string, unknown>> }> {
+): Promise<{
+  promptIds: string[]
+  varsByPromptId: Map<string, Record<string, unknown>>
+  artifactsByPromptId: Map<string, RunArtifact[]>
+}> {
   const { pipelineId, conversationId, draftWorkflowId, draftSurface, draftCount, validatedDraftVars } = opts
   const syntheticSessionId = `pipeline:${pipelineId}`
   const skillAck = prepareSkillGateForPipeline(deps.workbench, syntheticSessionId, draftWorkflowId)
@@ -46,6 +52,7 @@ export async function submitPipelineDrafts(
   deps.runSync.registerCallConversation(callId, conversationId)
 
   const varsByPromptId = new Map<string, Record<string, unknown>>()
+  const artifactsByPromptId = new Map<string, RunArtifact[]>()
   let promptIds: string[] = []
   try {
     const tools = deps.workbench.getTools()
@@ -62,12 +69,15 @@ export async function submitPipelineDrafts(
       )) as Record<string, unknown>
       const pid = typeof res?.promptId === 'string' ? res.promptId.trim() : ''
       if (!pid || res?.ok === false) {
+        if (pid) await deps.runSync.cancelRun(pid).catch(() => undefined)
         throw new BadRequestException(
           typeof res?.error === 'string' ? res.error : typeof res?.message === 'string' ? res.message : '提交草图任务失败',
         )
       }
       promptIds = [pid]
       varsByPromptId.set(pid, (res.effectiveVars as Record<string, unknown>) ?? validatedDraftVars)
+      const inlineArts = normalizeRunArtifacts(res.artifacts)
+      if (inlineArts.length > 0) artifactsByPromptId.set(pid, inlineArts)
     } else {
       const batchTool = tools.find(t => t.name === 'comfyui_run_batch')
       if (!batchTool) throw new BadRequestException('comfyui_run_batch 工具不可用')
@@ -83,7 +93,7 @@ export async function submitPipelineDrafts(
       )) as {
         ok?: boolean
         promptIds?: unknown
-        results?: Array<{ promptId?: string; effectiveVars?: Record<string, unknown>; error?: string }>
+        results?: Array<{ promptId?: string; effectiveVars?: Record<string, unknown>; artifacts?: unknown; error?: string }>
         error?: string
         message?: string
       }
@@ -91,6 +101,7 @@ export async function submitPipelineDrafts(
         ? res.promptIds.filter((x): x is string => typeof x === 'string' && x.trim() !== '')
         : []
       if (ids.length === 0 || res?.ok === false) {
+        for (const pid of ids) await deps.runSync.cancelRun(pid).catch(() => undefined)
         const firstErr = res?.results?.find(r => r.error)?.error ?? res?.error ?? res?.message ?? '批量提交草图任务失败'
         throw new BadRequestException(firstErr)
       }
@@ -98,13 +109,15 @@ export async function submitPipelineDrafts(
       for (const item of res?.results ?? []) {
         if (item.promptId) {
           varsByPromptId.set(item.promptId, item.effectiveVars ?? validatedDraftVars)
+          const inlineArts = normalizeRunArtifacts(item.artifacts)
+          if (inlineArts.length > 0) artifactsByPromptId.set(item.promptId, inlineArts)
         }
       }
     }
   } finally {
     deps.runSync.unregisterCallConversation(callId)
   }
-  return { promptIds, varsByPromptId }
+  return { promptIds, varsByPromptId, artifactsByPromptId }
 }
 
 export async function submitDeterministicRefineRun(
@@ -115,7 +128,7 @@ export async function submitDeterministicRefineRun(
     refineConfig: PipelineRefineConfigDto
     finalVars: Record<string, unknown>
   },
-): Promise<{ promptId: string; effectiveVars: Record<string, unknown> }> {
+): Promise<{ promptId: string; effectiveVars: Record<string, unknown>; artifacts: RunArtifact[] }> {
   const { pipelineId, conversationId, refineConfig, finalVars } = opts
   const workflowId = refineConfig.workflowId!
   const syntheticSessionId = `pipeline:${pipelineId}`
@@ -136,6 +149,7 @@ export async function submitDeterministicRefineRun(
     )) as Record<string, unknown>
     const promptId = typeof res?.promptId === 'string' ? res.promptId.trim() : ''
     if (!promptId || res?.ok === false) {
+      if (promptId) await deps.runSync.cancelRun(promptId).catch(() => undefined)
       throw new BadRequestException(
         typeof res?.error === 'string' ? res.error : typeof res?.message === 'string' ? res.message : '提交精修任务失败',
       )
@@ -143,7 +157,7 @@ export async function submitDeterministicRefineRun(
     const effectiveVars = res.effectiveVars && typeof res.effectiveVars === 'object'
       ? (res.effectiveVars as Record<string, unknown>)
       : finalVars
-    return { promptId, effectiveVars }
+    return { promptId, effectiveVars, artifacts: normalizeRunArtifacts(res.artifacts) }
   } finally {
     deps.runSync.unregisterCallConversation(callId)
   }
@@ -157,7 +171,7 @@ export async function registerPipelineRuns(
     stage: 'draft' | 'refine'
     workflowId: string
     workflowHash: string | null
-    entries: Array<{ promptId: string; vars: Record<string, unknown> }>
+    entries: Array<{ promptId: string; vars: Record<string, unknown>; artifacts?: RunArtifact[] }>
   },
 ): Promise<void> {
   const emit = deps.eventBus
@@ -179,7 +193,7 @@ export async function registerPipelineRuns(
         workflowId: opts.workflowId,
         workflowHash: opts.workflowHash,
         vars: item.vars,
-        artifacts: [],
+        artifacts: item.artifacts ?? [],
       },
     )
   }

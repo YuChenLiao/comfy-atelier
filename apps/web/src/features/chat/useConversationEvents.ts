@@ -9,6 +9,7 @@ export interface UseConversationEventsOptions {
   activeId: string | null
   ownTurnIdsRef: RefObject<Set<string>>
   onRemoteTurnActive: (conversationId: string) => void
+  onRemoteTurnIdle?: (conversationId: string) => void
   onRemoteTurnEvent: (conversationId: string, event: AtelierSseEvent) => void
   onRunRegistered: (run: GenerationRunDto) => void
   onRunUpdated: (run: RunStatusDto, previewDropped?: boolean) => void
@@ -71,6 +72,8 @@ export function useConversationEvents(opts: UseConversationEventsOptions): {
           setSseConnected(true)
           if (parsed.activeTurn && !ownTurnIdsRef.current?.has(parsed.activeTurn.turnId)) {
             cb.onRemoteTurnActive(activeId)
+          } else if (!parsed.activeTurn) {
+            cb.onRemoteTurnIdle?.(activeId)
           }
           if (isReconnect) {
             setLiveStatusByPromptId(new Map())

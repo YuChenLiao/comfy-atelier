@@ -114,7 +114,7 @@ export class AgentLoopService implements OnModuleInit {
       this.runReactiveTurn(conversationId, mergedNotice))
     this.pipelines?.registerAgentBridge({
       isLocked: cid => this.turnLock.isLocked(cid),
-      tryAcquire: (cid, turnId) => this.turnLock.tryAcquire(cid, { turnId, source: 'pipeline' }),
+      tryAcquire: (cid, turnId, abortController) => this.turnLock.tryAcquire(cid, { turnId, source: 'pipeline', abortController }),
       onLockRelease: listener => this.turnLock.onRelease(listener),
       runRefineTurn: req => {
         void runPipelineRefineTurn({
@@ -125,7 +125,7 @@ export class AgentLoopService implements OnModuleInit {
           getAllTools: (a, p, m) => this.getAllTools(a, p, m),
           loadRawHistory: cid => this.loadRawHistory(cid),
           executeModelLoop: opts => this.executeModelLoop(opts),
-        }, req)
+        }, req).catch(err => this.logger.error(`Pipeline refine turn crashed (${req.pipelineId}): ${err instanceof Error ? err.message : String(err)}`))
       },
     })
   }

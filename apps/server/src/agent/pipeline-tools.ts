@@ -64,6 +64,14 @@ export function createPipelineTools(pipelines: PipelinesService): ToolSpec[] {
             type: 'string',
             description: '可选：精修目标说明（agent 模式会作为精修指令传给 Agent）',
           },
+          draftSkillAck: {
+            type: 'string',
+            description: '可选：阅读草图工作流 Skill 后获得的 skillAck 令牌',
+          },
+          refineSkillAck: {
+            type: 'string',
+            description: '可选：阅读精修工作流 Skill 后获得的 skillAck 令牌',
+          },
         },
       },
       execute: async (args, exec) => {
@@ -104,7 +112,16 @@ export function createPipelineTools(pipelines: PipelinesService): ToolSpec[] {
                   : {}),
               },
             },
-            { source: 'tool' },
+            {
+              source: 'tool',
+              ...(typeof exec?.contextEpoch === 'number' ? { contextEpoch: exec.contextEpoch } : {}),
+              ...(typeof args.draftSkillAck === 'string' && args.draftSkillAck.trim()
+                ? { draftSkillAck: args.draftSkillAck.trim() }
+                : {}),
+              ...(typeof args.refineSkillAck === 'string' && args.refineSkillAck.trim()
+                ? { refineSkillAck: args.refineSkillAck.trim() }
+                : {}),
+            },
           )
           return {
             ok: true,
@@ -134,10 +151,13 @@ export function createPipelineTools(pipelines: PipelinesService): ToolSpec[] {
       },
       execute: async (args, exec) => {
         const conversationId = typeof exec?.sessionId === 'string' ? exec.sessionId.trim() : ''
+        if (!conversationId) {
+          return { ok: false, code: 'missing_session', message: '缺少会话标识，无法查询流水线' }
+        }
         const pipelineId = typeof args.pipelineId === 'string' ? args.pipelineId.trim() : ''
         try {
           const pipeline = await pipelines.getById(pipelineId)
-          if (conversationId && pipeline.conversationId !== conversationId) {
+          if (pipeline.conversationId !== conversationId) {
             return { ok: false, code: 'forbidden', message: '无权访问其他会话的流水线' }
           }
           return { ok: true, pipeline }
@@ -159,10 +179,13 @@ export function createPipelineTools(pipelines: PipelinesService): ToolSpec[] {
       },
       execute: async (args, exec) => {
         const conversationId = typeof exec?.sessionId === 'string' ? exec.sessionId.trim() : ''
+        if (!conversationId) {
+          return { ok: false, code: 'missing_session', message: '缺少会话标识，无法取消流水线' }
+        }
         const pipelineId = typeof args.pipelineId === 'string' ? args.pipelineId.trim() : ''
         try {
           const existing = await pipelines.getById(pipelineId)
-          if (conversationId && existing.conversationId !== conversationId) {
+          if (existing.conversationId !== conversationId) {
             return { ok: false, code: 'forbidden', message: '无权取消其他会话的流水线' }
           }
           const pipeline = await pipelines.cancelPipeline(pipelineId)

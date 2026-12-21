@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { CheckCircle2, Eye, GitBranch, Loader2, XCircle } from 'lucide-react'
 import type {
   AdvancePipelineInput,
@@ -19,6 +19,7 @@ interface PipelineCardProps {
   runsByPromptId: ReadonlyMap<string, GenerationRunDto>
   liveStatusByPromptId?: ReadonlyMap<string, RunStatusDto>
   busy?: boolean
+  isSnapshot?: boolean
   onAdvance: (pipelineId: string, input: AdvancePipelineInput) => Promise<void>
   onCancel: (pipelineId: string) => Promise<void>
   onOpenLightbox?: (artifact: RunArtifact, run: RunStatusDto) => void
@@ -36,7 +37,11 @@ const STATUS_LABELS: Record<PipelineRunDto['status'], string> = {
 
 function stepState(pipeline: PipelineRunDto, step: 1 | 2 | 3): 'done' | 'active' | 'pending' {
   const s = pipeline.status
-  if (step === 1) return s === 'drafting' ? 'active' : 'done'
+  if (step === 1) {
+    if (s === 'drafting') return 'active'
+    if (pipeline.candidates.length === 0 && (s === 'failed' || s === 'cancelled')) return 'pending'
+    return 'done'
+  }
   if (step === 2) {
     if (s === 'drafting') return 'pending'
     if (s === 'scoring' || s === 'awaiting_pick') return 'active'
@@ -53,6 +58,7 @@ export function PipelineCard({
   runsByPromptId,
   liveStatusByPromptId,
   busy = false,
+  isSnapshot = false,
   onAdvance,
   onCancel,
   onOpenLightbox,
@@ -71,22 +77,44 @@ export function PipelineCard({
     return scored[0] ?? pipeline.candidates[0] ?? null
   }, [pipeline.candidates, pipeline.pickedPromptId, pipeline.pickedArtifactIndex])
 
+  const userSelectedRef = useRef(false)
   const [selected, setSelected] = useState<PipelineDraftCandidateDto | null>(defaultSelected)
   const [cancelling, setCancelling] = useState(false)
+  const [cancelError, setCancelError] = useState('')
+  const [pickedImgFallback, setPickedImgFallback] = useState(false)
+
+  useEffect(() => {
+    userSelectedRef.current = false
+    setPickedImgFallback(false)
+  }, [pipeline.id])
+
+  useEffect(() => {
+    if (pipeline.status !== 'awaiting_pick') {
+      userSelectedRef.current = false
+    }
+  }, [pipeline.status])
 
   useEffect(() => {
     setSelected(prev => {
-      if (prev && pipeline.candidates.some(c => candidateKey(c) === candidateKey(prev))) {
-        return prev
+      if (userSelectedRef.current && prev) {
+        const fresh = pipeline.candidates.find(c => candidateKey(c) === candidateKey(prev))
+        if (fresh) return fresh
       }
       return defaultSelected
     })
   }, [defaultSelected, pipeline.candidates])
 
-  const isActive = pipeline.status === 'drafting'
+  const handleSelectCandidate = (cand: PipelineDraftCandidateDto): void => {
+    userSelectedRef.current = true
+    setSelected(cand)
+  }
+
+  const isActive = !isSnapshot && (
+    pipeline.status === 'drafting'
     || pipeline.status === 'scoring'
     || pipeline.status === 'awaiting_pick'
     || pipeline.status === 'refining'
+  )
 
   const refineFallback = pipeline.refinePromptId ? runsByPromptId.get(pipeline.refinePromptId) : undefined
   const refineLive: RunStatusDto | undefined = pipeline.refinePromptId
@@ -95,9 +123,12 @@ export function PipelineCard({
     : undefined
 
   const handleCancel = async (): Promise<void> => {
+    setCancelError('')
     setCancelling(true)
     try {
       await onCancel(pipeline.id)
+    } catch (err) {
+      setCancelError(err instanceof Error ? err.message : String(err))
     } finally {
       setCancelling(false)
     }
@@ -164,23 +195,23 @@ export function PipelineCard({
         })}
       </div>
 
-      {pipeline.error && (
+      {(pipeline.error || cancelError) && (
         <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-700 dark:text-amber-300">
-          {pipeline.error}
+          {cancelError || pipeline.error}
         </div>
       )}
 
       <PipelineCandidateGrid
         pipeline={pipeline}
         selectedKey={selected ? candidateKey(selected) : null}
-        selectable={pipeline.status === 'awaiting_pick'}
+        selectable={!isSnapshot && pipeline.status === 'awaiting_pick'}
         runsByPromptId={runsByPromptId}
         liveStatusByPromptId={liveStatusByPromptId}
-        onSelect={setSelected}
+        onSelect={handleSelectCandidate}
         onOpenLightbox={onOpenLightbox}
       />
 
-      {pipeline.status === 'awaiting_pick' && (
+      {!isSnapshot && pipeline.status === 'awaiting_pick' && (
         <PipelineRefineBar
           pipeline={pipeline}
           selectedCandidate={selected}
@@ -208,40 +239,56 @@ export function PipelineCard({
           </div>
           <div className="grid grid-cols-2 gap-2">
             {pipeline.pickedPath && (
-              <div className="overflow-hidden rounded-lg border border-[var(--at-border)] bg-[var(--at-surface)]">
+              <div className="group relative overflow-hidden rounded-lg border border-[var(--at-border)] bg-[var(--at-surface)]">
                 <img
-                  src={pipeline.pickedAssetId ? api.assetThumbUrl(pipeline.pickedAssetId) : api.mediaUrl(pipeline.pickedPath)}
+                  src={!pickedImgFallback && pipeline.pickedAssetId ? api.assetThumbUrl(pipeline.pickedAssetId) : api.mediaUrl(pipeline.pickedPath)}
                   alt="选中的草图"
+                  onError={() => setPickedImgFallback(true)}
                   className="aspect-square w-full object-cover"
                 />
+                {onOpenLightbox && pipeline.pickedPromptId && (
+                  <button
+                    type="button"
+                    aria-label="放大预览选中草图"
+                    title="放大预览选中草图"
+                    onClick={() => onOpenLightbox(
+                      { path: pipeline.pickedPath! },
+                      { promptId: pipeline.pickedPromptId!, state: 'done', artifacts: [{ path: pipeline.pickedPath! }] },
+                    )}
+                    className="absolute bottom-7 right-1.5 rounded-md bg-black/60 p-1 text-white opacity-0 transition-opacity hover:bg-black/80 focus-visible:opacity-100 group-hover:opacity-100"
+                  >
+                    <Eye className="h-3.5 w-3.5" />
+                  </button>
+                )}
                 <div className="px-2 py-1 text-[10px] text-[var(--at-ink-muted)]">选中草图</div>
               </div>
             )}
-            {pipeline.refineArtifacts.slice(0, 1).map(art => (
+            {pipeline.refineArtifacts.map((art, artIdx) => (
               <div
-                key={art.path}
+                key={`${art.path}-${artIdx}`}
                 className="group relative overflow-hidden rounded-lg border border-emerald-500/40 bg-[var(--at-surface)]"
               >
                 <img
                   src={api.mediaUrl(art.path)}
-                  alt="精修成品"
+                  alt={`精修成品 #${artIdx + 1}`}
                   className="aspect-square w-full object-cover"
                 />
                 {onOpenLightbox && pipeline.refinePromptId && (
                   <button
                     type="button"
+                    aria-label="放大预览精修成品"
                     title="放大预览精修成品"
                     onClick={() => onOpenLightbox(
                       art,
                       refineLive ?? { promptId: pipeline.refinePromptId!, state: 'done', artifacts: pipeline.refineArtifacts },
                     )}
-                    className="absolute bottom-7 right-1.5 rounded-md bg-black/60 p-1 text-white opacity-0 transition-opacity hover:bg-black/80 group-hover:opacity-100"
+                    className="absolute bottom-7 right-1.5 rounded-md bg-black/60 p-1 text-white opacity-0 transition-opacity hover:bg-black/80 focus-visible:opacity-100 group-hover:opacity-100"
                   >
                     <Eye className="h-3.5 w-3.5" />
                   </button>
                 )}
                 <div className="px-2 py-1 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
-                  精修成品{art.width && art.height ? ` · ${art.width}×${art.height}` : ''}
+                  精修成品{pipeline.refineArtifacts.length > 1 ? ` #${artIdx + 1}` : ''}{art.width && art.height ? ` · ${art.width}×${art.height}` : ''}
                 </div>
               </div>
             ))}

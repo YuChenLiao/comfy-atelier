@@ -13,7 +13,13 @@ import type { PromptsService } from '../prompts/prompts.service.js'
 import type { SettingsService } from '../settings/settings.service.js'
 import { stampTurnId, toMessageDto } from './agent-prompts.js'
 import type { SequencedMessage } from './context-compactor.js'
-import { START_PIPELINE_TOOL_NAME } from './pipeline-tools.js'
+import { CANCEL_PIPELINE_TOOL_NAME, START_PIPELINE_TOOL_NAME } from './pipeline-tools.js'
+
+const BLOCKED_REFINE_TOOLS = new Set<string>([
+  START_PIPELINE_TOOL_NAME,
+  CANCEL_PIPELINE_TOOL_NAME,
+  'comfyui_run_batch',
+])
 import { createSessionToolLoader, detectRequiredGroupsFromHistory, parseStoredToolGroups } from './tool-loader.js'
 import type { SessionToolGroup } from './tool-loader.js'
 import { persistConversationStatePatch, prepareTurnPromptContext } from './turn-context.js'
@@ -55,8 +61,7 @@ export async function runPipelineRefineTurn(
   deps: PipelineRefineTurnDeps,
   req: PipelineAgentRefineRequest,
 ): Promise<void> {
-  const turnId = crypto.randomUUID()
-  const abortController = new AbortController()
+  const { turnId, signal } = req
   const send = (event: AtelierSseEvent): void => {
     deps.eventBus?.publish(req.conversationId, stampTurnId(event, turnId))
   }
@@ -65,6 +70,7 @@ export async function runPipelineRefineTurn(
   let errorMsg: string | undefined
 
   try {
+    if (signal.aborted) return
     const [conv] = await deps.db
       .select()
       .from(conversations)
@@ -83,6 +89,13 @@ export async function runPipelineRefineTurn(
       existingSnapshot: conv.modeSnapshot,
       freezeSnapshot: true,
     })
+
+    if (conv.modeSnapshot === null && promptCtx.frozenModeSnapshot) {
+      await deps.db
+        .update(conversations)
+        .set({ modeSnapshot: promptCtx.frozenModeSnapshot, updatedAt: new Date() })
+        .where(eq(conversations.id, req.conversationId))
+    }
 
     const parts: MessagePart[] = []
     if (req.pickedAsset) {
@@ -157,8 +170,8 @@ export async function runPipelineRefineTurn(
       placeholderAssistantId,
       maxSteps: 6,
       toolResolver: {
-        getActiveToolDefs: () => toolSession.getActiveToolDefs().filter(t => t.name !== START_PIPELINE_TOOL_NAME),
-        resolveTool: name => (name === START_PIPELINE_TOOL_NAME ? undefined : toolSession.resolveToolForExecution(name)),
+        getActiveToolDefs: () => toolSession.getActiveToolDefs().filter(t => !BLOCKED_REFINE_TOOLS.has(t.name)),
+        resolveTool: name => (BLOCKED_REFINE_TOOLS.has(name) ? undefined : toolSession.resolveToolForExecution(name)),
         allowDeliverNotice: false,
         onStepComplete: async () => {
           const dirty = toolSession.drainDirtyGroups()
@@ -170,19 +183,27 @@ export async function runPipelineRefineTurn(
         },
       },
       emit: send,
-      signal: abortController.signal,
+      signal,
     })
 
-    send({ type: 'turn_end', conversationId: req.conversationId })
+    send({ type: 'turn_end', conversationId: req.conversationId, ...(signal.aborted ? { aborted: true } : {}) })
   } catch (err) {
-    errorMsg = err instanceof Error ? err.message : String(err)
-    send({ type: 'turn_error', message: errorMsg })
-    send({ type: 'turn_end', conversationId: req.conversationId })
+    if (signal.aborted) {
+      send({ type: 'turn_end', conversationId: req.conversationId, aborted: true })
+    } else {
+      errorMsg = err instanceof Error ? err.message : String(err)
+      send({ type: 'turn_error', message: errorMsg })
+      send({ type: 'turn_end', conversationId: req.conversationId })
+    }
   } finally {
-    req.releaseLock()
-    await req.onFinished({
-      ...(submittedPromptId ? { submittedPromptId } : {}),
-      ...(errorMsg ? { error: errorMsg } : {}),
-    })
+    try {
+      await req.onFinished({
+        ...(submittedPromptId ? { submittedPromptId } : {}),
+        ...(signal.aborted ? { aborted: true } : {}),
+        ...(errorMsg ? { error: errorMsg } : {}),
+      })
+    } finally {
+      req.releaseLock()
+    }
   }
 }

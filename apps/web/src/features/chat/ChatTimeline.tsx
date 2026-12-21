@@ -119,31 +119,31 @@ export function ChatTimeline({
     for (const msg of messages) {
       if (msg.role === 'assistant') {
         for (const part of msg.parts) {
-          if (part.type === 'tool_call') {
-            argsById.set(part.callId, part.args)
-            if (part.name === 'atelier_knowledge_search') {
-              const q = typeof part.args.query === 'string' && part.args.query.trim()
-                ? part.args.query.trim()
-                : typeof part.args.imageAssetId === 'string' && part.args.imageAssetId.trim()
-                  ? '以图检索'
-                  : ''
-              if (q) queries.set(part.callId, q)
-            }
+          if (part.type !== 'tool_call') continue
+          argsById.set(part.callId, part.args)
+          if (part.name === 'atelier_knowledge_search') {
+            const q = typeof part.args.query === 'string' && part.args.query.trim()
+              ? part.args.query.trim()
+              : (typeof part.args.imageAssetId === 'string' && part.args.imageAssetId.trim() ? '以图检索' : '')
+            if (q) queries.set(part.callId, q)
           }
         }
         continue
       }
       if (msg.role !== 'tool') continue
       for (const part of msg.parts) {
-        if (part.type === 'tool_result') {
-          if (part.promptIds) for (const pid of part.promptIds) rendered.add(pid)
-          const parsedPipe = parsePipelineToolResult(part)
-          if (parsedPipe) renderedPipes.add(parsedPipe.pipelineId)
-          const parsedBatch = parseBatchToolResult(part, argsById.get(part.callId))
-          if (parsedBatch) {
-            batches.set(part.callId, parsedBatch)
-            for (const pid of parsedBatch.consumedPromptIds) rendered.add(pid)
-          }
+        if (part.type !== 'tool_result') continue
+        if (part.promptIds) for (const pid of part.promptIds) rendered.add(pid)
+        const parsedPipe = parsePipelineToolResult(part)
+        if (parsedPipe) {
+          renderedPipes.add(parsedPipe.pipelineId)
+          for (const pid of parsedPipe.snapshot?.draftPromptIds ?? []) rendered.add(pid)
+          if (parsedPipe.snapshot?.refinePromptId) rendered.add(parsedPipe.snapshot.refinePromptId)
+        }
+        const parsedBatch = parseBatchToolResult(part, argsById.get(part.callId))
+        if (parsedBatch) {
+          batches.set(part.callId, parsedBatch)
+          for (const pid of parsedBatch.consumedPromptIds) rendered.add(pid)
         }
       }
     }
@@ -159,7 +159,7 @@ export function ChatTimeline({
   )
   const standalonePipelines = (pipelineCtx?.pipelines ?? []).filter(p => !renderedPipelineIds.has(p.id))
   const standaloneRuns = [...runsByPromptId.values()]
-    .filter(run => !renderedPromptIds.has(run.promptId))
+    .filter(run => !renderedPromptIds.has(run.promptId) && !run.toolCallId?.startsWith('pipeline:'))
     .sort((a, b) => a.submittedAt.localeCompare(b.submittedAt))
 
   if (messages.length === 0 && standaloneRuns.length === 0 && standalonePipelines.length === 0 && !isStreaming && !streamingText && !streamingReasoning) {
