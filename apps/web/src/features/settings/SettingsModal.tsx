@@ -172,10 +172,9 @@ export function SettingsModal({ settings, initialTab = 'llm', onClose, onSaved }
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm dark:bg-black/75" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm dark:bg-black/75">
       <div
         className="w-full max-w-lg rounded-2xl border border-[var(--at-border-strong)] bg-[var(--at-surface)] p-5 text-[var(--at-ink)] shadow-2xl"
-        onClick={e => e.stopPropagation()}
       >
         <div className="mb-3 flex items-center justify-between">
           <div>

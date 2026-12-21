@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CloudProfilesStateDto, RunConfigDto, ServiceStatsDto } from '@atelier/shared'
 import { api } from '../../api/client.js'
 import { RightPanelSlot, ServiceStatusPopover } from '../layout/index.js'
+import { CloudProfileModal } from './CloudProfileModal.js'
 import { ComputePanel } from './ComputePanel.js'
 
 const BASE_CAPS = {
@@ -188,5 +189,23 @@ describe('M4-D ComputePanel, ServiceStatusPopover quick-switch, RightPanelSlot &
     )
     expect(screen.getByRole('button', { name: '运行配置' })).toBeInTheDocument()
     expect(screen.getByText('运行配置内容')).toBeInTheDocument()
+  })
+
+  it('does not close CloudProfileModal when clicking backdrop, only via close button', () => {
+    const onClose = vi.fn()
+    render(
+      <CloudProfileModal
+        profile={null}
+        presetProvider="comfy-cloud"
+        onClose={onClose}
+        onSaved={() => {}}
+      />,
+    )
+    const backdrop = screen.getByRole('dialog', { name: '新建云端档案' })
+    fireEvent.click(backdrop)
+    expect(onClose).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: '关闭弹窗' }))
+    expect(onClose).toHaveBeenCalledTimes(1)
   })
 })

@@ -198,13 +198,11 @@ export function WorkflowImportModal({
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
-      onClick={onClose}
     >
       <div
         role="dialog"
         aria-label="导入工作流"
         className="flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[var(--at-border-strong)] bg-[var(--at-surface)] text-[var(--at-ink)] shadow-2xl"
-        onClick={e => e.stopPropagation()}
         onDragOver={e => e.preventDefault()}
         onDrop={e => {
           e.preventDefault()

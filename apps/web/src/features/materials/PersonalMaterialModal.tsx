@@ -127,10 +127,9 @@ export function PersonalMaterialModal({ initial, onClose, onSaved }: PersonalMat
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-xs" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-xs">
       <div
         className="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-[var(--at-border-strong)] bg-[var(--at-surface)] text-xs text-[var(--at-ink)] shadow-2xl"
-        onClick={e => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-[var(--at-border)] px-5 py-3.5">
           <h3 className="text-sm font-semibold">

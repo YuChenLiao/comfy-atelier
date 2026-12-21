@@ -166,11 +166,9 @@ export function CloudProfileModal({
       aria-modal="true"
       aria-label={isEdit ? '编辑云端档案' : '新建云端档案'}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
-      onClick={onClose}
     >
       <div
         className="flex max-h-[88vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[var(--at-border-strong)] bg-[var(--at-surface)] text-xs text-[var(--at-ink)] shadow-2xl"
-        onClick={e => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-[var(--at-border)] px-4 py-3">
           <span className="text-sm font-semibold">{isEdit ? '编辑云端档案' : '新建云端档案'}</span>
