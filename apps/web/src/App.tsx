@@ -216,6 +216,16 @@ export function App() {
               }
             : null}
           onExitModeCreator={() => void session.createConversation(false)}
+          overview={{
+            activeRuns: [...session.runsByPromptId.values()].filter(r => r.state === 'queued' || r.state === 'running').length,
+            activePipelines: session.pipelines.filter(p => p.status === 'drafting' || p.status === 'scoring' || p.status === 'awaiting_pick' || p.status === 'refining').length,
+            pendingProposals: session.memoryProposals.filter(p => p.status === 'pending').length,
+            samplingPreset: session.settings?.samplingPreset ?? 'auto',
+          }}
+          onOpenLlmSettings={() => {
+            setSettingsTab('llm')
+            setSettingsOpen(true)
+          }}
         />
 
         {session.errorBanner && (

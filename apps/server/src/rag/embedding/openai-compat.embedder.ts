@@ -1,5 +1,5 @@
 import type { EmbeddingModelState } from '@atelier/shared'
-import { normalizeBaseUrl } from '../../llm/llm-target.js'
+import { normalizeBaseUrl } from '../../llm-target.js'
 import {
   CANONICAL_EMBEDDING_DIM,
   normalizeVectorTo768,

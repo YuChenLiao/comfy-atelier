@@ -14,6 +14,7 @@ import type { AtelierDb } from '../database/database.module.js'
 import { conversations, messages } from '../database/schema.js'
 import type { ConversationModeSnapshot } from '../database/schema.js'
 import { ConversationEventBus } from '../events/conversation-event-bus.service.js'
+import { resolveSamplingForStep } from '../llm/llm-sampling.js'
 import { LlmRouterService } from '../llm/llm-router.service.js'
 import type { LlmToolDef } from '../llm/llm.types.js'
 import { MaterialsService } from '../materials/materials.service.js'
@@ -38,6 +39,7 @@ import type { SessionToolGroup } from './tool-loader.js'
 import { executeToolBatchStep } from './tool-step-runner.js'
 import type { PendingToolCall } from './tool-step-runner.js'
 import { assembleAgentTools, persistConversationStatePatch, prepareTurnPromptContext } from './turn-context.js'
+import type { ExecuteModelLoopOpts } from './turn-context.js'
 import { prepareHistoryMaterialRefs, resolveTurnInputParts } from './turn-input-resolver.js'
 import { prepareHistoryInlineImages } from './turn-media-prep.js'
 
@@ -227,6 +229,7 @@ export class AgentLoopService implements OnModuleInit {
       const completedNaturally = await this.executeModelLoop({
         conversationId,
         contextEpoch: nextContextEpoch,
+        turnKind: 'user',
         provider,
         model,
         systemPrompt: promptCtx.systemPrompt,
@@ -336,6 +339,7 @@ export class AgentLoopService implements OnModuleInit {
       await this.executeModelLoop({
         conversationId,
         contextEpoch: conv.contextEpoch,
+        turnKind: 'reactive',
         provider,
         model,
         systemPrompt: reactivePromptCtx.systemPrompt,
@@ -364,20 +368,7 @@ export class AgentLoopService implements OnModuleInit {
     }
   }
 
-  private async executeModelLoop(opts: {
-    conversationId: string
-    contextEpoch: number
-    provider: LlmProviderId
-    model: string
-    systemPrompt: string
-    rawHistory: SequencedMessage[]
-    compactBeforeSeq: number
-    placeholderAssistantId: string
-    maxSteps: number
-    toolResolver: StepToolResolver
-    emit: (event: AtelierSseEvent) => void
-    signal: AbortSignal
-  }): Promise<boolean> {
+  private async executeModelLoop(opts: ExecuteModelLoopOpts): Promise<boolean> {
     const { conversationId, provider, model, systemPrompt, maxSteps, toolResolver, emit, signal } = opts
 
     const { history: projected, compactedMessageIds } = projectHistoryForLlm(opts.rawHistory, opts.compactBeforeSeq)
@@ -401,12 +392,22 @@ export class AgentLoopService implements OnModuleInit {
       const pendingCalls: PendingToolCall[] = []
       let usage: { promptTokens?: number; completionTokens?: number; totalTokens?: number } | undefined
 
+      const { params: sampling } = resolveSamplingForStep({
+        preset: this.settings.getSamplingPresetSync?.() ?? 'auto',
+        provider,
+        model,
+        turnKind: opts.turnKind,
+        step,
+        history,
+      })
+
       for await (const chunk of this.llm.streamTurn(provider, {
         model,
         systemPrompt,
         history,
         tools: toolResolver.getActiveToolDefs(),
         signal,
+        ...(sampling ? { sampling } : {}),
         ...(resolvedMaterialImages.size > 0 ? { resolvedMaterialImages } : {}),
         inlineImageMap,
         ...(compactedMessageIds.size > 0 ? { compactedMessageIds } : {}),

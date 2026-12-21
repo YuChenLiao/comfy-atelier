@@ -1,5 +1,5 @@
 import type { PromptSkillDto, SkillInvokePart } from '@atelier/shared'
-import { buildSystemPrompt } from '../agent/agent-prompts.js'
+import { buildSystemPrompt } from './core-system-prompt.js'
 import type { ConversationModeSnapshot } from '../database/schema.js'
 import { MAX_SLASH_SKILLS_PER_TURN } from './builtin-catalog.js'
 import { formatReferencesIndex } from './skill-bundle.js'

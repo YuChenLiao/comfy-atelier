@@ -1,7 +1,7 @@
 import { BadRequestException } from '@nestjs/common'
 import type { NextFunction, Request, Response } from 'express'
 import type { NestExpressApplication } from '@nestjs/platform-express'
-import { isLoopbackHostname } from './llm/llm-target.js'
+import { isLoopbackHostname } from './llm-target.js'
 
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 

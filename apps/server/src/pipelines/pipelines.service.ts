@@ -99,7 +99,7 @@ export class PipelinesService implements OnModuleInit, OnApplicationBootstrap, O
     if (!this.destroyed) await this.reconcilePipelinesOnStartup()
   }
 
-  onModuleDestroy(): void {
+  async onModuleDestroy(): Promise<void> {
     this.destroyed = true
     this.unsubscribeRunSettled?.()
     this.unsubscribeRunSettled = null
@@ -110,6 +110,12 @@ export class PipelinesService implements OnModuleInit, OnApplicationBootstrap, O
     for (const item of this.agentRefineControllers.values()) item.controller.abort()
     this.agentRefineControllers.clear()
     this.deferredAgentRefines.clear()
+    if (this.queues.size > 0) {
+      await Promise.race([
+        Promise.allSettled([...this.queues.values()]),
+        new Promise(resolve => setTimeout(resolve, 3000)),
+      ])
+    }
   }
 
   private execDeps() {

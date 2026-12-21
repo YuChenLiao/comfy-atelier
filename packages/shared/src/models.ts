@@ -1,11 +1,21 @@
-import type { CloudProviderId } from './compute.js'
 import type { EmbeddingPublicSettings, UpdateEmbeddingSettingsRequest } from './rag.js'
+
+export type CloudProviderId = 'comfy-cloud' | 'runninghub' | 'custom-comfy'
 
 export type LlmProviderId = 'deepseek' | 'gemini'
 
 export type RunState = 'queued' | 'running' | 'done' | 'failed' | 'cancelled' | 'unknown'
 
 export type ReactiveFollowupMode = 'off' | 'done-only' | 'all'
+
+export type LlmSamplingPreset = 'auto' | 'precise' | 'balanced' | 'creative' | 'provider_default'
+
+export type LlmSamplingStage = 'orchestrate' | 'prompt_craft' | 'summarize' | 'refine' | 'reactive'
+
+export interface LlmSamplingParams {
+  temperature?: number
+  topP?: number
+}
 
 export interface ActiveTurnInfo {
   turnId: string
@@ -33,6 +43,7 @@ export interface PublicSettings {
   defaultModel: string
   reactiveFollowup: ReactiveFollowupMode
   autoCritiqueRetry?: boolean
+  samplingPreset?: LlmSamplingPreset
   providers: Record<LlmProviderId, ProviderStatus>
   database: {
     driver: 'pglite' | 'postgres'
@@ -47,6 +58,7 @@ export interface UpdateSettingsInput {
   defaultModel?: string
   reactiveFollowup?: ReactiveFollowupMode
   autoCritiqueRetry?: boolean
+  samplingPreset?: LlmSamplingPreset
   deepseekApiKey?: string
   deepseekBaseUrl?: string
   geminiApiKey?: string

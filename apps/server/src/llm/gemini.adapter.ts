@@ -3,9 +3,8 @@ import fs from 'node:fs'
 import { GoogleGenAI } from '@google/genai'
 import type { Content, Part } from '@google/genai'
 import type { MessageDto, ModelInfo } from '@atelier/shared'
-import { MAX_GEMINI_INLINE_BYTES } from '../materials/material-helpers.js'
-import { mimeFromPath } from '../workbench/image-upload.js'
-import { normalizeCustomGeminiBaseUrl } from './llm-target.js'
+import { normalizeCustomGeminiBaseUrl } from '../llm-target.js'
+import { MAX_GEMINI_INLINE_BYTES, mimeFromPath } from '../media-utils.js'
 import {
   formatAssetRefPrompt,
   formatImageRefPrompt,
@@ -213,6 +212,8 @@ export class GeminiAdapter implements LlmAdapter {
     const config: Record<string, unknown> = {
       systemInstruction: input.systemPrompt,
       abortSignal: input.signal,
+      ...(input.sampling?.temperature !== undefined ? { temperature: input.sampling.temperature } : {}),
+      ...(input.sampling?.topP !== undefined ? { topP: input.sampling.topP } : {}),
     }
     if (input.tools.length > 0) {
       config.tools = [

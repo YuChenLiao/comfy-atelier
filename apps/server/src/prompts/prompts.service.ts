@@ -20,7 +20,7 @@ import type {
   SkillKind,
   UpdateSkillInput,
 } from '@atelier/shared'
-import { buildSystemPrompt } from '../agent/agent-prompts.js'
+import { buildSystemPrompt } from './core-system-prompt.js'
 import { DRIZZLE } from '../database/database.module.js'
 import type { AtelierDb } from '../database/database.module.js'
 import { appSettings, promptSkills } from '../database/schema.js'

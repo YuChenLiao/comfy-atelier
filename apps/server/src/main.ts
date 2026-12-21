@@ -21,6 +21,17 @@ async function bootstrap(): Promise<void> {
   applyHttpSecurity(app)
   app.enableShutdownHooks()
 
+  const armShutdownWatchdog = (sig: NodeJS.Signals): void => {
+    logger.log(`收到 ${sig} 信号，开始执行有序关机排空（最长等待 12s）…`)
+    const timer = setTimeout(() => {
+      logger.error(`关机排空超过 12s 未完成，强制退出进程`)
+      process.exit(1)
+    }, 12_000)
+    timer.unref?.()
+  }
+  process.once('SIGINT', () => armShutdownWatchdog('SIGINT'))
+  process.once('SIGTERM', () => armShutdownWatchdog('SIGTERM'))
+
   const port = Number.parseInt(process.env.PORT ?? '3300', 10) || 3300
   await app.listen(port, '127.0.0.1')
   logger.log(`Comfy Atelier Server listening on http://127.0.0.1:${port}`)

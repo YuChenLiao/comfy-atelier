@@ -2,6 +2,7 @@ import type {
   AssetRefPart,
   ImageRefPart,
   LlmProviderId,
+  LlmSamplingParams,
   MaterialRefPart,
   MessageDto,
   ModelInfo,
@@ -53,6 +54,8 @@ export interface LlmTurnInput {
   inlineImageMap?: ReadonlyMap<string, { mimeType: string; data: string }>
   /** Message IDs at or below the compaction watermark whose inline base64 images must be omitted. */
   compactedMessageIds?: ReadonlySet<string>
+  /** Optional per-step sampling overrides (omitted for reasoning-only models or provider_default). */
+  sampling?: LlmSamplingParams
 }
 
 export function formatNoticeText(text: string, opts?: { remainingRetries?: number }): string {

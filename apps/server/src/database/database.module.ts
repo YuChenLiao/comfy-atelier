@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Global, Inject, Logger, Module } from '@nestjs/common'
-import type { OnModuleDestroy } from '@nestjs/common'
+import type { OnApplicationShutdown } from '@nestjs/common'
 import { PGlite } from '@electric-sql/pglite'
 import { pg_trgm } from '@electric-sql/pglite/contrib/pg_trgm'
 import { vector } from '@electric-sql/pglite-pgvector'
@@ -225,6 +225,32 @@ CREATE TABLE IF NOT EXISTS memory_proposals (
 );
 CREATE INDEX IF NOT EXISTS idx_memory_proposals_conversation_created
   ON memory_proposals (conversation_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS background_jobs (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  kind text NOT NULL,
+  dedupe_key text,
+  status text NOT NULL DEFAULT 'queued',
+  payload jsonb NOT NULL DEFAULT '{}'::jsonb,
+  priority integer NOT NULL DEFAULT 0,
+  attempts integer NOT NULL DEFAULT 0,
+  max_attempts integer NOT NULL DEFAULT 3,
+  run_after timestamptz NOT NULL DEFAULT now(),
+  locked_by text,
+  locked_at timestamptz,
+  lease_expires_at timestamptz,
+  last_error text,
+  result jsonb,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  finished_at timestamptz
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_bg_jobs_queued_dedupe
+  ON background_jobs (dedupe_key) WHERE dedupe_key IS NOT NULL AND status = 'queued';
+CREATE INDEX IF NOT EXISTS idx_bg_jobs_claim
+  ON background_jobs (status, run_after ASC, priority DESC, created_at ASC);
+CREATE INDEX IF NOT EXISTS idx_bg_jobs_lease
+  ON background_jobs (status, lease_expires_at) WHERE status = 'running';
 `
 
 export async function ensureRagExtensionDdl(
@@ -353,10 +379,10 @@ const DB_BUNDLE = Symbol('DB_BUNDLE')
   ],
   exports: [DRIZZLE, DB_META],
 })
-export class DatabaseModule implements OnModuleDestroy {
+export class DatabaseModule implements OnApplicationShutdown {
   constructor(@Inject(DB_META) private readonly meta: DatabaseMeta) {}
 
-  async onModuleDestroy(): Promise<void> {
+  async onApplicationShutdown(): Promise<void> {
     await this.meta.close()
   }
 }

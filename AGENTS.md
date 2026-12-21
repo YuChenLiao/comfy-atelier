@@ -17,6 +17,9 @@ Comfy Atelier 是基于 `agent-comfyui-workbench-core` 构建的对话式多模�
 - M4-C 局部重绘蒙版画布计划：[doc/m4-c-region-edit-mask-plan.md](doc/m4-c-region-edit-mask-plan.md)
 - M4-D 运行配置与云端热切计划：[doc/m4-d-compute-and-run-config-plan.md](doc/m4-d-compute-and-run-config-plan.md)
 - M4-E 四层提示词与创作模式计划：[doc/m4-e-prompts-and-modes-plan.md](doc/m4-e-prompts-and-modes-plan.md)
+- M5-A 多工作流接力流水线计划：[doc/m5-a-pipeline-orchestration-plan.md](doc/m5-a-pipeline-orchestration-plan.md)
+- M5-B 个人画师记忆自进化闭环计划：[doc/m5-b-memory-evolution-plan.md](doc/m5-b-memory-evolution-plan.md)
+- M5-C 采样编排、任务队列、DAG 门禁与优雅退出计划：[doc/m5-c-sampling-jobs-shutdown-plan.md](doc/m5-c-sampling-jobs-shutdown-plan.md)
 - 调度与状态流转图：[doc/diagrams/README.md](doc/diagrams/README.md)
 
 ---

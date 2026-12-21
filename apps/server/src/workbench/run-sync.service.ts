@@ -7,6 +7,7 @@ import { DRIZZLE } from '../database/database.module.js'
 import type { AtelierDb } from '../database/database.module.js'
 import { generationRuns } from '../database/schema.js'
 import { ConversationEventBus } from '../events/conversation-event-bus.service.js'
+import { BackgroundJobsService } from '../jobs/background-jobs.service.js'
 import {
   CANCELLED_BY_USER_ERROR,
   executeCancelRun,
@@ -15,7 +16,14 @@ import {
   executeRerunFromRun,
 } from './run-actions.js'
 import type { MemRunLike, RunActionDeps } from './run-actions.js'
-import { canApplyRunState, normalizeRunArtifacts, TERMINAL_RUN_STATES } from './run-state.js'
+import {
+  artifactsEqual,
+  canApplyRunState,
+  errorEqual,
+  normalizeRunArtifacts,
+  setBounded,
+  TERMINAL_RUN_STATES,
+} from './run-state.js'
 import { WorkbenchService } from './workbench.service.js'
 
 export { CANCELLED_BY_USER_ERROR }
@@ -31,38 +39,6 @@ export const UNCONFIRMED_AFTER_RESTART_ERROR = {
   code: 'unconfirmed_after_restart',
   message: '服务重启后尚未确认任务状态，请重新核对',
 } as const
-
-function artifactsEqual(a: readonly RunArtifact[] | null | undefined, b: readonly RunArtifact[]): boolean {
-  const left = a ?? []
-  if (left.length !== b.length) return false
-  for (let i = 0; i < left.length; i += 1) {
-    const la = left[i]!
-    const lb = b[i]!
-    if (la.path !== lb.path || la.bytes !== lb.bytes || la.width !== lb.width || la.height !== lb.height) {
-      return false
-    }
-  }
-  return true
-}
-
-function errorEqual(
-  a: { code?: string; message?: string; kind?: string } | null | undefined,
-  b: { code?: string; message?: string; kind?: string } | null | undefined,
-): boolean {
-  if (!a && !b) return true
-  if (!a || !b) return false
-  return a.code === b.code && a.message === b.message && a.kind === b.kind
-}
-
-function setBounded<K, V>(map: Map<K, V>, key: K, value: V, maxSize: number): void {
-  if (map.has(key)) map.delete(key)
-  map.set(key, value)
-  while (map.size > maxSize) {
-    const oldest = map.keys().next().value as K | undefined
-    if (oldest === undefined) break
-    map.delete(oldest)
-  }
-}
 
 @Injectable()
 export class RunSyncService implements OnModuleInit, OnApplicationBootstrap, OnModuleDestroy {
@@ -83,6 +59,7 @@ export class RunSyncService implements OnModuleInit, OnApplicationBootstrap, OnM
     @Inject(DRIZZLE) private readonly db: AtelierDb,
     @Inject(WorkbenchService) private readonly workbench: WorkbenchService,
     @Optional() @Inject(ConversationEventBus) private readonly eventBus?: ConversationEventBus,
+    @Optional() @Inject(BackgroundJobsService) private readonly jobs?: BackgroundJobsService,
   ) {
     this.startupReconciledPromise = new Promise(resolve => {
       this.resolveStartupReconciled = resolve
@@ -140,6 +117,18 @@ export class RunSyncService implements OnModuleInit, OnApplicationBootstrap, OnM
       })
     }, intervalMs)
     this.timer.unref?.()
+    if (this.jobs) {
+      this.jobs.registerHandler('run_reconcile', async ({ job }) => {
+        const promptId = typeof job.payload.promptId === 'string' ? job.payload.promptId.trim() : ''
+        if (!promptId) return { skipped: true }
+        const status = await this.recheckRun(promptId)
+        if (!status) return { missing: true }
+        if (status.state === 'unknown') {
+          throw new Error(`任务 ${promptId} 状态仍未确认，等待下次退避核对`)
+        }
+        return { promptId, state: status.state }
+      })
+    }
   }
 
   async onApplicationBootstrap(): Promise<void> {
@@ -151,7 +140,7 @@ export class RunSyncService implements OnModuleInit, OnApplicationBootstrap, OnM
     }
   }
 
-  onModuleDestroy(): void {
+  async onModuleDestroy(): Promise<void> {
     if (this.unsubscribe !== undefined) {
       this.unsubscribe()
       this.unsubscribe = undefined
@@ -164,6 +153,12 @@ export class RunSyncService implements OnModuleInit, OnApplicationBootstrap, OnM
       clearTimeout(handle)
     }
     this.throttleTimers.clear()
+    if (this.pendingByPromptId.size > 0) {
+      await Promise.race([
+        Promise.allSettled([...this.pendingByPromptId.values()]),
+        new Promise(resolve => setTimeout(resolve, 3000)),
+      ])
+    }
   }
 
   registerCallConversation(callId: string, conversationId: string): void {
@@ -414,6 +409,16 @@ export class RunSyncService implements OnModuleInit, OnApplicationBootstrap, OnM
             .where(eq(generationRuns.promptId, row.promptId))
             .returning()
           if (updated) this.notifyRunSettled(updated)
+        }
+        const recent = Date.now() - row.submittedAt.getTime() <= 24 * 60 * 60 * 1000
+        if (this.jobs && (needsUpdate || (errorEqual(row.error, UNCONFIRMED_AFTER_RESTART_ERROR) && recent))) {
+          void this.jobs.enqueue({
+            kind: 'run_reconcile',
+            dedupeKey: `run_reconcile:${row.promptId}`,
+            payload: { promptId: row.promptId },
+            delayMs: 5000,
+            maxAttempts: 3,
+          }).catch(() => {})
         }
         continue
       }

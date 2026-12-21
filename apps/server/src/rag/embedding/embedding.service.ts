@@ -1,5 +1,5 @@
 import { Inject, Injectable, Logger } from '@nestjs/common'
-import type { OnModuleDestroy } from '@nestjs/common'
+import type { BeforeApplicationShutdown } from '@nestjs/common'
 import type { EmbeddingModelState, EmbeddingProviderKind } from '@atelier/shared'
 import { SettingsService } from '../../settings/settings.service.js'
 import type { ResolvedEmbeddingSettings } from '../../settings/settings.service.js'
@@ -32,7 +32,7 @@ function configFingerprint(cfg: ResolvedEmbeddingSettings): string {
 }
 
 @Injectable()
-export class EmbeddingService implements OnModuleDestroy {
+export class EmbeddingService implements BeforeApplicationShutdown {
   private readonly logger = new Logger(EmbeddingService.name)
   private cachedFingerprint = ''
   private cachedProvider: EmbeddingProvider | null = null
@@ -79,7 +79,7 @@ export class EmbeddingService implements OnModuleDestroy {
     this.lastDegradedReason = undefined
   }
 
-  async onModuleDestroy(): Promise<void> {
+  async beforeApplicationShutdown(): Promise<void> {
     if (this.cachedProvider?.dispose) {
       await this.cachedProvider.dispose().catch(() => {})
     }

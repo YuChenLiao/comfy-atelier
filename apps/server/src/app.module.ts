@@ -4,6 +4,7 @@ import { AssetsModule } from './assets/assets.module.js'
 import { ChatModule } from './chat/chat.module.js'
 import { DatabaseModule } from './database/database.module.js'
 import { EventsModule } from './events/events.module.js'
+import { JobsModule } from './jobs/jobs.module.js'
 import { LlmModule } from './llm/llm.module.js'
 import { MaterialsModule } from './materials/materials.module.js'
 import { MemoryModule } from './memory/memory.module.js'
@@ -19,6 +20,7 @@ import { WorkflowsModule } from './workflows/workflows.module.js'
   imports: [
     DatabaseModule,
     EventsModule,
+    JobsModule,
     SettingsModule,
     WorkbenchModule,
     WorkflowsModule,

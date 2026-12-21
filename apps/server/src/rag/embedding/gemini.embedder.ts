@@ -1,6 +1,6 @@
 import { GoogleGenAI } from '@google/genai'
 import type { EmbeddingModelState } from '@atelier/shared'
-import { normalizeCustomGeminiBaseUrl } from '../../llm/llm-target.js'
+import { normalizeCustomGeminiBaseUrl } from '../../llm-target.js'
 import {
   CANONICAL_EMBEDDING_DIM,
   normalizeVectorTo768,

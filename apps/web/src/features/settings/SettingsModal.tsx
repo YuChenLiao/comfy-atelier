@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Check } from 'lucide-react'
-import type { LlmProviderId, ModelInfo, PublicSettings, ReactiveFollowupMode } from '@atelier/shared'
+import type { LlmProviderId, LlmSamplingPreset, ModelInfo, PublicSettings, ReactiveFollowupMode } from '@atelier/shared'
 import { api } from '../../api/client.js'
 import { Banner, Modal, ModalHeader } from '../../components/index.js'
 import { CreativeModesTab, PromptsAndSkillsTab } from '../prompts/index.js'
@@ -50,6 +50,7 @@ export function SettingsModal({
   const [defaultModel, setDefaultModel] = useState(settings.defaultModel)
   const [reactiveFollowup, setReactiveFollowup] = useState<ReactiveFollowupMode>(settings.reactiveFollowup)
   const [autoCritiqueRetry, setAutoCritiqueRetry] = useState<boolean>(Boolean(settings.autoCritiqueRetry))
+  const [samplingPreset, setSamplingPreset] = useState<LlmSamplingPreset>(settings.samplingPreset ?? 'auto')
   const [embeddingDraft, setEmbeddingDraft] = useState<EmbeddingDraft>(() => createEmbeddingDraft(settings.embedding))
   const [embeddingDirty, setEmbeddingDirty] = useState(false)
 
@@ -163,6 +164,7 @@ export function SettingsModal({
         defaultModel: defaultModel.trim() || (provider === 'gemini' ? 'gemini-carbon' : 'deepseek-chat'),
         reactiveFollowup,
         autoCritiqueRetry: reactiveFollowup === 'off' ? false : autoCritiqueRetry,
+        samplingPreset,
         ...(urls.deepseek.trim() ? { deepseekBaseUrl: urls.deepseek.trim() } : {}),
         ...(keys.deepseek.trim() ? { deepseekApiKey: keys.deepseek.trim() } : {}),
         ...(urls.gemini.trim() ? { geminiBaseUrl: urls.gemini.trim() } : {}),
@@ -215,6 +217,7 @@ export function SettingsModal({
             defaultModel={defaultModel}
             reactiveFollowup={reactiveFollowup}
             autoCritiqueRetry={autoCritiqueRetry}
+            samplingPreset={samplingPreset}
             fetchedModels={fetchedModels}
             fetching={fetching}
             fetchHint={fetchHint}
@@ -229,6 +232,7 @@ export function SettingsModal({
             onChangeModel={setDefaultModel}
             onChangeReactiveFollowup={setReactiveFollowup}
             onChangeAutoCritiqueRetry={setAutoCritiqueRetry}
+            onChangeSamplingPreset={setSamplingPreset}
             onApplyPreset={preset => {
               setProvider(preset.provider)
               setUrls(prev => ({ ...prev, [preset.provider]: preset.baseUrl }))

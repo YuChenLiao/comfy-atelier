@@ -178,13 +178,22 @@ function normalizeOpenAiBaseUrl(raw?: string): string {
 export class DeepSeekAdapter implements LlmAdapter {
   readonly id = 'deepseek' as const
   private readonly visionUnsupportedCache = new Set<string>()
+  private readonly samplingUnsupportedCache = new Set<string>()
+
+  private markBoundedCache(cache: Set<string>, key: string): void {
+    if (cache.size >= 100) {
+      const oldest = cache.keys().next().value
+      if (oldest !== undefined) cache.delete(oldest)
+    }
+    cache.add(key)
+  }
 
   private markVisionUnsupported(key: string): void {
-    if (this.visionUnsupportedCache.size >= 100) {
-      const oldest = this.visionUnsupportedCache.keys().next().value
-      if (oldest !== undefined) this.visionUnsupportedCache.delete(oldest)
-    }
-    this.visionUnsupportedCache.add(key)
+    this.markBoundedCache(this.visionUnsupportedCache, key)
+  }
+
+  private markSamplingUnsupported(key: string): void {
+    this.markBoundedCache(this.samplingUnsupportedCache, key)
   }
 
   async discoverModels(apiKey: string, baseUrl?: string): Promise<{ ok: boolean; models: ModelInfo[]; error?: string }> {
@@ -245,8 +254,12 @@ export class DeepSeekAdapter implements LlmAdapter {
     const modelId = input.model || 'deepseek-chat'
     const cacheKey = `${baseUrl}|${modelId}`
     const allowMultimodal = !this.visionUnsupportedCache.has(cacheKey)
+    const allowSampling = Boolean(input.sampling) && !this.samplingUnsupportedCache.has(cacheKey)
 
-    const buildBody = (withImages: boolean): { body: Record<string, unknown>; hasImageParts: boolean } => {
+    const buildBody = (
+      withImages: boolean,
+      withSampling: boolean,
+    ): { body: Record<string, unknown>; hasImageParts: boolean; hasSampling: boolean } => {
       const msgs = withImages
         ? buildDeepSeekMessages(input.systemPrompt, input.history, {
             resolvedMaterialImages: input.resolvedMaterialImages,
@@ -255,13 +268,21 @@ export class DeepSeekAdapter implements LlmAdapter {
           })
         : buildDeepSeekMessages(input.systemPrompt, input.history)
       const hasImageParts = msgs.some(m => Array.isArray(m.content) && m.content.some(p => p.type === 'image_url'))
+      const samplingFields: Record<string, unknown> = {}
+      if (withSampling && input.sampling) {
+        if (input.sampling.temperature !== undefined) samplingFields.temperature = input.sampling.temperature
+        if (input.sampling.topP !== undefined) samplingFields.top_p = input.sampling.topP
+      }
+      const hasSampling = Object.keys(samplingFields).length > 0
       return {
         hasImageParts,
+        hasSampling,
         body: {
           model: modelId,
           stream: true,
           stream_options: { include_usage: true },
           messages: msgs,
+          ...samplingFields,
           ...(input.tools.length > 0
             ? {
                 tools: input.tools.map(t => ({
@@ -289,20 +310,40 @@ export class DeepSeekAdapter implements LlmAdapter {
         signal: input.signal,
       })
 
-    const initial = buildBody(allowMultimodal)
-    let res = await doFetch(initial.body)
+    let useImages = allowMultimodal
+    let useSampling = allowSampling
+    let attempt = buildBody(useImages, useSampling)
+    let res = await doFetch(attempt.body)
+    let lastErrText = ''
 
-    if (!res.ok && initial.hasImageParts && (res.status === 400 || res.status === 422) && !input.signal.aborted) {
-      await res.text().catch(() => '')
-      const fallback = buildBody(false)
-      res = await doFetch(fallback.body)
-      if (res.ok) {
-        this.markVisionUnsupported(cacheKey)
+    for (let retry = 0; retry < 2 && !res.ok && (res.status === 400 || res.status === 422) && !input.signal.aborted; retry += 1) {
+      lastErrText = await res.text().catch(() => '')
+      const isSamplingErr = attempt.hasSampling && /(temperature|top_p|top-p)/i.test(lastErrText)
+      if (isSamplingErr) {
+        useSampling = false
+        attempt = buildBody(useImages, false)
+        res = await doFetch(attempt.body)
+        if (res.ok) {
+          this.markSamplingUnsupported(cacheKey)
+          break
+        }
+        continue
       }
+      if (attempt.hasImageParts) {
+        useImages = false
+        attempt = buildBody(false, useSampling)
+        res = await doFetch(attempt.body)
+        if (res.ok) {
+          this.markVisionUnsupported(cacheKey)
+          break
+        }
+        continue
+      }
+      break
     }
 
     if (!res.ok || !res.body) {
-      const errText = await res.text().catch(() => '')
+      const errText = lastErrText || (await res.text().catch(() => ''))
       throw new Error(`DeepSeek API 请求失败 (HTTP ${res.status}): ${errText.slice(0, 400)}`)
     }
 

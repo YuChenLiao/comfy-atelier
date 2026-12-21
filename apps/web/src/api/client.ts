@@ -31,6 +31,7 @@ import type {
 
 import { computeApi } from './compute.js'
 import { ApiError, requestJson } from './http.js'
+import { jobsApi } from './jobs.js'
 import { memoryApi } from './memory.js'
 import { pipelinesApi } from './pipelines.js'
 import { promptsApi } from './prompts.js'
@@ -279,6 +280,7 @@ export const api = {
     return `/api/materials/image?${qs.toString()}`
   },
   ...computeApi,
+  ...jobsApi,
   ...memoryApi,
   ...pipelinesApi,
   ...promptsApi,

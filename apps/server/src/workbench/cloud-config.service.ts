@@ -29,7 +29,7 @@ import type {
   RunConfigDto,
   RunConfigUpdateInput,
 } from '@atelier/shared'
-import { assertCredentialUrlBinding, normalizeBaseUrl } from '../llm/llm-target.js'
+import { assertCredentialUrlBinding, normalizeBaseUrl } from '../llm-target.js'
 import { SettingsService } from '../settings/settings.service.js'
 import { readRunToggles, writeCloudProfilesAtomic, writeRunToggles } from './run-toggles.js'
 import { WorkbenchService } from './workbench.service.js'

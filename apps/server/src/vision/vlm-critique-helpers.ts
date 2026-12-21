@@ -7,7 +7,7 @@ import type {
   VlmCritiqueReport,
   VlmCritiqueTweak,
 } from '@atelier/shared'
-import { normalizeCustomGeminiBaseUrl } from '../llm/llm-target.js'
+import { normalizeCustomGeminiBaseUrl } from '../llm-target.js'
 import { detectImageType } from '../workbench/image-upload.js'
 
 export { normalizeCustomGeminiBaseUrl as normalizeGeminiBaseUrl }

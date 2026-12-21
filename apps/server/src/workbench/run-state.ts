@@ -132,3 +132,35 @@ export function extractSubmittedRuns(
 
   return out
 }
+
+export function artifactsEqual(a: readonly RunArtifact[] | null | undefined, b: readonly RunArtifact[]): boolean {
+  const left = a ?? []
+  if (left.length !== b.length) return false
+  for (let i = 0; i < left.length; i += 1) {
+    const la = left[i]!
+    const lb = b[i]!
+    if (la.path !== lb.path || la.bytes !== lb.bytes || la.width !== lb.width || la.height !== lb.height) {
+      return false
+    }
+  }
+  return true
+}
+
+export function errorEqual(
+  a: { code?: string; message?: string; kind?: string } | null | undefined,
+  b: { code?: string; message?: string; kind?: string } | null | undefined,
+): boolean {
+  if (!a && !b) return true
+  if (!a || !b) return false
+  return a.code === b.code && a.message === b.message && a.kind === b.kind
+}
+
+export function setBounded<K, V>(map: Map<K, V>, key: K, value: V, maxSize: number): void {
+  if (map.has(key)) map.delete(key)
+  map.set(key, value)
+  while (map.size > maxSize) {
+    const oldest = map.keys().next().value as K | undefined
+    if (oldest === undefined) break
+    map.delete(oldest)
+  }
+}

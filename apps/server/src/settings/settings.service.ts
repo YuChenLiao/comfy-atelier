@@ -5,6 +5,7 @@ import type {
   EmbeddingProviderKind,
   EmbeddingPublicSettings,
   LlmProviderId,
+  LlmSamplingPreset,
   ProviderStatus,
   PublicSettings,
   ReactiveFollowupMode,
@@ -14,7 +15,7 @@ import type {
 import { DB_META, DRIZZLE } from '../database/database.module.js'
 import type { AtelierDb, DatabaseMeta } from '../database/database.module.js'
 import { appSettings } from '../database/schema.js'
-import { assertCredentialUrlBinding, normalizeBaseUrl, resolvePairedCredential } from '../llm/llm-target.js'
+import { assertCredentialUrlBinding, normalizeBaseUrl, resolvePairedCredential } from '../llm-target.js'
 
 export interface ResolvedEmbeddingSettings {
   provider: EmbeddingProviderKind
@@ -32,6 +33,7 @@ export interface ResolvedRuntimeSettings {
   defaultModel: string
   reactiveFollowup: ReactiveFollowupMode
   autoCritiqueRetry: boolean
+  samplingPreset: LlmSamplingPreset
   deepseekApiKey: string
   deepseekBaseUrl: string
   geminiApiKey: string
@@ -70,6 +72,12 @@ function parseReactiveFollowup(raw: unknown): ReactiveFollowupMode {
   return 'done-only'
 }
 
+const SAMPLING_PRESETS = new Set<LlmSamplingPreset>(['auto', 'precise', 'balanced', 'creative', 'provider_default'])
+
+function parseSamplingPreset(raw: unknown): LlmSamplingPreset {
+  return SAMPLING_PRESETS.has(raw as LlmSamplingPreset) ? (raw as LlmSamplingPreset) : 'auto'
+}
+
 function maskKey(key: string): string {
   const trimmed = key.trim()
   if (trimmed === '') return ''
@@ -81,6 +89,9 @@ function maskKey(key: string): string {
 export class SettingsService implements OnModuleInit {
   private cachedReactiveFollowup: ReactiveFollowupMode = parseReactiveFollowup(
     process.env.REACTIVE_FOLLOWUP?.trim(),
+  )
+  private cachedSamplingPreset: LlmSamplingPreset = parseSamplingPreset(
+    process.env.ATELIER_SAMPLING_PRESET?.trim(),
   )
 
   constructor(
@@ -94,6 +105,10 @@ export class SettingsService implements OnModuleInit {
 
   getReactiveFollowupSync(): ReactiveFollowupMode {
     return this.cachedReactiveFollowup
+  }
+
+  getSamplingPresetSync(): LlmSamplingPreset {
+    return this.cachedSamplingPreset
   }
 
   private async readDbMap(): Promise<Map<string, unknown>> {
@@ -152,6 +167,11 @@ export class SettingsService implements OnModuleInit {
       ? dbAutoRetry
       : process.env.AUTO_CRITIQUE_RETRY?.trim() === '1'
 
+    const samplingPreset = parseSamplingPreset(
+      str('samplingPreset') || process.env.ATELIER_SAMPLING_PRESET?.trim() || 'auto',
+    )
+    this.cachedSamplingPreset = samplingPreset
+
     const defaultModel = str('defaultModel')
       || process.env.DEFAULT_MODEL?.trim()
       || (defaultProvider === 'gemini' ? 'gemini-2.5-flash' : 'deepseek-chat')
@@ -161,6 +181,7 @@ export class SettingsService implements OnModuleInit {
       defaultModel,
       reactiveFollowup,
       autoCritiqueRetry,
+      samplingPreset,
       deepseekApiKey,
       deepseekBaseUrl,
       geminiApiKey,
@@ -251,6 +272,7 @@ export class SettingsService implements OnModuleInit {
       defaultModel: resolved.defaultModel,
       reactiveFollowup: resolved.reactiveFollowup,
       autoCritiqueRetry: resolved.autoCritiqueRetry,
+      samplingPreset: resolved.samplingPreset,
       providers: {
         deepseek: dsStatus,
         gemini: gmStatus,
@@ -333,6 +355,10 @@ export class SettingsService implements OnModuleInit {
     }
     if (typeof input.autoCritiqueRetry === 'boolean') {
       await this.upsert('autoCritiqueRetry', input.autoCritiqueRetry)
+    }
+    if (input.samplingPreset && SAMPLING_PRESETS.has(input.samplingPreset)) {
+      await this.upsert('samplingPreset', input.samplingPreset)
+      this.cachedSamplingPreset = input.samplingPreset
     }
     // 空字符串表示保留旧值，只有显式传入非空字符串才更新密钥
     if (typeof input.deepseekApiKey === 'string' && input.deepseekApiKey.trim() !== '') {

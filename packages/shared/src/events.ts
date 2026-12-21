@@ -1,3 +1,4 @@
+import type { BackgroundJobDto } from './jobs.js'
 import type { MemoryProposalDto } from './memory.js'
 import type { MessageDto } from './messages.js'
 import type { ActiveTurnInfo, AssetItemDto, GenerationRunDto, RunProgress, RunStatusDto } from './models.js'
@@ -23,6 +24,7 @@ export type AtelierSseEvent =
   | { type: 'asset_created'; conversationId: string | null; asset: AssetItemDto }
   | { type: 'pipeline_updated'; conversationId: string; pipeline: PipelineRunDto }
   | { type: 'memory_proposal_updated'; conversationId: string; proposal: MemoryProposalDto }
+  | { type: 'job_updated'; job: BackgroundJobDto }
   | { type: 'followup_queued'; conversationId: string; pendingCount: number }
   | { type: 'message_committed'; turnId?: string; message: MessageDto }
   | { type: 'conversation_updated'; conversationId: string; title?: string }

@@ -10,13 +10,15 @@ import {
 } from 'agent-comfyui-workbench-core/materials'
 import type { MaterialCollection, MaterialEntry, MaterialRole } from 'agent-comfyui-workbench-core/materials'
 import type { materialCollections, materialEntries } from '../database/schema.js'
+import { MAX_GEMINI_INLINE_BYTES } from '../media-utils.js'
 import { isWithinRoot, resolveRealPathWithinRoot, writeFileAtomic } from '../workbench/fs-utils.js'
+
+export { MAX_GEMINI_INLINE_BYTES }
 
 export const SAFE_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/
 export const SAFE_SLOT_RE = /^[a-zA-Z0-9_-]{1,40}$/
 export const MIN_IMAGE_BYTES = 32
 export const MAX_IMAGE_BYTES = 16 * 1024 * 1024
-export const MAX_GEMINI_INLINE_BYTES = 4 * 1024 * 1024
 
 const MAX_MATERIALIZED_FILES = 200
 const MAX_MATERIALIZED_BYTES = 500 * 1024 * 1024

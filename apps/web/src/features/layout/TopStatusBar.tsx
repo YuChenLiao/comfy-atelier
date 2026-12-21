@@ -1,9 +1,11 @@
-import { useCallback, useRef, useState } from 'react'
-import { ChevronDown, Cloud, Cpu, Moon, PanelRightClose, PanelRightOpen, Sun } from 'lucide-react'
-import type { DoctorActionKind, WorkbenchStatusDto } from '@atelier/shared'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Activity, ChevronDown, Cloud, Cpu, Moon, PanelRightClose, PanelRightOpen, Sun } from 'lucide-react'
+import type { BackgroundJobsCountsDto, DoctorActionKind, WorkbenchStatusDto } from '@atelier/shared'
 import { api } from '../../api/client.js'
 import { useClickOutsideOrEscape } from '../../components/index.js'
 import { ModeHeaderBadge } from '../prompts/index.js'
+import { ActivityOverviewPopover } from './ActivityOverviewPopover.js'
+import type { SessionOverviewMetrics } from './ActivityOverviewPopover.js'
 import { DoctorModal } from './DoctorModal.js'
 import type { DoctorModalState } from './DoctorModal.js'
 import { ServiceStatusPopover } from './ServiceStatusPopover.js'
@@ -26,6 +28,8 @@ interface TopStatusBarProps {
     description?: string
   } | null
   onExitModeCreator?: () => void
+  overview?: SessionOverviewMetrics
+  onOpenLlmSettings?: () => void
 }
 
 export function TopStatusBar({
@@ -40,13 +44,29 @@ export function TopStatusBar({
   onComputeChanged,
   activeModeBadge,
   onExitModeCreator,
+  overview,
+  onOpenLlmSettings,
 }: TopStatusBarProps) {
   const [popoverOpen, setPopoverOpen] = useState(false)
+  const [overviewOpen, setOverviewOpen] = useState(false)
+  const [jobCounts, setJobCounts] = useState<BackgroundJobsCountsDto | null>(null)
   const [doctor, setDoctor] = useState<DoctorModalState | null>(null)
   const pillRef = useRef<HTMLDivElement>(null)
+  const overviewRef = useRef<HTMLDivElement>(null)
 
   const closePopover = useCallback(() => setPopoverOpen(false), [])
+  const closeOverview = useCallback(() => setOverviewOpen(false), [])
   useClickOutsideOrEscape(pillRef, popoverOpen, closePopover)
+  useClickOutsideOrEscape(overviewRef, overviewOpen, closeOverview)
+
+  useEffect(() => {
+    if (typeof api.listJobs !== 'function') return
+    let cancelled = false
+    void api.listJobs(1).then(res => {
+      if (!cancelled) setJobCounts(res.counts)
+    }).catch(() => {})
+    return () => { cancelled = true }
+  }, [])
 
   const runDoctor = async (): Promise<void> => {
     setPopoverOpen(false)
@@ -149,6 +169,57 @@ export function TopStatusBar({
         </div>
 
         <div className="flex items-center gap-1.5">
+          {overview && (
+            <div ref={overviewRef} className="relative">
+              {(() => {
+                const activeCount = overview.activeRuns
+                  + overview.activePipelines
+                  + overview.pendingProposals
+                  + (jobCounts ? jobCounts.running + jobCounts.queued : 0)
+                const failedJobs = jobCounts?.failed ?? 0
+                return (
+                  <button
+                    type="button"
+                    aria-expanded={overviewOpen}
+                    onClick={() => setOverviewOpen(v => !v)}
+                    title="查看当前会话与后台任务概览"
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs transition ${
+                      overviewOpen
+                        ? 'border-[var(--at-accent-border)] bg-[var(--at-accent-soft)] text-[var(--at-accent)]'
+                        : 'border-[var(--at-border)] bg-[var(--at-elevated)] text-[var(--at-ink-secondary)] hover:border-[var(--at-accent-border)] hover:text-[var(--at-accent)]'
+                    }`}
+                  >
+                    <Activity className="h-3.5 w-3.5" />
+                    <span>概览</span>
+                    {activeCount > 0 && (
+                      <span className="rounded-full bg-[var(--at-accent)] px-1.5 py-0.2 font-mono text-[10px] font-semibold text-[var(--at-accent-fg)]">
+                        {activeCount}
+                      </span>
+                    )}
+                    {failedJobs > 0 && (
+                      <span
+                        title={`${failedJobs} 个后台任务失败`}
+                        className="h-2 w-2 rounded-full bg-rose-500"
+                      />
+                    )}
+                  </button>
+                )
+              })()}
+              {overviewOpen && (
+                <ActivityOverviewPopover
+                  overview={overview}
+                  onOpenLlmSettings={onOpenLlmSettings
+                    ? () => {
+                        setOverviewOpen(false)
+                        onOpenLlmSettings()
+                      }
+                    : undefined}
+                  onSummaryLoaded={res => setJobCounts(res.counts)}
+                />
+              )}
+            </div>
+          )}
+
           <button
             type="button"
             onClick={onToggleTheme}

@@ -10,7 +10,7 @@ import {
   assertCredentialUrlBinding,
   normalizeCustomGeminiBaseUrl,
   normalizeGeminiBaseUrl,
-} from '../src/llm/llm-target.js'
+} from '../src/llm-target.js'
 import { resolveRealPathWithinRoot } from '../src/workbench/fs-utils.js'
 import { submitDeterministicRerun } from '../src/workbench/run-persistence.js'
 

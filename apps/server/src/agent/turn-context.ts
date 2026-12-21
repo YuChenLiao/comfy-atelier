@@ -1,10 +1,12 @@
 import { eq } from 'drizzle-orm'
 import type { ToolSpec } from 'agent-comfyui-workbench-core'
-import type { LlmProviderId } from '@atelier/shared'
+import type { AtelierSseEvent, LlmProviderId } from '@atelier/shared'
 import type { AssetsService } from '../assets/assets.service.js'
 import type { AtelierDb } from '../database/database.module.js'
 import { conversations } from '../database/schema.js'
 import type { ConversationModeSnapshot } from '../database/schema.js'
+import type { SamplingTurnKind } from '../llm/llm-sampling.js'
+import type { LlmToolDef } from '../llm/llm.types.js'
 import type { MaterialsService } from '../materials/materials.service.js'
 import type { MemoryService } from '../memory/memory.service.js'
 import type { PipelinesService } from '../pipelines/pipelines.service.js'
@@ -15,10 +17,35 @@ import type { VlmCritiqueService } from '../vision/vlm-critique.service.js'
 import type { WorkbenchService } from '../workbench/workbench.service.js'
 import { buildSystemPrompt } from './agent-prompts.js'
 import { createAtelierNativeTools, wrapCoreMaterialTool } from './atelier-tools.js'
+import type { SequencedMessage } from './context-compactor.js'
 import { createMemoryTools } from './memory-tools.js'
 import { createPipelineTools } from './pipeline-tools.js'
 import { createReadSkillTool, createSaveCreativeModeTool } from './skill-tools.js'
 import type { SessionToolGroup } from './tool-loader.js'
+
+export interface StepToolResolver {
+  getActiveToolDefs: () => LlmToolDef[]
+  resolveTool: (name: string) => ToolSpec | undefined
+  allowDeliverNotice: boolean
+  onStepComplete?: () => Promise<void>
+  onRunRegistered?: (promptId: string) => void
+}
+
+export interface ExecuteModelLoopOpts {
+  conversationId: string
+  contextEpoch: number
+  turnKind: SamplingTurnKind
+  provider: LlmProviderId
+  model: string
+  systemPrompt: string
+  rawHistory: SequencedMessage[]
+  compactBeforeSeq: number
+  placeholderAssistantId: string
+  maxSteps: number
+  toolResolver: StepToolResolver
+  emit: (event: AtelierSseEvent) => void
+  signal: AbortSignal
+}
 
 export interface PreparedTurnPromptContext {
   systemPrompt: string

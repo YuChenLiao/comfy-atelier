@@ -2,7 +2,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common'
-import type { OnModuleDestroy } from '@nestjs/common'
+import type { BeforeApplicationShutdown } from '@nestjs/common'
 import { eq } from 'drizzle-orm'
 import {
   createStandaloneRuntime,
@@ -70,7 +70,7 @@ function toCloudProviderId(raw: string | undefined): CloudProviderId | undefined
 }
 
 @Injectable()
-export class WorkbenchService implements OnModuleDestroy {
+export class WorkbenchService implements BeforeApplicationShutdown {
   private readonly logger = new Logger('WorkbenchService')
   private readonly cwbLogger: LoggerLike
   private readonly baseRuntime: StandaloneRuntime
@@ -464,7 +464,7 @@ export class WorkbenchService implements OnModuleDestroy {
     this.baseRuntime.dispose()
   }
 
-  onModuleDestroy(): void {
+  beforeApplicationShutdown(): void {
     this.disposeRuntime()
   }
 }

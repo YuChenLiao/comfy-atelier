@@ -11,6 +11,7 @@ import {
 } from 'drizzle-orm/pg-core'
 import type {
   AssetKind,
+  BackgroundJobStatus,
   LlmProviderId,
   MaterialMediaDto,
   MaterialRole,
@@ -217,4 +218,24 @@ export const memoryProposals = pgTable('memory_proposals', {
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   resolvedAt: timestamp('resolved_at', { withTimezone: true }),
+})
+
+export const backgroundJobs = pgTable('background_jobs', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  kind: text('kind').notNull(),
+  dedupeKey: text('dedupe_key'),
+  status: text('status').$type<BackgroundJobStatus>().notNull().default('queued'),
+  payload: jsonb('payload').$type<Record<string, unknown>>().notNull().default({}),
+  priority: integer('priority').notNull().default(0),
+  attempts: integer('attempts').notNull().default(0),
+  maxAttempts: integer('max_attempts').notNull().default(3),
+  runAfter: timestamp('run_after', { withTimezone: true }).defaultNow().notNull(),
+  lockedBy: text('locked_by'),
+  lockedAt: timestamp('locked_at', { withTimezone: true }),
+  leaseExpiresAt: timestamp('lease_expires_at', { withTimezone: true }),
+  lastError: text('last_error'),
+  result: jsonb('result').$type<Record<string, unknown> | null>(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  finishedAt: timestamp('finished_at', { withTimezone: true }),
 })

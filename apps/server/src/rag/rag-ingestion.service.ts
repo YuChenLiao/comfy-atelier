@@ -1,11 +1,12 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common'
-import type { OnModuleDestroy, OnModuleInit } from '@nestjs/common'
+import type { BeforeApplicationShutdown, OnModuleDestroy, OnModuleInit } from '@nestjs/common'
 import { inArray, sql } from 'drizzle-orm'
 import type { RagSyncProgress, RagSyncRequest, RagSyncScope } from '@atelier/shared'
 import { AssetsService } from '../assets/assets.service.js'
 import { DB_META, DRIZZLE } from '../database/database.module.js'
 import type { AtelierDb, DatabaseMeta } from '../database/database.module.js'
 import { ragChunks } from '../database/schema.js'
+import { BackgroundJobsService } from '../jobs/background-jobs.service.js'
 import { MaterialsService } from '../materials/materials.service.js'
 import { WorkflowsService } from '../workflows/workflows.service.js'
 import { EmbeddingService } from './embedding/embedding.service.js'
@@ -41,7 +42,7 @@ function chunkArray<T>(items: readonly T[], size: number): T[][] {
 }
 
 @Injectable()
-export class RagIngestionService implements OnModuleInit, OnModuleDestroy {
+export class RagIngestionService implements OnModuleInit, OnModuleDestroy, BeforeApplicationShutdown {
   private readonly logger = new Logger(RagIngestionService.name)
   private destroyed = false
   private abortController: AbortController | null = null
@@ -66,6 +67,7 @@ export class RagIngestionService implements OnModuleInit, OnModuleDestroy {
     @Optional() @Inject(AssetsService) private readonly assetsService?: AssetsService,
     @Optional() @Inject(MaterialsService) private readonly materialsService?: MaterialsService,
     @Optional() @Inject(WorkflowsService) private readonly workflowsService?: WorkflowsService,
+    @Optional() @Inject(BackgroundJobsService) private readonly jobs?: BackgroundJobsService,
   ) {}
 
   onModuleInit(): void {
@@ -75,18 +77,62 @@ export class RagIngestionService implements OnModuleInit, OnModuleDestroy {
     if (this.materialsService) this.unsubscribers.push(this.materialsService.onChanged(schedulePersonal))
     if (this.workflowsService) this.unsubscribers.push(this.workflowsService.onChanged(schedulePersonal))
 
-    if (isAutoSyncEnabled()) {
-      setImmediate(() => {
-        if (this.destroyed) return
-        void this.bootstrapSync().catch(err => {
-          this.logger.warn(`RAG 启动后台同步异常: ${err instanceof Error ? err.message : String(err)}`)
-        })
+    if (this.jobs) {
+      this.jobs.registerHandler('rag_sync', async ({ job, signal }) => {
+        const onAbort = (): void => { this.cancel() }
+        signal.addEventListener('abort', onAbort, { once: true })
+        try {
+          if (signal.aborted) throw new Error('rag_sync aborted')
+          const payload = job.payload as { bootstrap?: boolean; scope?: RagSyncScope; vectorize?: boolean }
+          const res = payload.bootstrap
+            ? await this.bootstrapSync()
+            : await this.startSync({
+                scope: payload.scope ?? 'personal',
+                vectorize: payload.vectorize ?? true,
+              })
+          if (signal.aborted) throw new Error('rag_sync aborted')
+          if (res.lastError) throw new Error(res.lastError)
+          return { processed: res.processed, embedded: res.embedded, failed: res.failed }
+        } finally {
+          signal.removeEventListener('abort', onAbort)
+        }
       })
+    }
+
+    if (isAutoSyncEnabled()) {
+      if (this.jobs) {
+        void this.jobs.enqueue({
+          kind: 'rag_sync',
+          dedupeKey: 'rag_sync:bootstrap',
+          payload: { bootstrap: true },
+          priority: 5,
+          maxAttempts: 3,
+        }).catch(err => {
+          this.logger.warn(`RAG 启动后台同步入队失败: ${err instanceof Error ? err.message : String(err)}`)
+        })
+      } else {
+        setImmediate(() => {
+          if (this.destroyed) return
+          void this.bootstrapSync().catch(err => {
+            this.logger.warn(`RAG 启动后台同步异常: ${err instanceof Error ? err.message : String(err)}`)
+          })
+        })
+      }
     }
   }
 
   schedulePersonalSync(): void {
     if (this.destroyed || !isAutoSyncEnabled()) return
+    if (this.jobs) {
+      void this.jobs.enqueue({
+        kind: 'rag_sync',
+        dedupeKey: 'rag_sync:personal',
+        payload: { scope: 'personal', vectorize: true },
+        delayMs: DEBOUNCE_MS,
+        maxAttempts: 3,
+      }).catch(() => {})
+      return
+    }
     if (this.debounceTimer) clearTimeout(this.debounceTimer)
     this.debounceTimer = setTimeout(() => {
       this.debounceTimer = null
@@ -96,7 +142,7 @@ export class RagIngestionService implements OnModuleInit, OnModuleDestroy {
     }, DEBOUNCE_MS)
   }
 
-  async onModuleDestroy(): Promise<void> {
+  onModuleDestroy(): void {
     this.destroyed = true
     if (this.debounceTimer) {
       clearTimeout(this.debounceTimer)
@@ -105,9 +151,15 @@ export class RagIngestionService implements OnModuleInit, OnModuleDestroy {
     for (const unsub of this.unsubscribers.splice(0)) {
       unsub()
     }
+  }
+
+  async beforeApplicationShutdown(): Promise<void> {
     this.cancel()
     if (this.inFlightPromise) {
-      await this.inFlightPromise.catch(() => {})
+      await Promise.race([
+        this.inFlightPromise.catch(() => {}),
+        new Promise(resolve => setTimeout(resolve, 3000)),
+      ])
     }
   }
 

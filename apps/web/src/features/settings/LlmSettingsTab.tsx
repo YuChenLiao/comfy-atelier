@@ -1,5 +1,5 @@
 import { Database, Loader2, RefreshCw } from 'lucide-react'
-import type { LlmProviderId, ModelInfo, PublicSettings, ReactiveFollowupMode } from '@atelier/shared'
+import type { LlmProviderId, LlmSamplingPreset, ModelInfo, PublicSettings, ReactiveFollowupMode } from '@atelier/shared'
 
 const PRESETS: Array<{ label: string; provider: LlmProviderId; baseUrl: string }> = [
   { label: 'DeepSeek', provider: 'deepseek', baseUrl: 'https://api.deepseek.com' },
@@ -16,6 +16,7 @@ interface LlmSettingsTabProps {
   defaultModel: string
   reactiveFollowup: ReactiveFollowupMode
   autoCritiqueRetry: boolean
+  samplingPreset: LlmSamplingPreset
   fetchedModels: ModelInfo[]
   fetching: boolean
   fetchHint: { ok: boolean; text: string } | null
@@ -27,6 +28,7 @@ interface LlmSettingsTabProps {
   onChangeModel: (model: string) => void
   onChangeReactiveFollowup: (mode: ReactiveFollowupMode) => void
   onChangeAutoCritiqueRetry: (enabled: boolean) => void
+  onChangeSamplingPreset: (preset: LlmSamplingPreset) => void
   onApplyPreset: (preset: { provider: LlmProviderId; baseUrl: string }) => void
   onDiscover: () => void
 }
@@ -39,6 +41,7 @@ export function LlmSettingsTab({
   defaultModel,
   reactiveFollowup,
   autoCritiqueRetry,
+  samplingPreset,
   fetchedModels,
   fetching,
   fetchHint,
@@ -50,6 +53,7 @@ export function LlmSettingsTab({
   onChangeModel,
   onChangeReactiveFollowup,
   onChangeAutoCritiqueRetry,
+  onChangeSamplingPreset,
   onApplyPreset,
   onDiscover,
 }: LlmSettingsTabProps) {
@@ -187,6 +191,25 @@ export function LlmSettingsTab({
             />
           )}
         </div>
+
+        <label className="block space-y-1">
+          <span className="text-[var(--at-ink-secondary)]">采样策略（发散度编排）</span>
+          <select
+            aria-label="采样策略（发散度编排）"
+            value={samplingPreset}
+            onChange={e => onChangeSamplingPreset(e.target.value as LlmSamplingPreset)}
+            className="at-input py-2"
+          >
+            <option value="auto">分阶段自动编排（推荐：工具精准 / 写词发散 / 总结均衡）</option>
+            <option value="precise">精准优先（低发散，稳定遵从参数与指令）</option>
+            <option value="balanced">均衡模式（通用创作与沟通）</option>
+            <option value="creative">创意发散（丰富画风与提示词联想）</option>
+            <option value="provider_default">跟随模型默认（不传 temperature / top_p）</option>
+          </select>
+          <span className="block text-[10px] text-[var(--at-ink-muted)]">
+            推理模型（如 deepseek-reasoner / o1 / o3）会自动跳过采样参数；不改动提示词前缀，保持 KV Cache 命中率。
+          </span>
+        </label>
 
         <label className="block space-y-1">
           <span className="text-[var(--at-ink-secondary)]">后台出图完成后自动汇报</span>

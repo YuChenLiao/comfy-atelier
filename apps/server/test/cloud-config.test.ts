@@ -289,7 +289,7 @@ test('CloudConfigService hot-switches local <-> custom-comfy <-> runninghub <-> 
       assert.equal(cfg2.reactiveFollowup, 'off')
       assert.equal(cfg2.autoCritiqueRetry, false)
     } finally {
-      wb.onModuleDestroy()
+      wb.beforeApplicationShutdown()
       await close()
     }
   })
@@ -321,7 +321,7 @@ test('WorkbenchService falls back to local on broken active cloud profile at sta
       assert.equal(wb.runtime.driver.mode, 'local')
       assert.equal(wb.getActiveCloudProfileId(), null)
     } finally {
-      wb.onModuleDestroy()
+      wb.beforeApplicationShutdown()
       await close()
     }
   })
@@ -350,7 +350,7 @@ test('CloudConfigService testConnection refuses HTTP 3xx redirects on RunningHub
       assert.equal(res.ok, false)
       assert.match(res.detail, /重定向/)
     } finally {
-      wb.onModuleDestroy()
+      wb.beforeApplicationShutdown()
       await close()
       await new Promise<void>(resolve => server.close(() => resolve()))
     }

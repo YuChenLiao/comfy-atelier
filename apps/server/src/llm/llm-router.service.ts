@@ -3,7 +3,7 @@ import type { DiscoverModelsInput, DiscoverModelsResult, LlmProviderId, ModelInf
 import { SettingsService } from '../settings/settings.service.js'
 import { DeepSeekAdapter } from './deepseek.adapter.js'
 import { GeminiAdapter } from './gemini.adapter.js'
-import { assertCredentialUrlBinding, normalizeBaseUrl } from './llm-target.js'
+import { assertCredentialUrlBinding, normalizeBaseUrl } from '../llm-target.js'
 import type { LlmAdapter, LlmStreamChunk, LlmTurnInput } from './llm.types.js'
 
 @Injectable()

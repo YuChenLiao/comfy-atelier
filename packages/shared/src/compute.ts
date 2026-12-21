@@ -1,6 +1,6 @@
-import type { ReactiveFollowupMode, WorkbenchCapabilitiesDto } from './models.js'
+import type { CloudProviderId, ReactiveFollowupMode, WorkbenchCapabilitiesDto } from './models.js'
 
-export type CloudProviderId = 'comfy-cloud' | 'runninghub' | 'custom-comfy'
+export type { CloudProviderId }
 
 export type CloudAuthMode = 'env' | 'inline' | 'none'
 

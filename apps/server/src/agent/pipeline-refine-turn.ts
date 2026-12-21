@@ -18,6 +18,7 @@ import { CANCEL_PIPELINE_TOOL_NAME, START_PIPELINE_TOOL_NAME } from './pipeline-
 import { createSessionToolLoader, detectRequiredGroupsFromHistory, parseStoredToolGroups } from './tool-loader.js'
 import type { SessionToolGroup } from './tool-loader.js'
 import { persistConversationStatePatch, prepareTurnPromptContext } from './turn-context.js'
+import type { ExecuteModelLoopOpts } from './turn-context.js'
 
 const BLOCKED_REFINE_TOOLS = new Set<string>([
   START_PIPELINE_TOOL_NAME,
@@ -37,26 +38,7 @@ export interface PipelineRefineTurnDeps {
     activeModeSnapshot?: ConversationModeSnapshot | null,
   ) => ToolSpec[]
   loadRawHistory: (conversationId: string) => Promise<SequencedMessage[]>
-  executeModelLoop: (opts: {
-    conversationId: string
-    contextEpoch: number
-    provider: LlmProviderId
-    model: string
-    systemPrompt: string
-    rawHistory: SequencedMessage[]
-    compactBeforeSeq: number
-    placeholderAssistantId: string
-    maxSteps: number
-    toolResolver: {
-      getActiveToolDefs: () => LlmToolDef[]
-      resolveTool: (name: string) => ToolSpec | undefined
-      allowDeliverNotice: boolean
-      onStepComplete?: () => Promise<void>
-      onRunRegistered?: (promptId: string) => void
-    }
-    emit: (event: AtelierSseEvent) => void
-    signal: AbortSignal
-  }) => Promise<boolean>
+  executeModelLoop: (opts: ExecuteModelLoopOpts) => Promise<boolean>
 }
 
 export async function runPipelineRefineTurn(
@@ -164,6 +146,7 @@ export async function runPipelineRefineTurn(
     await deps.executeModelLoop({
       conversationId: req.conversationId,
       contextEpoch: conv.contextEpoch,
+      turnKind: 'refine',
       provider,
       model,
       systemPrompt: promptCtx.systemPrompt,
