@@ -655,3 +655,97 @@ test('M4-A review regressions: formatNoticeText, DeepSeek 400 non-poisoning, Gem
   assert.equal(okRun.ok, true)
   assert.equal(committed, 1)
 })
+
+test('VlmCritiqueService omits max_tokens, streams SSE thinking+JSON, parses array JSON content, and diagnoses empty length-truncated reasoning', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'atelier-vision-sse-'))
+  let mode: 'sse-thinking' | 'json-array' | 'empty-length' = 'sse-thinking'
+  const seenBodies: Array<Record<string, unknown>> = []
+
+  const server = http.createServer((req, res) => {
+    const chunks: Buffer[] = []
+    req.on('data', c => chunks.push(c as Buffer))
+    req.on('end', () => {
+      seenBodies.push(JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>)
+      if (mode === 'sse-thinking') {
+        res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' })
+        res.write('data: {"choices":[{"delta":{"reasoning_content":"先检查构图与光影..."}}]}\n\n')
+        res.write('data: {"choices":[{"delta":{"content":"{\\"overallScore\\":8.5,\\"matchesPrompt\\":true,"}}]}\n\n')
+        res.write('data: {"choices":[{"delta":{"content":"\\"summary\\":\\"画面清晰自然\\",\\"defects\\":[],\\"suggestedTweaks\\":[]}"},"finish_reason":"stop"}]}\n\n')
+        res.write('data: [DONE]\n\n')
+        res.end()
+        return
+      }
+      if (mode === 'json-array') {
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({
+          choices: [{
+            finish_reason: 'stop',
+            message: {
+              content: [
+                { type: 'text', text: '{"overallScore":7,"matchesPrompt":true,"summary":"数组格式解析成功","defects":[],"suggestedTweaks":[]}' },
+              ],
+            },
+          }],
+        }))
+        return
+      }
+      res.writeHead(200, { 'content-type': 'text/event-stream' })
+      res.write('data: {"choices":[{"delta":{"reasoning_content":"一直在思考..."},"finish_reason":"length"}]}\n\n')
+      res.write('data: [DONE]\n\n')
+      res.end()
+    })
+  })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  const port = (server.address() as { port: number }).port
+  const baseUrl = `http://127.0.0.1:${port}`
+
+  try {
+    const texPath = path.join(tmpDir, 'tex.png')
+    await makeTexturedPng(texPath, 512, 512)
+    const fakeAssets = {
+      getById: async () => ({
+        id: 'a-sse',
+        filePath: texPath,
+        kind: 'image',
+        trashedAt: null,
+        filename: 'tex.png',
+        workflowId: 't2i',
+        vars: {},
+      }),
+    } as unknown as AssetsService
+    const fakeWb = { isAuthorizedPath: (p: string) => p.startsWith(tmpDir) } as unknown as WorkbenchService
+    const svc = new VlmCritiqueService(
+      makeFakeSettings({ deepseekBaseUrl: baseUrl, geminiApiKey: '' }),
+      fakeWb,
+      fakeAssets,
+    )
+
+    // 1. SSE with reasoning_content + JSON content; verifies no max_tokens and stream: true
+    mode = 'sse-thinking'
+    const sseRes = await svc.critiqueImage({ assetId: 'a-sse', preferredModel: 'deepseek-flash' })
+    assert.equal(sseRes.ok, true)
+    assert.equal(sseRes.degradedReason, undefined)
+    assert.equal(sseRes.vlm?.overallScore, 8.5)
+    assert.equal(sseRes.vlm?.summary, '画面清晰自然')
+    assert.equal(seenBodies[0]?.stream, true)
+    assert.equal('max_tokens' in (seenBodies[0] ?? {}), false)
+
+    // 2. Non-streaming JSON response with array-typed message.content
+    mode = 'json-array'
+    const arrRes = await svc.critiqueImage({ assetId: 'a-sse', preferredModel: 'deepseek-flash' })
+    assert.equal(arrRes.ok, true)
+    assert.equal(arrRes.degradedReason, undefined)
+    assert.equal(arrRes.vlm?.overallScore, 7)
+    assert.equal(arrRes.vlm?.summary, '数组格式解析成功')
+
+    // 3. Empty content with reasoning_content + finish_reason: length surfaces clear diagnostic
+    mode = 'empty-length'
+    const emptyRes = await svc.critiqueImage({ assetId: 'a-sse', preferredModel: 'deepseek-flash' })
+    assert.equal(emptyRes.ok, true)
+    assert.equal(emptyRes.vlm, undefined)
+    assert.match(emptyRes.degradedReason ?? '', /finish_reason=length/)
+  } finally {
+    server.close()
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  }
+})

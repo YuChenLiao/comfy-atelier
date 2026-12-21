@@ -17,7 +17,9 @@ import {
   buildCritiquePrompt,
   combineSignal,
   extractNumericVar,
+  formatEmptyVlmReason,
   normalizeGeminiBaseUrl,
+  parseOpenAiCompatResponse,
   parseVlmJson,
   resolveAuthorizedRunArtifactImage,
 } from './vlm-critique-helpers.js'
@@ -156,11 +158,10 @@ export class VlmCritiqueService {
     signal?: AbortSignal
   }): Promise<VlmCritiqueReport> {
     const base = opts.baseUrl.replace(/\/+$/, '')
-    const isReasoner = /reasoner/i.test(opts.model)
+    const isReasoner = /reasoner|r1|thinking|o1|o3|o4/i.test(opts.model)
     const body: Record<string, unknown> = {
       model: opts.model,
-      stream: false,
-      max_tokens: 900,
+      stream: true,
       ...(!isReasoner ? { temperature: 0.25 } : {}),
       messages: [
         {
@@ -180,7 +181,7 @@ export class VlmCritiqueService {
         Authorization: `Bearer ${opts.apiKey}`,
       },
       body: JSON.stringify(body),
-      signal: combineSignal(opts.signal, 30_000),
+      signal: combineSignal(opts.signal, 60_000),
     })
 
     if (!res.ok) {
@@ -190,10 +191,15 @@ export class VlmCritiqueService {
       }
       throw new Error(`OpenAI 兼容视觉接口失败 (HTTP ${res.status}): ${errText.slice(0, 240)}`)
     }
-    const json = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> }
-    const content = json.choices?.[0]?.message?.content ?? ''
-    if (!content.trim()) throw new Error('视觉模型返回空内容')
-    return parseVlmJson(content)
+    const rawBody = await res.text()
+    const extracted = parseOpenAiCompatResponse(rawBody, res.headers.get('content-type'))
+    if (!extracted.content.trim()) {
+      this.logger.warn(
+        `VLM 审图返回空内容: model=${opts.model} finishReason=${extracted.finishReason ?? 'none'} hasReasoning=${Boolean(extracted.reasoning.trim())} hasRefusal=${Boolean(extracted.refusal.trim())}`,
+      )
+      throw new Error(formatEmptyVlmReason(extracted))
+    }
+    return parseVlmJson(extracted.content)
   }
 
   private async callGeminiVlm(opts: {
@@ -223,11 +229,18 @@ export class VlmCritiqueService {
       config: {
         temperature: 0.25,
         responseMimeType: 'application/json',
-        abortSignal: combineSignal(opts.signal, 30_000),
+        abortSignal: combineSignal(opts.signal, 60_000),
       },
     })
     const text = res.text ?? ''
-    if (!text.trim()) throw new Error('Gemini 视觉接口返回空内容')
+    if (!text.trim()) {
+      const finishReason = res.candidates?.[0]?.finishReason
+      throw new Error(
+        finishReason
+          ? `Gemini 视觉接口返回空内容（finishReason=${finishReason}）`
+          : 'Gemini 视觉接口返回空内容',
+      )
+    }
     return parseVlmJson(text)
   }
 

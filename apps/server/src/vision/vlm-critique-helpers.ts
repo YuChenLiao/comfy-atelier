@@ -227,3 +227,113 @@ export function combineSignal(outer?: AbortSignal, timeoutMs = 30_000): AbortSig
   const timeout = AbortSignal.timeout(timeoutMs)
   return outer ? AbortSignal.any([outer, timeout]) : timeout
 }
+
+export interface OpenAiCompatExtractResult {
+  content: string
+  reasoning: string
+  refusal: string
+  finishReason?: string
+}
+
+export function extractTextContent(raw: unknown): string {
+  if (typeof raw === 'string') return raw
+  if (Array.isArray(raw)) {
+    return raw
+      .map(part => {
+        if (typeof part === 'string') return part
+        if (part && typeof part === 'object' && 'text' in part && typeof (part as { text?: unknown }).text === 'string') {
+          return (part as { text: string }).text
+        }
+        return ''
+      })
+      .join('')
+  }
+  return ''
+}
+
+export function parseOpenAiCompatResponse(
+  rawBody: string,
+  contentType?: string | null,
+): OpenAiCompatExtractResult {
+  const trimmed = rawBody.trim()
+  const isSse = (contentType ?? '').toLowerCase().includes('text/event-stream')
+    || trimmed.startsWith('data:')
+
+  if (isSse) {
+    let content = ''
+    let reasoning = ''
+    let refusal = ''
+    let finishReason: string | undefined
+
+    for (const line of rawBody.split(/\r?\n/)) {
+      const t = line.trim()
+      if (!t.startsWith('data:')) continue
+      const data = t.slice(5).trim()
+      if (!data || data === '[DONE]') continue
+      let parsed: {
+        choices?: Array<{
+          finish_reason?: string | null
+          delta?: {
+            content?: unknown
+            reasoning_content?: unknown
+            reasoning?: unknown
+            refusal?: unknown
+          }
+        }>
+      }
+      try {
+        parsed = JSON.parse(data)
+      } catch {
+        continue
+      }
+      const choice = parsed.choices?.[0]
+      if (!choice) continue
+      if (typeof choice.finish_reason === 'string' && choice.finish_reason) {
+        finishReason = choice.finish_reason
+      }
+      const delta = choice.delta
+      if (!delta) continue
+      content += extractTextContent(delta.content)
+      reasoning += extractTextContent(delta.reasoning_content ?? delta.reasoning)
+      refusal += extractTextContent(delta.refusal)
+    }
+
+    return { content, reasoning, refusal, ...(finishReason ? { finishReason } : {}) }
+  }
+
+  const json = JSON.parse(rawBody) as {
+    choices?: Array<{
+      finish_reason?: string | null
+      message?: {
+        content?: unknown
+        reasoning_content?: unknown
+        reasoning?: unknown
+        refusal?: unknown
+      }
+    }>
+  }
+  const choice = json.choices?.[0]
+  const msg = choice?.message
+  const finishReason = typeof choice?.finish_reason === 'string' && choice.finish_reason
+    ? choice.finish_reason
+    : undefined
+  return {
+    content: extractTextContent(msg?.content),
+    reasoning: extractTextContent(msg?.reasoning_content ?? msg?.reasoning),
+    refusal: extractTextContent(msg?.refusal),
+    ...(finishReason ? { finishReason } : {}),
+  }
+}
+
+export function formatEmptyVlmReason(extracted: OpenAiCompatExtractResult): string {
+  if (extracted.refusal.trim()) {
+    return `视觉模型拒绝审图：${extracted.refusal.trim().slice(0, 160)}`
+  }
+  if (extracted.finishReason === 'length' && extracted.reasoning.trim()) {
+    return '视觉模型思考过程耗尽输出上限（finish_reason=length），未输出审图 JSON'
+  }
+  if (extracted.finishReason) {
+    return `视觉模型返回空内容（finish_reason=${extracted.finishReason}${extracted.reasoning.trim() ? '，仅返回思考过程' : ''}）`
+  }
+  return '视觉模型返回空内容'
+}
