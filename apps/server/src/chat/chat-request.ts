@@ -91,13 +91,17 @@ function parseRegionEdits(rawVal: unknown): RegionEditInput[] {
       const br = b as Record<string, unknown>
       const { x, y, w, h } = br
       if (
-        typeof x !== 'number' || !Number.isFinite(x) || x < 0 || x > 1
-        || typeof y !== 'number' || !Number.isFinite(y) || y < 0 || y > 1
+        typeof x !== 'number' || !Number.isFinite(x) || x < 0 || x >= 1
+        || typeof y !== 'number' || !Number.isFinite(y) || y < 0 || y >= 1
         || typeof w !== 'number' || !Number.isFinite(w) || w <= 0 || w > 1
         || typeof h !== 'number' || !Number.isFinite(h) || h <= 0 || h > 1
+        || x + w > 1.001
+        || y + h > 1.001
       ) {
         throw new BadRequestException(`字段 regionEdits[${i}].bboxes[${j}] 坐标无效`)
       }
+      const clampedW = Math.min(w, 1 - x)
+      const clampedH = Math.min(h, 1 - y)
       let note: string | undefined
       if (br.note !== undefined) {
         if (typeof br.note !== 'string') {
@@ -106,7 +110,7 @@ function parseRegionEdits(rawVal: unknown): RegionEditInput[] {
         const cleanNote = br.note.replace(/[\r\n\x00-\x1f]+/g, ' ').trim().slice(0, 200)
         if (cleanNote !== '') note = cleanNote
       }
-      bboxes.push({ x, y, w, h, ...(note ? { note } : {}) })
+      bboxes.push({ x, y, w: clampedW, h: clampedH, ...(note ? { note } : {}) })
     }
     if ((mode === 'annotate' || mode === 'both') && bboxes.length === 0) {
       throw new BadRequestException(`字段 regionEdits[${i}] 在 ${mode} 模式下至少需要 1 个标注框`)

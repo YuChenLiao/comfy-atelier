@@ -104,15 +104,28 @@ export async function resolveTurnInputParts(
       if (!annUpload || !annUpload.mime.startsWith('image/') || !deps.workbench.isAuthorizedPath(annUpload.path)) {
         return { ok: false, code: 'invalid_region_edit', message: '区域标注预览图上传凭证无效、非图片或已过期，请重新提交。' }
       }
+      try {
+        const annMeta = await sharp(annUpload.path, { failOn: 'error', limitInputPixels: 100_000_000 }).metadata()
+        if ((annMeta.width ?? 0) <= 0 || (annMeta.height ?? 0) <= 0) {
+          return { ok: false, code: 'invalid_region_edit', message: '区域标注预览图尺寸无效，请重新提交。' }
+        }
+      } catch {
+        return { ok: false, code: 'invalid_region_edit', message: '区域标注预览图损坏或无法解码，请重新提交。' }
+      }
 
       let maskPath: string | undefined
+      let maskWidth = 0
+      let maskHeight = 0
       if (edit.maskUploadId) {
         const maskUpload = deps.workbench.resolveUpload(edit.maskUploadId)
         if (!maskUpload || !maskUpload.mime.startsWith('image/') || !deps.workbench.isAuthorizedPath(maskUpload.path)) {
           return { ok: false, code: 'invalid_region_edit', message: '重绘蒙版上传凭证无效、非图片或已过期，请重新提交。' }
         }
         try {
-          await sharp(maskUpload.path, { failOn: 'error', limitInputPixels: 100_000_000 }).metadata()
+          const maskMeta = await sharp(maskUpload.path, { failOn: 'error', limitInputPixels: 100_000_000 }).metadata()
+          const maskSwapped = typeof maskMeta.orientation === 'number' && maskMeta.orientation >= 5 && maskMeta.orientation <= 8
+          maskWidth = (maskSwapped ? maskMeta.height : maskMeta.width) ?? 0
+          maskHeight = (maskSwapped ? maskMeta.width : maskMeta.height) ?? 0
         } catch {
           return { ok: false, code: 'invalid_region_edit', message: '重绘蒙版图像损坏或无法解码，请重新绘制。' }
         }
@@ -195,6 +208,9 @@ export async function resolveTurnInputParts(
       }
       if (width <= 0 || height <= 0) {
         return { ok: false, code: 'invalid_region_edit', message: '无法读取局部重绘底图尺寸。' }
+      }
+      if (maskPath && (maskWidth !== width || maskHeight !== height)) {
+        return { ok: false, code: 'invalid_region_edit', message: `重绘蒙版尺寸（${maskWidth}×${maskHeight}）与底图（${width}×${height}）不一致，请重新绘制。` }
       }
 
       resolvedRegionEdits.push({

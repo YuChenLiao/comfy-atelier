@@ -49,6 +49,9 @@ export function ArtifactLightbox({
 
   const filePath = asset?.filePath ?? artifact?.path ?? ''
   const kind = asset?.kind ?? (artifact ? inferMediaKind(artifact) : 'image')
+  const canRegionEdit = kind === 'image'
+    && Boolean(onApplyRegionEdit)
+    && Boolean(asset?.id || (run?.promptId && artifactIndex !== undefined && artifactIndex >= 0))
 
   useEffect(() => {
     setEditMode(false)
@@ -98,7 +101,7 @@ export function ArtifactLightbox({
         if (!editMode) onClose()
       }}
     >
-      {editMode && kind === 'image' && onApplyRegionEdit ? (
+      {editMode && canRegionEdit && onApplyRegionEdit ? (
         <div onClick={e => e.stopPropagation()} className="flex w-full justify-center">
           <MaskEditorCanvas
             key={filePath}
@@ -257,7 +260,7 @@ export function ArtifactLightbox({
           </div>
 
           <div className="mt-4 flex flex-wrap gap-2 border-t border-[var(--at-border)] pt-3">
-            {kind === 'image' && onApplyRegionEdit && (
+            {canRegionEdit && (
               <button
                 type="button"
                 onClick={() => setEditMode(true)}

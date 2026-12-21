@@ -48,6 +48,15 @@ test('parseChatRequest validates regionEdits strictly (forbids path fields, enfo
     /至少需要 1 个标注框/,
   )
 
+  // Rejects out-of-bounds bbox (x + w > 1)
+  assert.throws(
+    () => parseChatRequest({
+      text: 'oob-box',
+      regionEdits: [{ baseAssetId: VALID_UUID, annotatedUploadId: 'u-ann', mode: 'annotate', maskCoverage: 0, bboxes: [{ x: 0.8, y: 0.1, w: 0.5, h: 0.2 }] }],
+    }),
+    /坐标无效/,
+  )
+
   // Accepts regionEdit-only turn (empty text) and sanitizes control chars/newlines in bbox.note
   const parsed = parseChatRequest({
     text: '',
@@ -69,6 +78,8 @@ test('resolveTurnInputParts resolves regionEdits, swaps EXIF orientation 6 dims,
     const baseImg = path.join(tmpDir, 'base.jpg')
     const maskImg = path.join(tmpDir, 'mask.png')
     const annImg = path.join(tmpDir, 'ann.png')
+    const smallMaskImg = path.join(tmpDir, 'mask-small.png')
+    const corruptAnnImg = path.join(tmpDir, 'corrupt-ann.png')
     const fakeVideo = path.join(tmpDir, 'clip.mp4')
 
     // 400x200 image with EXIF orientation=6 (90° CW -> natural display is 200x400)
@@ -82,11 +93,17 @@ test('resolveTurnInputParts resolves regionEdits, swaps EXIF orientation 6 dims,
     await sharp({ create: { width: 200, height: 400, channels: 3, background: { r: 120, g: 100, b: 100 } } })
       .png()
       .toFile(annImg)
+    await sharp({ create: { width: 100, height: 100, channels: 3, background: { r: 255, g: 255, b: 255 } } })
+      .png()
+      .toFile(smallMaskImg)
+    fs.writeFileSync(corruptAnnImg, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xde, 0xad]))
     fs.writeFileSync(fakeVideo, Buffer.from('not-an-image'))
 
     const uploads = new Map([
       ['u-mask', { id: 'u-mask', path: maskImg, name: 'mask.png', mime: 'image/png', size: 100 }],
+      ['u-mask-small', { id: 'u-mask-small', path: smallMaskImg, name: 'mask-small.png', mime: 'image/png', size: 100 }],
       ['u-ann', { id: 'u-ann', path: annImg, name: 'ann.png', mime: 'image/png', size: 100 }],
+      ['u-ann-corrupt', { id: 'u-ann-corrupt', path: corruptAnnImg, name: 'corrupt.png', mime: 'image/png', size: 10 }],
       ['u-vid', { id: 'u-vid', path: fakeVideo, name: 'clip.mp4', mime: 'video/mp4', size: 100 }],
     ])
 
@@ -108,12 +125,24 @@ test('resolveTurnInputParts resolves regionEdits, swaps EXIF orientation 6 dims,
       },
     } as unknown as AssetsService
 
-    // 1. Non-image maskUploadId rejected
+    // 1. Non-image maskUploadId, corrupt annotatedUploadId, and dimension-mismatched mask rejected
     const badMime = await resolveTurnInputParts(
       { text: '', regionEdits: [{ basePromptId: 'p-ok', maskUploadId: 'u-vid', annotatedUploadId: 'u-ann', mode: 'inpaint', maskCoverage: 0.2, bboxes: [] }] },
       { workbench: wb, assets },
     )
     assert.equal(badMime.ok, false)
+
+    const badAnn = await resolveTurnInputParts(
+      { text: '', regionEdits: [{ basePromptId: 'p-ok', maskUploadId: 'u-mask', annotatedUploadId: 'u-ann-corrupt', mode: 'inpaint', maskCoverage: 0.2, bboxes: [] }] },
+      { workbench: wb, assets },
+    )
+    assert.equal(badAnn.ok, false)
+
+    const badMaskDims = await resolveTurnInputParts(
+      { text: '', regionEdits: [{ basePromptId: 'p-ok', maskUploadId: 'u-mask-small', annotatedUploadId: 'u-ann', mode: 'inpaint', maskCoverage: 0.2, bboxes: [] }] },
+      { workbench: wb, assets },
+    )
+    assert.equal(badMaskDims.ok, false)
 
     // 2. Out-of-bounds baseArtifactIndex rejected (never falls back to [0])
     const oob = await resolveTurnInputParts(

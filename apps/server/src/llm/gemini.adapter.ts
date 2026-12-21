@@ -1,5 +1,6 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
+import path from 'node:path'
 import { GoogleGenAI } from '@google/genai'
 import type { Content, Part } from '@google/genai'
 import type { MessageDto, ModelInfo } from '@atelier/shared'
@@ -114,9 +115,15 @@ export function buildGeminiContents(
                 if (fs.existsSync(p.annotatedPath)) {
                   const stat = fs.statSync(p.annotatedPath)
                   if (stat.size > 0 && stat.size <= 4 * 1024 * 1024) {
+                    const ext = path.extname(p.annotatedPath).toLowerCase()
+                    const mimeType = ext === '.jpg' || ext === '.jpeg'
+                      ? 'image/jpeg'
+                      : ext === '.webp'
+                        ? 'image/webp'
+                        : 'image/png'
                     parts.push({
                       inlineData: {
-                        mimeType: 'image/png',
+                        mimeType,
                         data: fs.readFileSync(p.annotatedPath).toString('base64'),
                       },
                     })

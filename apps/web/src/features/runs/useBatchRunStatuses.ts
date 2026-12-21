@@ -141,7 +141,17 @@ export function useBatchRunStatuses({
 
       if (sseConnected) {
         if (live) merged = mergeStatusMonotonic(merged, live, authoritativeStar)
-        if (polled && (!live || (polled.state !== merged.state && canApplyClientRunState(merged.state, polled.state)))) {
+        const shouldBackfillDoneArtifacts = merged.state === 'done'
+          && (!merged.artifacts || merged.artifacts.length === 0)
+          && Boolean(polled?.artifacts?.length)
+        if (
+          polled
+          && (
+            !live
+            || shouldBackfillDoneArtifacts
+            || (polled.state !== merged.state && canApplyClientRunState(merged.state, polled.state))
+          )
+        ) {
           merged = mergeStatusMonotonic(merged, polled, authoritativeStar)
         }
       } else {

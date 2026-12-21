@@ -15,10 +15,9 @@ import {
 import { api } from '../../api/client.js'
 import {
   computeMaskCoverage,
+  drawWorkingOverlay,
   exportRegionEditBlobs,
-  hasActiveMaskCommands,
   normalizeDragRect,
-  renderMaskCommandsToCtx,
 } from './mask-canvas-utils.js'
 import type { MaskCommand, MaskPoint, RegionBoxItem, RegionEditDraft } from './mask-canvas-utils.js'
 
@@ -52,8 +51,11 @@ export function MaskEditorCanvas({
 }: MaskEditorCanvasProps) {
   const [tool, setTool] = useState<EditorTool>('brush')
   const [brushPx, setBrushPx] = useState(44)
-  const [history, setHistory] = useState<HistoryState[]>([{ commands: [], boxes: [] }])
-  const [histIdx, setHistIdx] = useState(0)
+  const [histState, setHistState] = useState<{ entries: HistoryState[]; idx: number }>({
+    entries: [{ commands: [], boxes: [] }],
+    idx: 0,
+  })
+  const [notesByBoxId, setNotesByBoxId] = useState<Record<string, string>>({})
   const [activeStroke, setActiveStroke] = useState<MaskCommand | null>(null)
   const [dragBox, setDragBox] = useState<{ start: MaskPoint; end: MaskPoint } | null>(null)
   const [naturalSize, setNaturalSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 })
@@ -64,38 +66,52 @@ export function MaskEditorCanvas({
   const imgRef = useRef<HTMLImageElement | null>(null)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const pointerIdRef = useRef<number | null>(null)
+  const mountedRef = useRef(true)
 
-  const current = history[histIdx] ?? { commands: [], boxes: [] }
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  useEffect(() => {
+    const el = imgRef.current
+    if (el && el.complete && el.naturalWidth > 0 && el.naturalHeight > 0) {
+      setNaturalSize({ w: el.naturalWidth, h: el.naturalHeight })
+    }
+  }, [imageUrl])
+
+  const current = histState.entries[histState.idx] ?? { commands: [], boxes: [] }
   const allCommands = useMemo(
     () => (activeStroke ? [...current.commands, activeStroke] : current.commands),
     [current.commands, activeStroke],
   )
-  const hasMask = hasActiveMaskCommands(current.commands)
-  const canUndo = histIdx > 0
-  const canRedo = histIdx < history.length - 1
-  const canSubmit = (hasMask || current.boxes.length > 0) && naturalSize.w > 0 && !submitting
-
   const coverageInfo = useMemo(
     () => computeMaskCoverage(current.commands, naturalSize.w, naturalSize.h),
     [current.commands, naturalSize.w, naturalSize.h],
   )
+  const hasEffectiveMask = coverageInfo.coverage > 0
+  const canUndo = histState.idx > 0
+  const canRedo = histState.idx < histState.entries.length - 1
+  const canSubmit = (hasEffectiveMask || current.boxes.length > 0) && naturalSize.w > 0 && !submitting
 
   const pushState = useCallback((next: HistoryState) => {
-    setHistory(prev => {
-      const sliced = prev.slice(0, histIdx + 1)
+    setHistState(prev => {
+      const sliced = prev.entries.slice(0, prev.idx + 1)
       const appended = [...sliced, next]
-      return appended.length > MAX_HISTORY ? appended.slice(appended.length - MAX_HISTORY) : appended
+      const entries = appended.length > MAX_HISTORY ? appended.slice(appended.length - MAX_HISTORY) : appended
+      return { entries, idx: entries.length - 1 }
     })
-    setHistIdx(prev => Math.min(prev + 1, MAX_HISTORY - 1))
-  }, [histIdx])
+  }, [])
 
   const undo = useCallback(() => {
-    setHistIdx(i => Math.max(0, i - 1))
+    setHistState(prev => ({ ...prev, idx: Math.max(0, prev.idx - 1) }))
   }, [])
 
   const redo = useCallback(() => {
-    setHistIdx(i => Math.min(history.length - 1, i + 1))
-  }, [history.length])
+    setHistState(prev => ({ ...prev, idx: Math.min(prev.entries.length - 1, prev.idx + 1) }))
+  }, [])
 
   // Keyboard shortcuts: Ctrl+Z / Ctrl+Shift+Z, [ / ] brush size (skipped in inputs)
   useEffect(() => {
@@ -120,67 +136,14 @@ export function MaskEditorCanvas({
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas || naturalSize.w <= 0 || naturalSize.h <= 0) return
-    const scale = Math.min(1, 1024 / Math.max(naturalSize.w, naturalSize.h))
-    const w = Math.max(1, Math.round(naturalSize.w * scale))
-    const h = Math.max(1, Math.round(naturalSize.h * scale))
-    if (canvas.width !== w || canvas.height !== h) {
-      canvas.width = w
-      canvas.height = h
-    }
-    const ctx = canvas.getContext('2d')
-    if (!ctx) return
-
-    ctx.clearRect(0, 0, w, h)
-    if (allCommands.length > 0) {
-      const off = document.createElement('canvas')
-      off.width = w
-      off.height = h
-      const offCtx = off.getContext('2d')
-      if (offCtx) {
-        renderMaskCommandsToCtx(offCtx, w, h, allCommands)
-        offCtx.globalCompositeOperation = 'source-in'
-        offCtx.fillStyle = 'rgba(239, 68, 68, 0.45)'
-        offCtx.fillRect(0, 0, w, h)
-        ctx.drawImage(off, 0, 0)
-      }
-      off.width = 0
-      off.height = 0
-    }
-
-    const strokeW = Math.max(2, Math.round(Math.max(w, h) * 0.003))
-    const fontSize = Math.max(12, Math.round(Math.max(w, h) * 0.02))
-    ctx.lineWidth = strokeW
-    ctx.font = `bold ${fontSize}px sans-serif`
-
-    current.boxes.forEach((b, idx) => {
-      const bx = b.x * w
-      const by = b.y * h
-      const bw = b.w * w
-      const bh = b.h * h
-      ctx.strokeStyle = '#ef4444'
-      ctx.strokeRect(bx, by, bw, bh)
-      const label = `#${idx + 1}`
-      const tagW = ctx.measureText(label).width + 10
-      const tagH = fontSize + 6
-      const tagY = by >= tagH ? by - tagH : by
-      ctx.fillStyle = '#ef4444'
-      ctx.fillRect(bx, tagY, tagW, tagH)
-      ctx.fillStyle = '#ffffff'
-      ctx.fillText(label, bx + 5, tagY + fontSize + 1)
+    drawWorkingOverlay({
+      canvas,
+      naturalWidth: naturalSize.w,
+      naturalHeight: naturalSize.h,
+      commands: allCommands,
+      boxes: current.boxes,
+      dragRect: dragBox ? normalizeDragRect(dragBox.start, dragBox.end) : null,
     })
-
-    if (dragBox) {
-      const rect = normalizeDragRect(dragBox.start, dragBox.end)
-      if (rect) {
-        ctx.save()
-        ctx.setLineDash([6, 4])
-        ctx.strokeStyle = '#ef4444'
-        ctx.fillStyle = 'rgba(239, 68, 68, 0.14)'
-        ctx.fillRect(rect.x * w, rect.y * h, rect.w * w, rect.h * h)
-        ctx.strokeRect(rect.x * w, rect.y * h, rect.w * w, rect.h * h)
-        ctx.restore()
-      }
-    }
   }, [allCommands, current.boxes, dragBox, naturalSize])
 
   const pointFromEvent = (e: React.PointerEvent<HTMLCanvasElement>): MaskPoint => {
@@ -239,7 +202,7 @@ export function MaskEditorCanvas({
   }
 
   const handleInvert = (): void => {
-    if (!hasMask) return
+    if (!hasEffectiveMask) return
     pushState({ commands: [...current.commands, { kind: 'invert' }], boxes: current.boxes })
   }
 
@@ -254,15 +217,12 @@ export function MaskEditorCanvas({
 
   const handleClear = (): void => {
     if (current.commands.length === 0 && current.boxes.length === 0) return
+    setNotesByBoxId({})
     pushState({ commands: [], boxes: [] })
   }
 
   const updateBoxNote = (id: string, note: string): void => {
-    setHistory(prev => prev.map((entry, idx) =>
-      idx === histIdx
-        ? { ...entry, boxes: entry.boxes.map(b => (b.id === id ? { ...b, note } : b)) }
-        : entry,
-    ))
+    setNotesByBoxId(prev => ({ ...prev, [id]: note }))
   }
 
   const removeBox = (id: string): void => {
@@ -275,12 +235,13 @@ export function MaskEditorCanvas({
     setSubmitting(true)
     setError('')
     try {
+      const boxesWithNotes = current.boxes.map(b => ({ ...b, note: notesByBoxId[b.id] ?? '' }))
       const exported = await exportRegionEditBlobs({
         imgEl,
         naturalWidth: naturalSize.w,
         naturalHeight: naturalSize.h,
         commands: current.commands,
-        boxes: current.boxes,
+        boxes: boxesWithNotes,
       })
       const annFile = new File([exported.annotatedBlob], `annotated-${Date.now()}.png`, { type: 'image/png' })
       const uploads = [api.uploadMedia(annFile)]
@@ -289,6 +250,7 @@ export function MaskEditorCanvas({
         uploads.push(api.uploadMedia(maskFile))
       }
       const [annRes, maskRes] = await Promise.all(uploads)
+      if (!mountedRef.current) return
       const draft: RegionEditDraft = {
         id: `re-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         ...(baseAssetId ? { baseAssetId } : {}),
@@ -306,9 +268,11 @@ export function MaskEditorCanvas({
       }
       onConfirm(draft, instruction.trim() || undefined)
     } catch (err) {
-      setError(err instanceof Error ? err.message : '导出或上传蒙版失败')
+      if (mountedRef.current) {
+        setError(err instanceof Error ? err.message : '导出或上传蒙版失败')
+      }
     } finally {
-      setSubmitting(false)
+      if (mountedRef.current) setSubmitting(false)
     }
   }
 
@@ -326,6 +290,7 @@ export function MaskEditorCanvas({
               const el = e.currentTarget
               setNaturalSize({ w: el.naturalWidth, h: el.naturalHeight })
             }}
+            onError={() => setError('底图加载失败，请返回重试')}
             className="block max-h-[78vh] max-w-full rounded-lg"
           />
           <canvas
@@ -348,8 +313,9 @@ export function MaskEditorCanvas({
           <button
             type="button"
             aria-label="退出编辑"
+            disabled={submitting}
             onClick={onCancel}
-            className="rounded-lg p-1 text-[var(--at-ink-muted)] hover:bg-[var(--at-hover)] hover:text-[var(--at-ink)]"
+            className="rounded-lg p-1 text-[var(--at-ink-muted)] hover:bg-[var(--at-hover)] hover:text-[var(--at-ink)] disabled:opacity-40"
           >
             <X className="h-4 w-4" />
           </button>
@@ -409,7 +375,7 @@ export function MaskEditorCanvas({
             <button type="button" disabled={!canRedo} onClick={redo} className="inline-flex items-center gap-1 rounded-md border border-[var(--at-border-strong)] bg-[var(--at-elevated)] px-2 py-1 text-[11px] text-[var(--at-ink-secondary)] hover:text-[var(--at-ink)] disabled:opacity-40">
               <Redo2 className="h-3 w-3" />重做
             </button>
-            <button type="button" disabled={!hasMask} onClick={handleInvert} className="inline-flex items-center gap-1 rounded-md border border-[var(--at-border-strong)] bg-[var(--at-elevated)] px-2 py-1 text-[11px] text-[var(--at-ink-secondary)] hover:text-[var(--at-ink)] disabled:opacity-40">
+            <button type="button" disabled={!hasEffectiveMask} onClick={handleInvert} className="inline-flex items-center gap-1 rounded-md border border-[var(--at-border-strong)] bg-[var(--at-elevated)] px-2 py-1 text-[11px] text-[var(--at-ink-secondary)] hover:text-[var(--at-ink)] disabled:opacity-40">
               <FlipHorizontal2 className="h-3 w-3" />反选蒙版
             </button>
             {current.boxes.length > 0 && (
@@ -440,7 +406,7 @@ export function MaskEditorCanvas({
                     #{idx + 1}
                   </span>
                   <input
-                    value={box.note}
+                    value={notesByBoxId[box.id] ?? ''}
                     onChange={e => updateBoxNote(box.id, e.target.value)}
                     placeholder="填写此区域修改意见…"
                     className="min-w-0 flex-1 bg-transparent text-[11px] text-[var(--at-ink)] outline-none placeholder:text-[var(--at-ink-muted)]"
@@ -476,8 +442,9 @@ export function MaskEditorCanvas({
         <div className="mt-4 flex gap-2 border-t border-[var(--at-border)] pt-3">
           <button
             type="button"
+            disabled={submitting}
             onClick={onCancel}
-            className="inline-flex items-center justify-center gap-1 rounded-lg border border-[var(--at-border-strong)] px-3 py-2 text-xs text-[var(--at-ink-secondary)] hover:bg-[var(--at-hover)]"
+            className="inline-flex items-center justify-center gap-1 rounded-lg border border-[var(--at-border-strong)] px-3 py-2 text-xs text-[var(--at-ink-secondary)] hover:bg-[var(--at-hover)] disabled:opacity-40"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
             返回

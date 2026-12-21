@@ -49,6 +49,21 @@ describe('M4-C Lightbox edit-mode guards, Composer regionEdits & RegionEditBubbl
     expect(onClose).toHaveBeenCalledTimes(1)
   })
 
+  it('hides region-edit button when Lightbox lacks a valid base locator (artifactIndex undefined and no asset)', () => {
+    const art = { path: '/out/p0.png', width: 1024, height: 1024 }
+    const run: RunStatusDto = { promptId: 'p0', state: 'done', workflowId: 't2i', starred: false, artifacts: [] }
+    render(
+      <ArtifactLightbox
+        artifact={art}
+        artifactIndex={undefined}
+        run={run}
+        onClose={() => {}}
+        onApplyRegionEdit={() => {}}
+      />,
+    )
+    expect(screen.queryByRole('button', { name: '局部重绘 / 标注重绘区' })).not.toBeInTheDocument()
+  })
+
   it('enforces Composer 4-item regionEdits cap, sends regionEdits as 5th arg, and rolls back on rejected send', async () => {
     const onSend = vi.fn().mockResolvedValue(false)
     const ref = createRef<ComposerHandle>()
@@ -90,7 +105,7 @@ describe('M4-C Lightbox edit-mode guards, Composer regionEdits & RegionEditBubbl
     expect(screen.getAllByAltText('局部重绘预览').length).toBe(4)
   })
 
-  it('renders RegionEditBubbleCard with mode, coverage, dimensions, and bbox notes', () => {
+  it('renders RegionEditBubbleCard with preserved original #2 index and working preview modal', () => {
     const part: RegionEditPart = {
       type: 'region_edit',
       basePath: '/out/base.png',
@@ -100,12 +115,22 @@ describe('M4-C Lightbox edit-mode guards, Composer regionEdits & RegionEditBubbl
       height: 1536,
       mode: 'both',
       maskCoverage: 0.142,
-      bboxes: [{ x: 0.1, y: 0.2, w: 0.3, h: 0.3, note: '把右手修自然' }],
+      bboxes: [
+        { x: 0.05, y: 0.05, w: 0.2, h: 0.2 },
+        { x: 0.1, y: 0.2, w: 0.3, h: 0.3, note: '把右手修自然' },
+      ],
     }
     render(<RegionEditBubbleCard part={part} />)
     expect(screen.getByText('蒙版 + 批注')).toBeInTheDocument()
     expect(screen.getByText('14.2%')).toBeInTheDocument()
-    expect(screen.getByText('1024×1536 · 1 处区域')).toBeInTheDocument()
+    expect(screen.getByText('1024×1536 · 2 处区域')).toBeInTheDocument()
+    expect(screen.getByText('#2')).toBeInTheDocument()
     expect(screen.getByText(/把右手修自然/)).toBeInTheDocument()
+
+    // Clicking thumbnail opens fullscreen annotated preview dialog
+    fireEvent.click(screen.getByRole('button', { name: '查看标注预览' }))
+    expect(screen.getByRole('dialog', { name: '局部重绘标注大图' })).toBeInTheDocument()
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: '局部重绘标注大图' })).not.toBeInTheDocument()
   })
 })

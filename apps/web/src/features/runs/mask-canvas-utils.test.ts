@@ -11,6 +11,10 @@ describe('mask-canvas-utils', () => {
       w: 0.8,
       h: 0.8,
     })
+    const edge = normalizeDragRect({ x: 0.00005, y: 0.00005 }, { x: 1, y: 1 })
+    expect(edge).not.toBeNull()
+    expect(edge!.x + edge!.w).toBeLessThanOrEqual(1)
+    expect(edge!.y + edge!.h).toBeLessThanOrEqual(1)
   })
 
   it('detects active mask commands accurately', () => {

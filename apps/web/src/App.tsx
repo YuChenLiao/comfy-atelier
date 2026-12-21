@@ -296,8 +296,8 @@ export function App() {
             session.setModel(nextModel)
             if (nextProvider) session.setProvider(nextProvider)
           }}
-          onSend={(text, attachments, assetIds, materialRefs) =>
-            session.sendMessage(text, attachments, assetIds, materialRefs)}
+          onSend={(text, attachments, assetIds, materialRefs, regionEdits) =>
+            session.sendMessage(text, attachments, assetIds, materialRefs, regionEdits)}
           onStop={() => {
             session.streams.abortStream(session.activeId)
             if (session.activeId) void api.abortConversationTurn(session.activeId).catch(() => {})
@@ -414,14 +414,11 @@ export function App() {
         if (liveRun) {
           resolvedRun = mergeStatusMonotonic(resolvedRun, liveRun, authoritativeStar)
         }
-        const artifactIdx = Math.max(
-          0,
-          (resolvedRun.artifacts ?? []).findIndex(a => a.path === activeItem.artifact.path),
-        )
+        const foundIdx = (resolvedRun.artifacts ?? []).findIndex(a => a.path === activeItem.artifact.path)
         return (
           <ArtifactLightbox
             artifact={activeItem.artifact}
-            artifactIndex={artifactIdx}
+            artifactIndex={foundIdx >= 0 ? foundIdx : undefined}
             run={resolvedRun}
             disabled={session.isBusy}
             batchNav={lightbox.items.length > 1 ? {
