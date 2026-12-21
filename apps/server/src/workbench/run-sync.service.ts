@@ -21,6 +21,7 @@ import { WorkbenchService } from './workbench.service.js'
 export { CANCELLED_BY_USER_ERROR }
 
 const ACTIVE_OR_UNKNOWN_STATES: RunState[] = ['queued', 'running', 'unknown']
+const SETTLED_RUN_STATES: ReadonlySet<string> = new Set(['done', 'failed', 'cancelled', 'unknown'])
 const MAX_PROMPT_CACHE_SIZE = 1000
 const MAX_CALL_CACHE_SIZE = 500
 const PROGRESS_THROTTLE_MS = 150
@@ -74,12 +75,23 @@ export class RunSyncService implements OnModuleInit, OnApplicationBootstrap, OnM
   private readonly callToConversation = new Map<string, string>()
   private readonly throttleTimers = new Map<string, ReturnType<typeof setTimeout>>()
   private readonly runDoneListeners = new Set<(row: typeof generationRuns.$inferSelect) => Promise<void>>()
+  private readonly runSettledListeners = new Set<(row: typeof generationRuns.$inferSelect) => Promise<void>>()
+  private resolveStartupReconciled: (() => void) | null = null
+  private readonly startupReconciledPromise: Promise<void>
 
   constructor(
     @Inject(DRIZZLE) private readonly db: AtelierDb,
     @Inject(WorkbenchService) private readonly workbench: WorkbenchService,
     @Optional() @Inject(ConversationEventBus) private readonly eventBus?: ConversationEventBus,
-  ) {}
+  ) {
+    this.startupReconciledPromise = new Promise(resolve => {
+      this.resolveStartupReconciled = resolve
+    })
+  }
+
+  whenStartupReconciled(): Promise<void> {
+    return this.startupReconciledPromise
+  }
 
   onRunDone(listener: (row: typeof generationRuns.$inferSelect) => Promise<void>): () => void {
     this.runDoneListeners.add(listener)
@@ -88,11 +100,27 @@ export class RunSyncService implements OnModuleInit, OnApplicationBootstrap, OnM
     }
   }
 
+  onRunSettled(listener: (row: typeof generationRuns.$inferSelect) => Promise<void>): () => void {
+    this.runSettledListeners.add(listener)
+    return () => {
+      this.runSettledListeners.delete(listener)
+    }
+  }
+
   private notifyRunDone(row: typeof generationRuns.$inferSelect): void {
     if (row.state !== 'done' || !row.artifacts || row.artifacts.length === 0) return
     for (const listener of [...this.runDoneListeners]) {
       void listener(row).catch(err => {
         this.logger.warn(`RunSyncService onRunDone listener failed (${row.promptId}): ${err instanceof Error ? err.message : String(err)}`)
+      })
+    }
+  }
+
+  private notifyRunSettled(row: typeof generationRuns.$inferSelect): void {
+    if (!SETTLED_RUN_STATES.has(row.state)) return
+    for (const listener of [...this.runSettledListeners]) {
+      void listener(row).catch(err => {
+        this.logger.warn(`RunSyncService onRunSettled listener failed (${row.promptId}): ${err instanceof Error ? err.message : String(err)}`)
       })
     }
   }
@@ -115,7 +143,12 @@ export class RunSyncService implements OnModuleInit, OnApplicationBootstrap, OnM
   }
 
   async onApplicationBootstrap(): Promise<void> {
-    await this.reconcileOnStartup()
+    try {
+      await this.reconcileOnStartup()
+    } finally {
+      this.resolveStartupReconciled?.()
+      this.resolveStartupReconciled = null
+    }
   }
 
   onModuleDestroy(): void {
@@ -149,13 +182,18 @@ export class RunSyncService implements OnModuleInit, OnApplicationBootstrap, OnM
       await this.syncPromptFromMem(promptId, mem)
       this.publishLiveRun(conversationId, promptId, mem)
     }
-    // Always check DB row so runs that were already 'done' at INSERT time still trigger onRunDone.
+    // Always check DB row so runs that were already settled at INSERT time still trigger hooks.
     const [latestRow] = await this.db
       .select()
       .from(generationRuns)
       .where(eq(generationRuns.promptId, promptId))
-    if (latestRow && latestRow.state === 'done' && latestRow.artifacts.length > 0) {
-      this.notifyRunDone(latestRow)
+    if (latestRow) {
+      if (latestRow.state === 'done' && latestRow.artifacts.length > 0) {
+        this.notifyRunDone(latestRow)
+      }
+      if (SETTLED_RUN_STATES.has(latestRow.state)) {
+        this.notifyRunSettled(latestRow)
+      }
     }
   }
 
@@ -333,14 +371,18 @@ export class RunSyncService implements OnModuleInit, OnApplicationBootstrap, OnM
       })
       .where(eq(generationRuns.promptId, row.promptId))
 
+    const updatedRow = {
+      ...row,
+      state: nextState,
+      artifacts: nextArtifacts,
+      error: nextError,
+      finishedAt: nextFinishedAt,
+    }
     if (nextState === 'done' && nextArtifacts.length > 0) {
-      this.notifyRunDone({
-        ...row,
-        state: nextState,
-        artifacts: nextArtifacts,
-        error: nextError,
-        finishedAt: nextFinishedAt,
-      })
+      this.notifyRunDone(updatedRow)
+    }
+    if (SETTLED_RUN_STATES.has(nextState)) {
+      this.notifyRunSettled(updatedRow)
     }
     return true
   }
@@ -360,7 +402,7 @@ export class RunSyncService implements OnModuleInit, OnApplicationBootstrap, OnM
           || !errorEqual(row.error, UNCONFIRMED_AFTER_RESTART_ERROR)
           || row.finishedAt !== null
         if (needsUpdate && canApplyRunState(row.state, 'unknown')) {
-          await this.db
+          const [updated] = await this.db
             .update(generationRuns)
             .set({
               state: 'unknown',
@@ -368,6 +410,8 @@ export class RunSyncService implements OnModuleInit, OnApplicationBootstrap, OnM
               finishedAt: null,
             })
             .where(eq(generationRuns.promptId, row.promptId))
+            .returning()
+          if (updated) this.notifyRunSettled(updated)
         }
         continue
       }
@@ -409,6 +453,7 @@ export class RunSyncService implements OnModuleInit, OnApplicationBootstrap, OnM
       registerCallConversation: (callId, conversationId) => this.registerCallConversation(callId, conversationId),
       unregisterCallConversation: callId => this.unregisterCallConversation(callId),
       onRunRegistered: (promptId, conversationId) => this.onRunRegistered(promptId, conversationId),
+      notifyRunSettled: row => this.notifyRunSettled(row),
     }
   }
 

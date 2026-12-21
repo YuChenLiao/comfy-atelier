@@ -105,3 +105,24 @@ export function SkillInvokeChip({ part }: { part: SkillInvokePart }) {
     </div>
   )
 }
+
+export function ReasoningBlock({ text, defaultOpen = false }: { text: string; defaultOpen?: boolean }) {
+  const [open, setOpen] = useState(defaultOpen)
+  return (
+    <div className="mb-2 rounded-lg border border-[var(--at-border)] bg-[var(--at-elevated)] text-xs">
+      <button
+        type="button"
+        onClick={() => setOpen(v => !v)}
+        className="flex w-full items-center gap-1.5 px-2.5 py-1.5 text-left text-[11px] text-[var(--at-ink-secondary)] hover:text-[var(--at-ink)]"
+      >
+        {open ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+        <span>思考过程</span>
+      </button>
+      {open && (
+        <div className="whitespace-pre-wrap border-t border-[var(--at-border)] px-2.5 py-2 text-[11px] leading-relaxed text-[var(--at-ink-secondary)]">
+          {text}
+        </div>
+      )}
+    </div>
+  )
+}

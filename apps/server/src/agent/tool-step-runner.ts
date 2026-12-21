@@ -30,6 +30,7 @@ export interface StepToolExecutionDeps {
   allowDeliverNotice: boolean
   emit: (event: AtelierSseEvent) => void
   onWorkflowMutated?: () => void
+  onRunRegistered?: (promptId: string) => void
   signal: AbortSignal
 }
 
@@ -58,6 +59,7 @@ export async function executeToolBatchStep(deps: StepToolExecutionDeps): Promise
     allowDeliverNotice,
     emit,
     onWorkflowMutated,
+    onRunRegistered,
     signal,
   } = deps
 
@@ -145,6 +147,7 @@ export async function executeToolBatchStep(deps: StepToolExecutionDeps): Promise
             artifacts: item.artifacts,
           },
         )
+        onRunRegistered?.(item.promptId)
       }
     }
 

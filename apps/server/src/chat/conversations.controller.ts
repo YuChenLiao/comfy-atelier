@@ -19,6 +19,7 @@ import type {
   CreateConversationInput,
   GenerationRunDto,
   MessageDto,
+  PipelineRunDto,
   UpdateConversationInput,
 } from '@atelier/shared'
 import { DRIZZLE } from '../database/database.module.js'
@@ -31,6 +32,7 @@ import { FollowupQueueService } from '../agent/followup-queue.service.js'
 import { AssetsService } from '../assets/assets.service.js'
 import { assertUuid } from '../http-security.js'
 import { DEFAULT_MODE_ID } from '../prompts/builtin-catalog.js'
+import { PipelinesService } from '../pipelines/pipelines.service.js'
 import { PromptsService } from '../prompts/prompts.service.js'
 import { toGenerationRunDto } from '../workbench/run-persistence.js'
 import { WorkbenchService } from '../workbench/workbench.service.js'
@@ -64,6 +66,7 @@ export class ConversationsController {
     @Inject(FollowupQueueService) private readonly followupQueue: FollowupQueueService,
     @Optional() @Inject(AssetsService) private readonly assets?: AssetsService,
     @Optional() @Inject(PromptsService) private readonly prompts?: PromptsService,
+    @Optional() @Inject(PipelinesService) private readonly pipelines?: PipelinesService,
   ) {}
 
   private async buildModeNameMap(): Promise<Map<string, string>> {
@@ -112,6 +115,7 @@ export class ConversationsController {
     conversation: ConversationDto
     messages: MessageDto[]
     runs: GenerationRunDto[]
+    pipelines: PipelineRunDto[]
     activeTurn: ActiveTurnInfo | null
   }> {
     const cleanId = assertUuid(id)
@@ -146,11 +150,15 @@ export class ConversationsController {
       return dto
     })
 
-    const modeMap = await this.buildModeNameMap()
+    const [modeMap, pipelineList] = await Promise.all([
+      this.buildModeNameMap(),
+      this.pipelines ? this.pipelines.listByConversation(cleanId) : Promise.resolve([]),
+    ])
     return {
       conversation: toConversationDto(conv, modeMap),
       messages: msgRows.map(toMessageDto),
       runs,
+      pipelines: pipelineList,
       activeTurn: this.turnLock.getActiveTurn(cleanId),
     }
   }
@@ -217,6 +225,7 @@ export class ConversationsController {
     }
     try {
       this.followupQueue.discard(cleanId)
+      this.pipelines?.discardConversation(cleanId)
       await this.db.delete(conversations).where(eq(conversations.id, cleanId))
       return { ok: true }
     } finally {

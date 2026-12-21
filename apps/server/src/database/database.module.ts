@@ -182,6 +182,32 @@ CREATE TABLE IF NOT EXISTS prompt_skills (
 ALTER TABLE prompt_skills ADD COLUMN IF NOT EXISTS ref_docs jsonb NOT NULL DEFAULT '[]'::jsonb;
 CREATE INDEX IF NOT EXISTS idx_prompt_skills_kind_created
   ON prompt_skills (kind, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS pipeline_runs (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  conversation_id uuid NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+  title text NOT NULL DEFAULT '多阶段创作流水线',
+  status text NOT NULL DEFAULT 'drafting',
+  pick_mode text NOT NULL DEFAULT 'manual',
+  draft_workflow_id text NOT NULL,
+  draft_count integer NOT NULL DEFAULT 4,
+  draft_vars jsonb NOT NULL DEFAULT '{}'::jsonb,
+  draft_prompt_ids jsonb NOT NULL DEFAULT '[]'::jsonb,
+  candidates jsonb NOT NULL DEFAULT '[]'::jsonb,
+  picked_prompt_id text,
+  picked_artifact_index integer,
+  picked_asset_id uuid,
+  picked_path text,
+  refine_config jsonb NOT NULL DEFAULT '{"mode":"deterministic"}'::jsonb,
+  refine_prompt_id text,
+  refine_artifacts jsonb NOT NULL DEFAULT '[]'::jsonb,
+  error text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  finished_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS idx_pipeline_runs_conversation_created
+  ON pipeline_runs (conversation_id, created_at DESC);
 `
 
 export async function ensureRagExtensionDdl(

@@ -1,6 +1,15 @@
 import type { ReactNode } from 'react'
 import { Compass, Sparkles } from 'lucide-react'
-import type { GenerationRunDto, MessageDto, RunArtifact, RunStatusDto } from '@atelier/shared'
+import type {
+  AdvancePipelineInput,
+  GenerationRunDto,
+  MessageDto,
+  PipelineRunDto,
+  RunArtifact,
+  RunStatusDto,
+  WorkflowListItemDto,
+} from '@atelier/shared'
+import { parsePipelineToolResult, PipelineCard } from '../pipelines/index.js'
 import { BatchGridCard, GenerationRunCard } from '../runs/index.js'
 import type { BatchAddToChatOutcome, BatchLightboxItem, ParsedBatchResult } from '../runs/index.js'
 import { CritiqueResultCard, parseCritiqueToolResult } from './CritiqueResultCard.js'
@@ -24,6 +33,10 @@ interface ToolMessageBlockProps {
   onOpenAssetById?: (assetId: string) => void
   onOpenMaterialByRef?: (ref: string, kind: 'entry' | 'collection') => void
   onStartConversationWithMode?: (modeId: string) => void
+  pipelinesById?: ReadonlyMap<string, PipelineRunDto>
+  workflows?: readonly WorkflowListItemDto[]
+  onAdvancePipeline?: (pipelineId: string, input: AdvancePipelineInput) => Promise<void>
+  onCancelPipeline?: (pipelineId: string) => Promise<void>
 }
 
 export function ToolMessageBlock({
@@ -44,6 +57,10 @@ export function ToolMessageBlock({
   onOpenAssetById,
   onOpenMaterialByRef,
   onStartConversationWithMode,
+  pipelinesById,
+  workflows,
+  onAdvancePipeline,
+  onCancelPipeline,
 }: ToolMessageBlockProps) {
   const blocks: ReactNode[] = []
 
@@ -105,6 +122,27 @@ export function ToolMessageBlock({
             )}
           </div>,
         )
+      }
+    }
+
+    const parsedPipeline = parsePipelineToolResult(part)
+    if (parsedPipeline && onAdvancePipeline && onCancelPipeline) {
+      const livePipeline = pipelinesById?.get(parsedPipeline.pipelineId) ?? parsedPipeline.snapshot
+      if (livePipeline) {
+        blocks.push(
+          <PipelineCard
+            key={`pipeline-${part.callId}-${livePipeline.id}`}
+            pipeline={livePipeline}
+            workflows={workflows ?? []}
+            runsByPromptId={runsByPromptId}
+            liveStatusByPromptId={liveStatusByPromptId}
+            busy={disabled}
+            onAdvance={onAdvancePipeline}
+            onCancel={onCancelPipeline}
+            onOpenLightbox={onOpenLightbox}
+          />,
+        )
+        continue
       }
     }
 

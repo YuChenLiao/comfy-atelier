@@ -333,6 +333,7 @@ export function App() {
           onSelectMode={handleSelectMode}
           onManageModes={() => { setSettingsTab('modes'); setSettingsOpen(true) }}
           onStartConversationWithMode={modeId => void session.createConversation(false, { modeId })}
+          pipelineCtx={session.pipelineCtx}
         />
 
         <Composer

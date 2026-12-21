@@ -16,6 +16,10 @@ import type {
   MaterialRole,
   MessagePart,
   MessageRole,
+  PipelineDraftCandidateDto,
+  PipelinePickMode,
+  PipelineRefineConfigDto,
+  PipelineStatus,
   RagSourceType,
   RunArtifact,
   RunState,
@@ -166,4 +170,30 @@ export const promptSkills = pgTable('prompt_skills', {
   references: jsonb('ref_docs').$type<SkillReferenceDto[]>().notNull().default([]),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+})
+
+export const pipelineRuns = pgTable('pipeline_runs', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  conversationId: uuid('conversation_id')
+    .notNull()
+    .references(() => conversations.id, { onDelete: 'cascade' }),
+  title: text('title').notNull().default('多阶段创作流水线'),
+  status: text('status').$type<PipelineStatus>().notNull().default('drafting'),
+  pickMode: text('pick_mode').$type<PipelinePickMode>().notNull().default('manual'),
+  draftWorkflowId: text('draft_workflow_id').notNull(),
+  draftCount: integer('draft_count').notNull().default(4),
+  draftVars: jsonb('draft_vars').$type<Record<string, unknown>>().notNull().default({}),
+  draftPromptIds: jsonb('draft_prompt_ids').$type<string[]>().notNull().default([]),
+  candidates: jsonb('candidates').$type<PipelineDraftCandidateDto[]>().notNull().default([]),
+  pickedPromptId: text('picked_prompt_id'),
+  pickedArtifactIndex: integer('picked_artifact_index'),
+  pickedAssetId: uuid('picked_asset_id'),
+  pickedPath: text('picked_path'),
+  refineConfig: jsonb('refine_config').$type<PipelineRefineConfigDto>().notNull(),
+  refinePromptId: text('refine_prompt_id'),
+  refineArtifacts: jsonb('refine_artifacts').$type<RunArtifact[]>().notNull().default([]),
+  error: text('error'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  finishedAt: timestamp('finished_at', { withTimezone: true }),
 })

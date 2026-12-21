@@ -1,16 +1,19 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
+  AdvancePipelineInput,
   AssetItemDto,
   ConversationDto,
   GenerationRunDto,
   LlmProviderId,
   MessageDto,
   ModelInfo,
+  PipelineRunDto,
   PublicSettings,
   RegionEditInput,
   RunArtifact,
   RunStatusDto,
   WorkbenchStatusDto,
+  WorkflowListItemDto,
 } from '@atelier/shared'
 import { api } from '../../api/client.js'
 import { streamChatTurn } from '../../api/sse.js'
@@ -36,6 +39,14 @@ function mergeRunStatus(prev: Map<string, GenerationRunDto>, run: RunStatusDto):
   return next
 }
 
+function upsertPipeline(prev: PipelineRunDto[], nextItem: PipelineRunDto): PipelineRunDto[] {
+  const idx = prev.findIndex(p => p.id === nextItem.id)
+  if (idx < 0) return [nextItem, ...prev]
+  const copy = [...prev]
+  copy[idx] = nextItem
+  return copy
+}
+
 export function useChatSession(opts?: { onSkillsMutated?: () => void }) {
   const onSkillsMutatedRef = useRef(opts?.onSkillsMutated)
   onSkillsMutatedRef.current = opts?.onSkillsMutated
@@ -46,6 +57,8 @@ export function useChatSession(opts?: { onSkillsMutated?: () => void }) {
   const [activeId, setActiveId] = useState<string | null>(null)
   const [messages, setMessages] = useState<MessageDto[]>([])
   const [runsByPromptId, setRunsByPromptId] = useState<Map<string, GenerationRunDto>>(new Map())
+  const [pipelines, setPipelines] = useState<PipelineRunDto[]>([])
+  const [workflows, setWorkflows] = useState<WorkflowListItemDto[]>([])
   const [latestAsset, setLatestAsset] = useState<AssetItemDto | null>(null)
 
   const [provider, setProvider] = useState<LlmProviderId>('deepseek')
@@ -77,6 +90,7 @@ export function useChatSession(opts?: { onSkillsMutated?: () => void }) {
 
   const refreshWorkbench = useCallback(() => {
     void api.getWorkbenchStatus().then(setWorkbench).catch(() => {})
+    void api.listWorkflows().then(r => setWorkflows(r.workflows)).catch(() => {})
   }, [])
 
   useEffect(() => {
@@ -92,6 +106,7 @@ export function useChatSession(opts?: { onSkillsMutated?: () => void }) {
         setModel(cfg.defaultModel)
         setConversations(convList.conversations)
         setWorkbench(wb)
+        void api.listWorkflows().then(r => setWorkflows(r.workflows)).catch(() => {})
         if (convList.conversations.length > 0) setActiveId(convList.conversations[0]!.id)
         await refreshModels()
       } catch (err) {
@@ -106,6 +121,7 @@ export function useChatSession(opts?: { onSkillsMutated?: () => void }) {
       setIsLoadingConversation(false)
       setMessages([])
       setRunsByPromptId(new Map())
+      setPipelines([])
       return
     }
     if (skipNextLoadIdRef.current === activeId) {
@@ -124,6 +140,7 @@ export function useChatSession(opts?: { onSkillsMutated?: () => void }) {
         setProvider(detail.conversation.provider)
         setModel(detail.conversation.model)
         setRunsByPromptId(new Map(detail.runs.map(r => [r.promptId, r])))
+        setPipelines(detail.pipelines ?? [])
         if (detail.activeTurn && !ownTurnIdsRef.current.has(detail.activeTurn.turnId)) {
           streams.beginRemoteStream(activeId)
         }
@@ -142,6 +159,7 @@ export function useChatSession(opts?: { onSkillsMutated?: () => void }) {
       if (activeIdRef.current !== conversationId) return
       setMessages(detail.messages)
       setRunsByPromptId(new Map(detail.runs.map(r => [r.promptId, r])))
+      setPipelines(detail.pipelines ?? [])
       if (detail.activeTurn && !ownTurnIdsRef.current.has(detail.activeTurn.turnId)) {
         streams.beginRemoteStream(conversationId)
       }
@@ -166,6 +184,10 @@ export function useChatSession(opts?: { onSkillsMutated?: () => void }) {
     onRunRegistered: run => setRunsByPromptId(prev => new Map(prev).set(run.promptId, run)),
     onRunUpdated: run => setRunsByPromptId(prev => mergeRunStatus(prev, run)),
     onAssetCreated: asset => setLatestAsset(asset),
+    onPipelineUpdated: pipeline => {
+      if (activeIdRef.current !== pipeline.conversationId) return
+      setPipelines(prev => upsertPipeline(prev, pipeline))
+    },
     onConversationUpdated: (convId, title) => {
       if (title) setConversations(prev => prev.map(c => (c.id === convId ? { ...c, title } : c)))
     },
@@ -186,6 +208,7 @@ export function useChatSession(opts?: { onSkillsMutated?: () => void }) {
     setActiveId(conv.id)
     setMessages([])
     setRunsByPromptId(new Map())
+    setPipelines([])
     return conv
   }
 
@@ -346,6 +369,23 @@ export function useChatSession(opts?: { onSkillsMutated?: () => void }) {
     })()
   }
 
+  const advancePipeline = useCallback(async (pipelineId: string, input: AdvancePipelineInput): Promise<void> => {
+    setErrorBanner('')
+    const updated = await api.advancePipeline(pipelineId, input)
+    setPipelines(prev => upsertPipeline(prev, updated))
+  }, [])
+
+  const cancelPipeline = useCallback(async (pipelineId: string): Promise<void> => {
+    setErrorBanner('')
+    const updated = await api.cancelPipeline(pipelineId)
+    setPipelines(prev => upsertPipeline(prev, updated))
+  }, [])
+
+  const pipelineCtx = useMemo(
+    () => ({ pipelines, workflows, onAdvance: advancePipeline, onCancel: cancelPipeline }),
+    [pipelines, workflows, advancePipeline, cancelPipeline],
+  )
+
   return {
     settings, setSettings,
     workbench, refreshWorkbench,
@@ -354,6 +394,7 @@ export function useChatSession(opts?: { onSkillsMutated?: () => void }) {
     activeId,
     messages,
     runsByPromptId, setRunsByPromptId,
+    pipelines, pipelineCtx,
     latestAsset,
     provider, setProvider,
     model, setModel,

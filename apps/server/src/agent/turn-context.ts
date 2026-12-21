@@ -6,6 +6,7 @@ import type { AtelierDb } from '../database/database.module.js'
 import { conversations } from '../database/schema.js'
 import type { ConversationModeSnapshot } from '../database/schema.js'
 import type { MaterialsService } from '../materials/materials.service.js'
+import type { PipelinesService } from '../pipelines/pipelines.service.js'
 import { MODE_CREATOR_ID } from '../prompts/builtin-catalog.js'
 import type { PromptsService } from '../prompts/prompts.service.js'
 import type { RagSearchService } from '../rag/rag-search.service.js'
@@ -13,6 +14,7 @@ import type { VlmCritiqueService } from '../vision/vlm-critique.service.js'
 import type { WorkbenchService } from '../workbench/workbench.service.js'
 import { buildSystemPrompt } from './agent-prompts.js'
 import { createAtelierNativeTools, wrapCoreMaterialTool } from './atelier-tools.js'
+import { createPipelineTools } from './pipeline-tools.js'
 import { createReadSkillTool, createSaveCreativeModeTool } from './skill-tools.js'
 import type { SessionToolGroup } from './tool-loader.js'
 
@@ -29,6 +31,7 @@ export function assembleAgentTools(opts: {
   ragSearch?: RagSearchService
   vision?: VlmCritiqueService
   prompts?: PromptsService
+  pipelines?: PipelinesService
   activeModeSnapshot?: ConversationModeSnapshot | null
   allowMaterialize: boolean
   preferredVisionTarget?: { provider: LlmProviderId; model: string }
@@ -48,6 +51,7 @@ export function assembleAgentTools(opts: {
     ...(opts.prompts
       ? [createReadSkillTool(opts.prompts, opts.activeModeSnapshot), createSaveCreativeModeTool(opts.prompts)]
       : []),
+    ...(opts.pipelines ? createPipelineTools(opts.pipelines) : []),
   ]
 }
 

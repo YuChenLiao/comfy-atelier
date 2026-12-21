@@ -1,22 +1,26 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import ReactMarkdown from 'react-markdown'
-import { ChevronDown, ChevronRight, Film, Layers, Music, Sparkles, Wrench } from 'lucide-react'
+import { Film, Layers, Music, Sparkles, Wrench } from 'lucide-react'
 import type {
+  AdvancePipelineInput,
   AssetRefPart,
   GenerationRunDto,
   MaterialRefPart,
   MessageDto,
+  PipelineRunDto,
   PromptSkillDto,
   RegionEditPart,
   RunArtifact,
   RunStatusDto,
   SkillInvokePart,
+  WorkflowListItemDto,
 } from '@atelier/shared'
 import { api } from '../../api/client.js'
 import { cropViewportStyle, MATERIAL_ROLE_LABELS, materialRefKey } from '../materials/index.js'
+import { parsePipelineToolResult, PipelineCard } from '../pipelines/index.js'
 import { GenerationRunCard, parseBatchToolResult } from '../runs/index.js'
 import type { BatchAddToChatOutcome, BatchLightboxItem, ParsedBatchResult } from '../runs/index.js'
-import { EmptyWelcomeView, SkillInvokeChip } from './EmptyWelcomeView.js'
+import { EmptyWelcomeView, ReasoningBlock, SkillInvokeChip } from './EmptyWelcomeView.js'
 import { RegionEditBubbleCard } from './RegionEditBubbleCard.js'
 import { ToolMessageBlock } from './ToolMessageBlock.js'
 
@@ -25,6 +29,9 @@ function formatToolDisplayName(name: string): string {
   if (name === 'atelier_critique_image') return '视觉审图'
   if (name === 'atelier_read_skill') return '读取通用技能'
   if (name === 'atelier_save_creative_mode') return '保存创作模式'
+  if (name === 'atelier_start_pipeline') return '启动接力流水线'
+  if (name === 'atelier_get_pipeline') return '查询流水线进度'
+  if (name === 'atelier_cancel_pipeline') return '取消接力流水线'
   return name
 }
 
@@ -57,27 +64,12 @@ interface ChatTimelineProps {
   onSelectMode?: (modeId: string) => void
   onManageModes?: () => void
   onStartConversationWithMode?: (modeId: string) => void
-}
-
-function ReasoningBlock({ text, defaultOpen = false }: { text: string; defaultOpen?: boolean }) {
-  const [open, setOpen] = useState(defaultOpen)
-  return (
-    <div className="mb-2 rounded-lg border border-[var(--at-border)] bg-[var(--at-elevated)] text-xs">
-      <button
-        type="button"
-        onClick={() => setOpen(v => !v)}
-        className="flex w-full items-center gap-1.5 px-2.5 py-1.5 text-left text-[11px] text-[var(--at-ink-secondary)] hover:text-[var(--at-ink)]"
-      >
-        {open ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-        <span>思考过程</span>
-      </button>
-      {open && (
-        <div className="whitespace-pre-wrap border-t border-[var(--at-border)] px-2.5 py-2 text-[11px] leading-relaxed text-[var(--at-ink-secondary)]">
-          {text}
-        </div>
-      )}
-    </div>
-  )
+  pipelineCtx?: {
+    pipelines: PipelineRunDto[]
+    workflows: WorkflowListItemDto[]
+    onAdvance: (pipelineId: string, input: AdvancePipelineInput) => Promise<void>
+    onCancel: (pipelineId: string) => Promise<void>
+  }
 }
 
 export function ChatTimeline({
@@ -109,6 +101,7 @@ export function ChatTimeline({
   onSelectMode,
   onManageModes,
   onStartConversationWithMode,
+  pipelineCtx,
 }: ChatTimelineProps) {
   const bottomRef = useRef<HTMLDivElement>(null)
 
@@ -116,8 +109,9 @@ export function ChatTimeline({
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [messages.length, streamingText, streamingReasoning, activeToolCalls.length])
 
-  const { renderedPromptIds, toolCallQueryById, parsedBatchByCallId } = useMemo(() => {
+  const { renderedPromptIds, renderedPipelineIds, toolCallQueryById, parsedBatchByCallId } = useMemo(() => {
     const rendered = new Set<string>()
+    const renderedPipes = new Set<string>()
     const queries = new Map<string, string>()
     const argsById = new Map<string, Record<string, unknown>>()
     const batches = new Map<string, ParsedBatchResult>()
@@ -142,9 +136,9 @@ export function ChatTimeline({
       if (msg.role !== 'tool') continue
       for (const part of msg.parts) {
         if (part.type === 'tool_result') {
-          if (part.promptIds) {
-            for (const pid of part.promptIds) rendered.add(pid)
-          }
+          if (part.promptIds) for (const pid of part.promptIds) rendered.add(pid)
+          const parsedPipe = parsePipelineToolResult(part)
+          if (parsedPipe) renderedPipes.add(parsedPipe.pipelineId)
           const parsedBatch = parseBatchToolResult(part, argsById.get(part.callId))
           if (parsedBatch) {
             batches.set(part.callId, parsedBatch)
@@ -153,13 +147,22 @@ export function ChatTimeline({
         }
       }
     }
-    return { renderedPromptIds: rendered, toolCallQueryById: queries, parsedBatchByCallId: batches }
-  }, [messages])
+    for (const pipe of pipelineCtx?.pipelines ?? []) {
+      for (const pid of pipe.draftPromptIds) rendered.add(pid)
+      if (pipe.refinePromptId) rendered.add(pipe.refinePromptId)
+    }
+    return { renderedPromptIds: rendered, renderedPipelineIds: renderedPipes, toolCallQueryById: queries, parsedBatchByCallId: batches }
+  }, [messages, pipelineCtx?.pipelines])
+  const pipelinesById = useMemo(
+    () => new Map((pipelineCtx?.pipelines ?? []).map(p => [p.id, p])),
+    [pipelineCtx?.pipelines],
+  )
+  const standalonePipelines = (pipelineCtx?.pipelines ?? []).filter(p => !renderedPipelineIds.has(p.id))
   const standaloneRuns = [...runsByPromptId.values()]
     .filter(run => !renderedPromptIds.has(run.promptId))
     .sort((a, b) => a.submittedAt.localeCompare(b.submittedAt))
 
-  if (messages.length === 0 && standaloneRuns.length === 0 && !isStreaming && !streamingText && !streamingReasoning) {
+  if (messages.length === 0 && standaloneRuns.length === 0 && standalonePipelines.length === 0 && !isStreaming && !streamingText && !streamingReasoning) {
     return (
       <EmptyWelcomeView
         disabled={disabled}
@@ -413,12 +416,24 @@ export function ChatTimeline({
                 onOpenAssetById={onOpenAssetById}
                 onOpenMaterialByRef={onOpenMaterialByRef}
                 onStartConversationWithMode={onStartConversationWithMode}
+                pipelinesById={pipelinesById}
+                workflows={pipelineCtx?.workflows}
+                onAdvancePipeline={pipelineCtx?.onAdvance}
+                onCancelPipeline={pipelineCtx?.onCancel}
               />
             )
           }
 
           return null
         })}
+
+        {standalonePipelines.length > 0 && pipelineCtx && (
+          <div className="space-y-3 pl-10">
+            {standalonePipelines.map(pipe => (
+              <PipelineCard key={pipe.id} pipeline={pipe} workflows={pipelineCtx.workflows} runsByPromptId={runsByPromptId} liveStatusByPromptId={liveStatusByPromptId} busy={disabled} onAdvance={pipelineCtx.onAdvance} onCancel={pipelineCtx.onCancel} onOpenLightbox={onOpenLightbox} />
+            ))}
+          </div>
+        )}
 
         {standaloneRuns.length > 0 && (
           <div className="space-y-3 pl-10">

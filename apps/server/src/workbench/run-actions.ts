@@ -35,6 +35,7 @@ export interface RunActionDeps {
   registerCallConversation: (callId: string, conversationId: string) => void
   unregisterCallConversation: (callId: string) => void
   onRunRegistered: (promptId: string, conversationId: string) => Promise<void>
+  notifyRunSettled?: (row: typeof generationRuns.$inferSelect) => void
 }
 
 export async function executeRecheckRun(
@@ -175,7 +176,7 @@ export async function executeCancelRun(
   }
 
   if (row && canApplyRunState(row.state, 'cancelled')) {
-    await deps.db
+    const [updated] = await deps.db
       .update(generationRuns)
       .set({
         state: 'cancelled',
@@ -183,6 +184,8 @@ export async function executeCancelRun(
         error: { ...CANCELLED_BY_USER_ERROR },
       })
       .where(eq(generationRuns.promptId, promptId))
+      .returning()
+    if (updated) deps.notifyRunSettled?.(updated)
   }
 
   const status = await deps.workbench.getRunStatus(promptId)
@@ -268,7 +271,7 @@ export async function executeInterruptRunningRuns(
     }
     const row = rowByPromptId.get(promptId)
     if (row && canApplyRunState(row.state, 'cancelled')) {
-      await deps.db
+      const [updated] = await deps.db
         .update(generationRuns)
         .set({
           state: 'cancelled',
@@ -276,6 +279,8 @@ export async function executeInterruptRunningRuns(
           error: { ...CANCELLED_BY_USER_ERROR },
         })
         .where(eq(generationRuns.promptId, promptId))
+        .returning()
+      if (updated) deps.notifyRunSettled?.(updated)
       cancelledCount += 1
       const status = await deps.workbench.getRunStatus(promptId)
       if (status) {

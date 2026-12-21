@@ -3,13 +3,13 @@ import type { ActiveTurnInfo } from '@atelier/shared'
 
 export interface AcquireTurnLockOptions {
   turnId?: string
-  source?: 'user' | 'reactive'
+  source?: 'user' | 'reactive' | 'pipeline'
   abortController?: AbortController
 }
 
 interface LockEntry {
   turnId?: string
-  source?: 'user' | 'reactive'
+  source?: 'user' | 'reactive' | 'pipeline'
   abortController?: AbortController
 }
 

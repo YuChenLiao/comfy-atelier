@@ -6,6 +6,7 @@ import { DatabaseModule } from './database/database.module.js'
 import { EventsModule } from './events/events.module.js'
 import { LlmModule } from './llm/llm.module.js'
 import { MaterialsModule } from './materials/materials.module.js'
+import { PipelinesModule } from './pipelines/pipelines.module.js'
 import { PromptsModule } from './prompts/prompts.module.js'
 import { RagModule } from './rag/rag.module.js'
 import { SettingsModule } from './settings/settings.module.js'
@@ -23,6 +24,7 @@ import { WorkflowsModule } from './workflows/workflows.module.js'
     AssetsModule,
     VisionModule,
     MaterialsModule,
+    PipelinesModule,
     PromptsModule,
     RagModule,
     LlmModule,

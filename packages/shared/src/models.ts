@@ -9,7 +9,7 @@ export type ReactiveFollowupMode = 'off' | 'done-only' | 'all'
 
 export interface ActiveTurnInfo {
   turnId: string
-  source: 'user' | 'reactive'
+  source: 'user' | 'reactive' | 'pipeline'
 }
 
 export interface ModelInfo {

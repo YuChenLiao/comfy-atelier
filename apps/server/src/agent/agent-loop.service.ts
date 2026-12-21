@@ -17,6 +17,7 @@ import { ConversationEventBus } from '../events/conversation-event-bus.service.j
 import { LlmRouterService } from '../llm/llm-router.service.js'
 import type { LlmToolDef } from '../llm/llm.types.js'
 import { MaterialsService } from '../materials/materials.service.js'
+import { PipelinesService } from '../pipelines/pipelines.service.js'
 import { PromptsService } from '../prompts/prompts.service.js'
 import { RagIngestionService } from '../rag/rag-ingestion.service.js'
 import { RagSearchService } from '../rag/rag-search.service.js'
@@ -24,23 +25,13 @@ import { SettingsService } from '../settings/settings.service.js'
 import { VlmCritiqueService } from '../vision/vlm-critique.service.js'
 import { RunSyncService } from '../workbench/run-sync.service.js'
 import { WorkbenchService } from '../workbench/workbench.service.js'
-import {
-  buildAssistantMessageParts,
-  deriveTitle,
-  sanitizeHistoryMedia,
-  stampTurnId,
-  toMessageDto,
-} from './agent-prompts.js'
+import { buildAssistantMessageParts, deriveTitle, sanitizeHistoryMedia, stampTurnId, toMessageDto } from './agent-prompts.js'
 import { computeNextCompactWatermark, projectHistoryForLlm } from './context-compactor.js'
 import type { SequencedMessage } from './context-compactor.js'
 import { ConversationTurnLock } from './conversation-turn-lock.service.js'
 import { FollowupQueueService } from './followup-queue.service.js'
-import {
-  buildReactiveToolResolver,
-  formatReactiveNoticeText,
-  REACTIVE_RETRY_MAX_STEPS,
-  ReactiveRetryTracker,
-} from './reactive-retry.js'
+import { runPipelineRefineTurn } from './pipeline-refine-turn.js'
+import { buildReactiveToolResolver, formatReactiveNoticeText, REACTIVE_RETRY_MAX_STEPS, ReactiveRetryTracker } from './reactive-retry.js'
 import { createSessionToolLoader, detectRequiredGroupsFromHistory, parseStoredToolGroups } from './tool-loader.js'
 import type { SessionToolGroup } from './tool-loader.js'
 import { executeToolBatchStep } from './tool-step-runner.js'
@@ -57,6 +48,7 @@ interface StepToolResolver {
   resolveTool: (name: string) => ToolSpec | undefined
   allowDeliverNotice: boolean
   onStepComplete?: () => Promise<void>
+  onRunRegistered?: (promptId: string) => void
 }
 
 @Injectable()
@@ -79,6 +71,7 @@ export class AgentLoopService implements OnModuleInit {
     @Optional() @Inject(RagIngestionService) private readonly ragIngestion?: RagIngestionService,
     @Optional() @Inject(VlmCritiqueService) private readonly vision?: VlmCritiqueService,
     @Optional() @Inject(PromptsService) private readonly prompts?: PromptsService,
+    @Optional() @Inject(PipelinesService) private readonly pipelines?: PipelinesService,
   ) {}
 
   private getAllTools(
@@ -93,6 +86,7 @@ export class AgentLoopService implements OnModuleInit {
       ragSearch: this.ragSearch,
       vision: this.vision,
       prompts: this.prompts,
+      pipelines: this.pipelines,
       activeModeSnapshot,
       allowMaterialize,
       preferredVisionTarget,
@@ -118,6 +112,22 @@ export class AgentLoopService implements OnModuleInit {
   onModuleInit(): void {
     this.followupQueue?.registerRunner((conversationId, mergedNotice) =>
       this.runReactiveTurn(conversationId, mergedNotice))
+    this.pipelines?.registerAgentBridge({
+      isLocked: cid => this.turnLock.isLocked(cid),
+      tryAcquire: (cid, turnId) => this.turnLock.tryAcquire(cid, { turnId, source: 'pipeline' }),
+      onLockRelease: listener => this.turnLock.onRelease(listener),
+      runRefineTurn: req => {
+        void runPipelineRefineTurn({
+          db: this.db,
+          settings: this.settings,
+          prompts: this.prompts,
+          eventBus: this.eventBus,
+          getAllTools: (a, p, m) => this.getAllTools(a, p, m),
+          loadRawHistory: cid => this.loadRawHistory(cid),
+          executeModelLoop: opts => this.executeModelLoop(opts),
+        }, req)
+      },
+    })
   }
 
   async runTurn(
@@ -141,18 +151,9 @@ export class AgentLoopService implements OnModuleInit {
       send({ type: 'turn_end', conversationId, ...(aborted ? { aborted: true } : {}) })
     }
 
-    const releaseLock = this.turnLock.tryAcquire(conversationId, {
-      turnId,
-      source: 'user',
-      ...(abortController ? { abortController } : {}),
-    })
+    const releaseLock = this.turnLock.tryAcquire(conversationId, { turnId, source: 'user', ...(abortController ? { abortController } : {}) })
     if (!releaseLock) {
-      emit({
-        type: 'turn_error',
-        turnId,
-        code: 'turn_in_progress',
-        message: '当前会话已有进行中的对话回合，请等待完成或先停止后再发送。',
-      })
+      emit({ type: 'turn_error', turnId, code: 'turn_in_progress', message: '当前会话已有进行中的对话回合，请等待完成或先停止后再发送。' })
       emit({ type: 'turn_end', conversationId, turnId })
       return
     }
@@ -204,7 +205,12 @@ export class AgentLoopService implements OnModuleInit {
         this.getAllTools(true, { provider, model }, promptCtx.frozenModeSnapshot),
         parseStoredToolGroups(conv.enabledToolGroups),
       )
-      toolSession.enableGroups([...detectRequiredGroupsFromHistory(rawHistory), ...promptCtx.extraGroups])
+      const hasPipelines = await this.pipelines?.hasForConversation(conversationId)
+      toolSession.enableGroups([
+        ...detectRequiredGroupsFromHistory(rawHistory),
+        ...promptCtx.extraGroups,
+        ...(hasPipelines ? (['pipeline'] as SessionToolGroup[]) : []),
+      ])
       const currentCompactSeq = Number(conv.compactBeforeSeq ?? 0)
       const nextCompactSeq = computeNextCompactWatermark(rawHistory, currentCompactSeq)
       const compacted = nextCompactSeq > currentCompactSeq
@@ -278,23 +284,15 @@ export class AgentLoopService implements OnModuleInit {
       send({ type: 'turn_end', conversationId, ...(aborted ? { aborted: true } : {}) })
     }
 
-    const releaseLock = this.turnLock.tryAcquire(conversationId, {
-      turnId,
-      source: 'reactive',
-      abortController,
-    })
+    const releaseLock = this.turnLock.tryAcquire(conversationId, { turnId, source: 'reactive', abortController })
     if (!releaseLock) {
       this.followupQueue?.enqueue(conversationId, noticeText)
       return
     }
 
     try {
-      const [conv] = await this.db
-        .select()
-        .from(conversations)
-        .where(eq(conversations.id, conversationId))
+      const [conv] = await this.db.select().from(conversations).where(eq(conversations.id, conversationId))
       if (!conv) return
-
       const cfg = await this.settings.resolve()
       const provider: LlmProviderId = conv.provider ?? cfg.defaultProvider
       const model: string = conv.model || cfg.defaultModel
@@ -473,18 +471,12 @@ export class AgentLoopService implements OnModuleInit {
         allowDeliverNotice: toolResolver.allowDeliverNotice,
         emit,
         onWorkflowMutated: () => this.ragIngestion?.schedulePersonalSync(),
+        ...(toolResolver.onRunRegistered ? { onRunRegistered: toolResolver.onRunRegistered } : {}),
         signal,
       })
 
       if (toolResultParts.length > 0) {
-        const [tRow] = await this.db
-          .insert(messages)
-          .values({
-            conversationId,
-            role: 'tool',
-            parts: toolResultParts,
-          })
-          .returning()
+        const [tRow] = await this.db.insert(messages).values({ conversationId, role: 'tool', parts: toolResultParts }).returning()
         const tDto = toMessageDto(tRow!)
         history.push(tDto)
         emit({ type: 'message_committed', message: tDto })
