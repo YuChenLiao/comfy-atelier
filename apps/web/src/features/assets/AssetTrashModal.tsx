@@ -1,7 +1,8 @@
 import { useState } from 'react'
-import { RotateCcw, Trash2, X } from 'lucide-react'
+import { RotateCcw, Trash2 } from 'lucide-react'
 import type { AssetItemDto } from '@atelier/shared'
 import { api } from '../../api/client.js'
+import { Modal, ModalHeader } from '../../components/index.js'
 
 interface AssetTrashModalProps {
   items: AssetItemDto[]
@@ -22,67 +23,50 @@ export function AssetTrashModal({
   const [busy, setBusy] = useState(false)
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
-      onClick={onClose}
-    >
-      <div
-        className="flex max-h-[82vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[var(--at-border-strong)] bg-[var(--at-surface)] text-[var(--at-ink)] shadow-2xl"
-        onClick={e => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between border-b border-[var(--at-border)] px-4 py-3">
-          <div className="flex items-center gap-2">
-            <Trash2 className="h-4 w-4 text-rose-500" />
-            <h3 className="text-sm font-semibold">资产回收站 ({items.length})</h3>
-          </div>
-          <div className="flex items-center gap-2">
-            {items.length > 0 && (
-              confirmEmpty ? (
-                <div className="flex items-center gap-1.5 text-xs">
-                  <span className="text-rose-600 dark:text-rose-300">确认永久清空？</span>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={async () => {
-                      setBusy(true)
-                      try {
-                        await onEmptyTrash()
-                        setConfirmEmpty(false)
-                      } finally {
-                        setBusy(false)
-                      }
-                    }}
-                    className="rounded-md bg-rose-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-rose-700 disabled:opacity-50"
-                  >
-                    确认清空
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmEmpty(false)}
-                    className="rounded-md border border-[var(--at-border)] px-2 py-1 text-[11px] hover:bg-[var(--at-hover)]"
-                  >
-                    取消
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setConfirmEmpty(true)}
-                  className="rounded-md border border-rose-500/35 bg-rose-500/10 px-2.5 py-1 text-xs font-medium text-rose-600 hover:bg-rose-500/20 dark:text-rose-300"
-                >
-                  清空回收站
-                </button>
-              )
-            )}
+    <Modal ariaLabel="资产回收站" onClose={onClose} closeOnBackdrop size="2xl" panelClassName="max-h-[82vh]">
+      <ModalHeader
+        title={`资产回收站 (${items.length})`}
+        icon={<Trash2 className="h-4 w-4 text-rose-500" />}
+        onClose={onClose}
+        extra={items.length > 0 ? (
+          confirmEmpty ? (
+            <div className="flex items-center gap-1.5 text-xs">
+              <span className="text-rose-600 dark:text-rose-300">确认永久清空？</span>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true)
+                  try {
+                    await onEmptyTrash()
+                    setConfirmEmpty(false)
+                  } finally {
+                    setBusy(false)
+                  }
+                }}
+                className="rounded-md bg-rose-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-rose-700 disabled:opacity-50"
+              >
+                确认清空
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmEmpty(false)}
+                className="rounded-md border border-[var(--at-border)] px-2 py-1 text-[11px] hover:bg-[var(--at-hover)]"
+              >
+                取消
+              </button>
+            </div>
+          ) : (
             <button
               type="button"
-              onClick={onClose}
-              className="rounded-lg p-1 text-[var(--at-ink-muted)] hover:bg-[var(--at-hover)] hover:text-[var(--at-ink)]"
+              onClick={() => setConfirmEmpty(true)}
+              className="rounded-md border border-rose-500/35 bg-rose-500/10 px-2.5 py-1 text-xs font-medium text-rose-600 hover:bg-rose-500/20 dark:text-rose-300"
             >
-              <X className="h-4 w-4" />
+              清空回收站
             </button>
-          </div>
-        </div>
+          )
+        ) : undefined}
+      />
 
         <div className="flex-1 overflow-y-auto p-4">
           {items.length === 0 ? (
@@ -129,7 +113,6 @@ export function AssetTrashModal({
             </div>
           )}
         </div>
-      </div>
-    </div>
+    </Modal>
   )
 }

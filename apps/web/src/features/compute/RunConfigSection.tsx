@@ -1,4 +1,5 @@
 import type { ReactiveFollowupMode, RunConfigDto, RunConfigUpdateInput } from '@atelier/shared'
+import { Switch } from '../../components/index.js'
 
 interface RunConfigSectionProps {
   config: RunConfigDto | null
@@ -11,38 +12,6 @@ const FOLLOWUP_OPTIONS: Array<{ value: ReactiveFollowupMode; label: string }> = 
   { value: 'done-only', label: '仅出图成功' },
   { value: 'all', label: '成功与失败' },
 ]
-
-function ToggleSwitch({
-  checked,
-  disabled,
-  label,
-  onChange,
-}: {
-  checked: boolean
-  disabled: boolean
-  label: string
-  onChange: (next: boolean) => void
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      aria-label={label}
-      disabled={disabled}
-      onClick={() => onChange(!checked)}
-      className={`relative mt-0.5 inline-flex h-5 w-9 shrink-0 items-center rounded-full transition disabled:opacity-45 ${
-        checked ? 'bg-[var(--at-accent)]' : 'bg-[var(--at-border-strong)]'
-      }`}
-    >
-      <span
-        className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow transition-transform ${
-          checked ? 'translate-x-[18px]' : 'translate-x-[3px]'
-        }`}
-      />
-    </button>
-  )
-}
 
 export function RunConfigSection({ config, savingKey, onUpdate }: RunConfigSectionProps) {
   if (!config) {
@@ -65,10 +34,11 @@ export function RunConfigSection({ config, savingKey, onUpdate }: RunConfigSecti
 
       {/* 1. 精确进度 (WebSocket) */}
       <div className="flex items-start gap-2.5 rounded-lg border border-[var(--at-border)] bg-[var(--at-elevated)] p-2.5">
-        <ToggleSwitch
+        <Switch
           checked={config.progressStream}
           disabled={busy}
           label="精确进度（WebSocket）"
+          className="mt-0.5"
           onChange={next => onUpdate({ progressStream: next }, 'progressStream')}
         />
         <div className="min-w-0 flex-1 space-y-0.5">
@@ -88,10 +58,11 @@ export function RunConfigSection({ config, savingKey, onUpdate }: RunConfigSecti
 
       {/* 2. 出图后同步等结果 */}
       <div className="flex items-start gap-2.5 rounded-lg border border-[var(--at-border)] bg-[var(--at-elevated)] p-2.5">
-        <ToggleSwitch
+        <Switch
           checked={config.runWait === 'sync'}
           disabled={busy}
           label="出图后同步等结果"
+          className="mt-0.5"
           onChange={next => onUpdate({ runWait: next ? 'sync' : 'async' }, 'runWait')}
         />
         <div className="min-w-0 flex-1 space-y-0.5">
@@ -145,10 +116,11 @@ export function RunConfigSection({ config, savingKey, onUpdate }: RunConfigSecti
           config.reactiveFollowup === 'off' ? 'opacity-55' : ''
         }`}
       >
-        <ToggleSwitch
+        <Switch
           checked={config.reactiveFollowup !== 'off' && config.autoCritiqueRetry}
           disabled={busy || config.reactiveFollowup === 'off'}
           label="出图异常时自动审图并微调重跑"
+          className="mt-0.5"
           onChange={next => onUpdate({ autoCritiqueRetry: next }, 'autoCritiqueRetry')}
         />
         <div className="min-w-0 flex-1 space-y-0.5">

@@ -1,6 +1,7 @@
-import { useEffect, useMemo } from 'react'
-import { MessageSquarePlus, X } from 'lucide-react'
+import { useMemo } from 'react'
+import { MessageSquarePlus } from 'lucide-react'
 import { api } from '../../api/client.js'
+import { Modal, ModalHeader } from '../../components/index.js'
 import type { BatchArtifactTarget } from './batch-grid.js'
 import { formatAxisValue } from './batch-grid.js'
 
@@ -76,42 +77,26 @@ export function BatchCompareModal({
 }: BatchCompareModalProps) {
   const diffRows = useMemo(() => buildCompareDiffRows(left, right), [left, right])
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [onClose])
-
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
-      onClick={onClose}
+    <Modal
+      ariaLabel="双图并排对比"
+      onClose={onClose}
+      closeOnBackdrop
+      size="6xl"
+      backdropTone="dark"
+      panelClassName="max-h-[92vh]"
     >
-      <div
-        role="dialog"
-        aria-label="双图并排对比"
-        className="flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-[var(--at-border-strong)] bg-[var(--at-surface)] text-[var(--at-ink)] shadow-2xl"
-        onClick={e => e.stopPropagation()}
-      >
-        {/* 顶栏 */}
-        <div className="flex items-center justify-between border-b border-[var(--at-border)] bg-[var(--at-elevated)]/70 px-4 py-2.5">
-          <div className="flex items-center gap-2 text-xs font-semibold">
-            <span>双图并排对比</span>
-            <span className="font-mono text-[11px] font-normal text-[var(--at-ink-muted)]">
-              #{left.slotIndex + 1} vs #{right.slotIndex + 1}
-            </span>
-          </div>
-          <button
-            type="button"
-            aria-label="关闭对比"
-            onClick={onClose}
-            className="rounded-lg p-1 text-[var(--at-ink-muted)] hover:bg-[var(--at-hover)] hover:text-[var(--at-ink)]"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
+      <ModalHeader
+        title="双图并排对比"
+        closeLabel="关闭对比"
+        onClose={onClose}
+        className="bg-[var(--at-elevated)]/70 py-2.5"
+        badge={(
+          <span className="font-mono text-[11px] font-normal text-[var(--at-ink-muted)]">
+            #{left.slotIndex + 1} vs #{right.slotIndex + 1}
+          </span>
+        )}
+      />
 
         {/* 并排图片区 */}
         <div className="grid flex-1 grid-cols-1 gap-3 overflow-y-auto bg-neutral-100/75 p-4 dark:bg-[#090a0d] md:grid-cols-2">
@@ -204,7 +189,6 @@ export function BatchCompareModal({
             两张都加入对话 (@引用)
           </button>
         </div>
-      </div>
-    </div>
+    </Modal>
   )
 }

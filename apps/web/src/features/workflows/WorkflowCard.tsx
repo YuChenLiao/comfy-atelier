@@ -13,6 +13,7 @@ import type {
   WorkflowUpdateInput,
 } from '@atelier/shared'
 import { api } from '../../api/client.js'
+import { Switch } from '../../components/index.js'
 import { WorkflowCloudSection } from './WorkflowCloudSection.js'
 
 const SKILL_SKELETON = [
@@ -148,23 +149,14 @@ export function WorkflowCard({
       }`}
     >
       <div className="flex items-start gap-2.5 px-2.5 py-2">
-        <button
-          type="button"
-          role="switch"
-          aria-checked={item.enabled !== false}
-          aria-label={item.enabled === false ? `启用 ${item.title}` : `停用 ${item.title}`}
+        <Switch
+          checked={item.enabled !== false}
           disabled={saving}
-          onClick={() => onEnabled(item.enabled === false)}
-          className={`mt-0.5 relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition ${
-            item.enabled !== false ? 'bg-[var(--at-accent)]' : 'bg-[var(--at-border-strong)]'
-          } disabled:opacity-45`}
-        >
-          <span
-            className={`inline-block h-3 w-3 transform rounded-full bg-white shadow transition ${
-              item.enabled !== false ? 'translate-x-3.5' : 'translate-x-0.5'
-            }`}
-          />
-        </button>
+          size="sm"
+          className="mt-0.5"
+          label={item.enabled === false ? `启用 ${item.title}` : `停用 ${item.title}`}
+          onChange={onEnabled}
+        />
 
         <div className="min-w-0 flex-1 cursor-pointer" onClick={onToggleOpen}>
           <div className="flex flex-wrap items-center gap-1">

@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { Check, ChevronDown, ChevronRight, Loader2, PlugZap, X } from 'lucide-react'
+import { useState } from 'react'
+import { Check, ChevronDown, ChevronRight, Loader2, PlugZap } from 'lucide-react'
 import type {
   CloudAuthMode,
   CloudProfileDto,
@@ -8,6 +8,7 @@ import type {
   CloudTestResultDto,
 } from '@atelier/shared'
 import { api } from '../../api/client.js'
+import { Modal, ModalHeader } from '../../components/index.js'
 import { CLOUD_PRESETS, providerLabel } from './cloud-presets.js'
 
 interface CloudProfileModalProps {
@@ -54,14 +55,6 @@ export function CloudProfileModal({
   const [testResult, setTestResult] = useState<CloudTestResultDto | null>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
-
-  useEffect(() => {
-    const onKey = (ev: KeyboardEvent): void => {
-      if (ev.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
 
   const endpointChanged = isEdit
     && profile !== null
@@ -161,26 +154,8 @@ export function CloudProfileModal({
   }
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={isEdit ? '编辑云端档案' : '新建云端档案'}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
-    >
-      <div
-        className="flex max-h-[88vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[var(--at-border-strong)] bg-[var(--at-surface)] text-xs text-[var(--at-ink)] shadow-2xl"
-      >
-        <div className="flex items-center justify-between border-b border-[var(--at-border)] px-4 py-3">
-          <span className="text-sm font-semibold">{isEdit ? '编辑云端档案' : '新建云端档案'}</span>
-          <button
-            type="button"
-            aria-label="关闭弹窗"
-            onClick={onClose}
-            className="rounded-lg p-1 text-[var(--at-ink-muted)] hover:bg-[var(--at-hover)] hover:text-[var(--at-ink)]"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
+    <Modal ariaLabel={isEdit ? '编辑云端档案' : '新建云端档案'} onClose={onClose} size="lg" panelClassName="text-xs">
+      <ModalHeader title={isEdit ? '编辑云端档案' : '新建云端档案'} onClose={onClose} />
 
         <div className="flex-1 space-y-3 overflow-y-auto p-4">
           {/* Provider */}
@@ -418,7 +393,6 @@ export function CloudProfileModal({
             </button>
           </div>
         </div>
-      </div>
-    </div>
+    </Modal>
   )
 }

@@ -201,7 +201,7 @@ describe('M4-D ComputePanel, ServiceStatusPopover quick-switch, RightPanelSlot &
         onSaved={() => {}}
       />,
     )
-    const backdrop = screen.getByRole('dialog', { name: '新建云端档案' })
+    const backdrop = screen.getByTestId('modal-backdrop')
     fireEvent.click(backdrop)
     expect(onClose).not.toHaveBeenCalled()
 

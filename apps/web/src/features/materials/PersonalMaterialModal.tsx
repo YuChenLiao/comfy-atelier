@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { Check, ImagePlus, Trash2, X } from 'lucide-react'
 import type { AssetItemDto, MaterialHitDto, MaterialRole } from '@atelier/shared'
 import { api } from '../../api/client.js'
+import { Modal, ModalHeader } from '../../components/index.js'
 import { buildMaterialMediaUrl, MATERIAL_ROLE_LABELS } from './crop-style.js'
 
 export interface PersonalMaterialInitial {
@@ -126,19 +127,11 @@ export function PersonalMaterialModal({ initial, onClose, onSaved }: PersonalMat
     }
   }
 
+  const modalTitle = editing ? '编辑个人素材' : fromAsset ? '将资产存为个人素材' : '新建个人素材'
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-xs">
-      <div
-        className="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-[var(--at-border-strong)] bg-[var(--at-surface)] text-xs text-[var(--at-ink)] shadow-2xl"
-      >
-        <div className="flex items-center justify-between border-b border-[var(--at-border)] px-5 py-3.5">
-          <h3 className="text-sm font-semibold">
-            {editing ? '编辑个人素材' : fromAsset ? '将资产存为个人素材' : '新建个人素材'}
-          </h3>
-          <button type="button" onClick={onClose} className="rounded-lg p-1 text-[var(--at-ink-muted)] hover:bg-[var(--at-hover)]">
-            <X className="h-4 w-4" />
-          </button>
-        </div>
+    <Modal ariaLabel={modalTitle} onClose={onClose} size="xl" panelClassName="max-h-[90vh] text-xs">
+      <ModalHeader title={modalTitle} onClose={onClose} className="px-5 py-3.5" />
 
         <div className="flex-1 space-y-3 overflow-y-auto p-5">
           <div className="grid grid-cols-3 gap-2.5">
@@ -345,7 +338,6 @@ export function PersonalMaterialModal({ initial, onClose, onSaved }: PersonalMat
             {saving ? '保存中…' : '保存素材'}
           </button>
         </div>
-      </div>
-    </div>
+    </Modal>
   )
 }

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { BookmarkPlus, Check, Copy, Layers, MessageSquarePlus, X } from 'lucide-react'
 import type { MaterialCollectionHitDto, MaterialHitDto } from '@atelier/shared'
+import { Modal, ModalHeader } from '../../components/index.js'
 import { buildMaterialMediaUrl, cropViewportStyle, MATERIAL_ROLE_LABELS } from './crop-style.js'
 
 interface MaterialDetailModalProps {
@@ -41,23 +42,17 @@ export function MaterialDetailModal({
 
   if (collection) {
     return (
-      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs" onClick={onClose}>
-        <div
-          className="flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[var(--at-border-strong)] bg-[var(--at-surface)] text-[var(--at-ink)] shadow-2xl"
-          onClick={e => e.stopPropagation()}
-        >
-          <div className="flex items-center justify-between border-b border-[var(--at-border)] px-4 py-3">
-            <div className="flex items-center gap-2">
-              <Layers className="h-4 w-4 text-[var(--at-accent)]" />
-              <h3 className="text-sm font-semibold">{collection.name}</h3>
-              <span className="rounded bg-[var(--at-elevated)] px-1.5 py-0.5 text-[10px] text-[var(--at-ink-muted)]">
-                {collection.packName}
-              </span>
-            </div>
-            <button type="button" onClick={onClose} className="rounded-lg p-1 text-[var(--at-ink-muted)] hover:bg-[var(--at-hover)]">
-              <X className="h-4 w-4" />
-            </button>
-          </div>
+      <Modal ariaLabel={collection.name} onClose={onClose} closeOnBackdrop size="lg" panelClassName="max-h-[85vh]">
+        <ModalHeader
+          title={collection.name}
+          icon={<Layers className="h-4 w-4 text-[var(--at-accent)]" />}
+          badge={(
+            <span className="rounded bg-[var(--at-elevated)] px-1.5 py-0.5 text-[10px] text-[var(--at-ink-muted)]">
+              {collection.packName}
+            </span>
+          )}
+          onClose={onClose}
+        />
 
           <div className="flex-1 space-y-3 overflow-y-auto p-4 text-xs">
             {collection.description && (
@@ -121,8 +116,7 @@ export function MaterialDetailModal({
               </button>
             )}
           </div>
-        </div>
-      </div>
+      </Modal>
     )
   }
 
@@ -133,12 +127,8 @@ export function MaterialDetailModal({
   const designTip = typeof entry.extra?.designTip === 'string' ? entry.extra.designTip : ''
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs" onClick={onClose}>
-      <div
-        className="flex max-h-[88vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[var(--at-border-strong)] bg-[var(--at-surface)] text-[var(--at-ink)] shadow-2xl md:flex-row"
-        onClick={e => e.stopPropagation()}
-      >
-        {currentMedia && (
+    <Modal ariaLabel={entry.name} onClose={onClose} closeOnBackdrop size="4xl" backdropTone="dark" panelClassName="md:flex-row">
+      {currentMedia && (
           <div className="flex flex-1 flex-col items-center justify-center bg-neutral-100 p-4 dark:bg-[#090a0d]">
             <div className="flex flex-1 items-center justify-center overflow-hidden">
               {currentMedia.crop && !showFullSheet ? (
@@ -288,7 +278,6 @@ export function MaterialDetailModal({
             )}
           </div>
         </div>
-      </div>
-    </div>
+    </Modal>
   )
 }

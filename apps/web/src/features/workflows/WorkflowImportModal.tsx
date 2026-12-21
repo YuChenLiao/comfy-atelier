@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
-import { Upload, X } from 'lucide-react'
+import { Upload } from 'lucide-react'
 import type { WorkflowBundlePreviewDto } from '@atelier/shared'
 import { api, WorkflowExistsError } from '../../api/client.js'
+import { Modal, ModalHeader } from '../../components/index.js'
 
 export interface DroppedWorkflowDraft {
   name: string
@@ -196,29 +197,23 @@ export function WorkflowImportModal({
   }
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
+    <Modal
+      ariaLabel="导入工作流"
+      onClose={onClose}
+      size="lg"
+      panelClassName="max-h-[85vh]"
+      onPanelDragOver={e => e.preventDefault()}
+      onPanelDrop={e => {
+        e.preventDefault()
+        e.stopPropagation()
+        void handleFiles(e.dataTransfer.files)
+      }}
     >
-      <div
-        role="dialog"
-        aria-label="导入工作流"
-        className="flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[var(--at-border-strong)] bg-[var(--at-surface)] text-[var(--at-ink)] shadow-2xl"
-        onDragOver={e => e.preventDefault()}
-        onDrop={e => {
-          e.preventDefault()
-          e.stopPropagation()
-          void handleFiles(e.dataTransfer.files)
-        }}
-      >
-        <div className="flex items-center justify-between border-b border-[var(--at-border)] px-4 py-3">
-          <div>
-            <div className="text-sm font-semibold">导入工作流</div>
-            <div className="text-[11px] text-[var(--at-ink-muted)]">支持粘贴 JSON（API/UI）、ComfyUI PNG 或 .cwb.zip 分享包</div>
-          </div>
-          <button type="button" onClick={onClose} className="rounded-lg p-1 text-[var(--at-ink-muted)] hover:bg-[var(--at-hover)]">
-            <X className="h-4 w-4" />
-          </button>
-        </div>
+      <ModalHeader
+        title="导入工作流"
+        subtitle="支持粘贴 JSON（API/UI）、ComfyUI PNG 或 .cwb.zip 分享包"
+        onClose={onClose}
+      />
 
         <div className="flex-1 space-y-3 overflow-y-auto p-4 text-xs">
           <input
@@ -350,7 +345,6 @@ export function WorkflowImportModal({
             </button>
           </div>
         </div>
-      </div>
-    </div>
+    </Modal>
   )
 }

@@ -15,6 +15,7 @@ Comfy Atelier 是基于 `agent-comfyui-workbench-core` 构建的对话式多模�
 - M4-A 两阶段自动审图计划：[doc/m4-a-vision-critique-plan.md](doc/m4-a-vision-critique-plan.md)
 - M4-B 批次挑图网格计划：[doc/m4-b-batch-grid-picker-plan.md](doc/m4-b-batch-grid-picker-plan.md)
 - M4-C 局部重绘蒙版画布计划：[doc/m4-c-region-edit-mask-plan.md](doc/m4-c-region-edit-mask-plan.md)
+- M4-D 运行配置与云端热切计划：[doc/m4-d-compute-and-run-config-plan.md](doc/m4-d-compute-and-run-config-plan.md)
 - 调度与状态流转图：[doc/diagrams/README.md](doc/diagrams/README.md)
 
 ---
@@ -56,16 +57,18 @@ comfy-atelier/
 └── apps/web/                  # React 19 + Vite 8 + Tailwind v4 前端
     └── src/
         ├── api/               # HTTP / SSE 客户端与错误类型（ApiError / StreamInterruptedError）
+        ├── components/        # 纯业务无关的基础 UI 原语（Modal / ModalHeader / Switch 等；严禁放具体业务组件）
         ├── app.css            # 日间（白底蓝调）/ 黑夜（黑底琥珀金）语义化 CSS 变量
         ├── App.tsx            # 顶层会话编排壳（仅负责装配，不堆具体业务细节）
         └── features/          # 按具体业务域划分的前端模块（高内聚、低耦合）
-            ├── layout/        # 界面壳：Sidebar、TopStatusBar（可点击算力气泡 + ServiceStatusPopover + DoctorModal）、RightPanelSlot（资产库/素材库/工作流/知识库槽位）
+            ├── layout/        # 界面壳：Sidebar、TopStatusBar（可点击算力气泡 + ServiceStatusPopover 快切 + DoctorModal）、RightPanelSlot（资产库/素材库/工作流/知识库/运行配置槽位）
             ├── assets/        # 资产库域：AssetsPanel、AssetMasonryGrid（不裁剪瀑布流）、AssetCard（含存为个人素材）、AssetTrashModal
             ├── materials/     # 素材库域：MaterialsPanel、MaterialCard（统一加入对话）、CollectionGrid、详情/个人素材/合集弹窗、dsh 导入导出
-            ├── workflows/     # 工作流域：WorkflowsPanel、grouping、WorkflowCard（无运行设置/云端映射）、WorkflowImportModal
+            ├── workflows/     # 工作流域：WorkflowsPanel、grouping、WorkflowCard（含 RunningHub 映射）、WorkflowImportModal
             ├── knowledge/     # 知识库域：KnowledgePanel（混合检索工作台与命中联动）、KnowledgeIndexCard（4 源向量覆盖率、同步/中止控制）
+            ├── compute/       # 运行配置域：ComputePanel（运行设置开关 + 云端档案免重启热切换）、RunConfigSection、CloudProfileModal
             ├── chat/          # 对话域：ChatTimeline（含 RegionEditBubbleCard）、ToolMessageBlock（按 ToolResultPart 分发 RAG/审图/批次/单卡）、Composer（附件拖放、原子 addAssetRefs/addRegionEdit、模型选择）、useChatSession/Events/Streams
-            ├── runs/          # 生图任务域：GenerationRunCard、BatchGridCard（X/Y 矩阵/平铺网格/粘性 Pick Bar）、BatchCompareModal（双图并排 Diff）、ArtifactLightbox（批次翻页、@引用与 MaskEditorCanvas 局部重绘蒙版画布）、useBatchRunStatuses、轮询状态机
+            ├── runs/          # 生图任务域：GenerationRunCard、BatchGridCard（X/Y 矩阵/平铺网格/粘性 Pick Bar）、BatchCompareModal（双图并排 Diff）、ArtifactLightbox（批次翻页、@引用与 MaskEditorCanvas 局部重绘蒙版画布）、LightboxModalHost、useBatchRunStatuses、轮询状态机
             └── settings/      # 配置域：SettingsModal（双 Tab：模型与对话 + EmbeddingSettingsTab 向量引擎配置）
 ```
 

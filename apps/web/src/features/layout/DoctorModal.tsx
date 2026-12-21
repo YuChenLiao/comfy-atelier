@@ -1,5 +1,6 @@
-import { AlertTriangle, CheckCircle2, Loader2, X, XCircle } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, Loader2, XCircle } from 'lucide-react'
 import type { DoctorActionKind, DoctorItemDto } from '@atelier/shared'
+import { Modal, ModalHeader } from '../../components/index.js'
 
 export interface DoctorModalState {
   busy: boolean
@@ -18,40 +19,23 @@ const ACTIONABLE_KINDS = new Set<string>(['bootstrap', 'start-service', 'discove
 
 export function DoctorModal({ state, onClose, onAction }: DoctorModalProps) {
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
-      onClick={onClose}
-    >
-      <div
-        role="dialog"
-        aria-label="算力环境自检"
-        className="flex max-h-[82vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[var(--at-border-strong)] bg-[var(--at-surface)] text-[var(--at-ink)] shadow-2xl"
-        onClick={e => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between border-b border-[var(--at-border)] px-4 py-3">
-          <div className="flex items-center gap-2">
-            <span className="text-sm font-semibold">算力环境自检</span>
-            {!state.busy && !state.error && (
-              <span
-                className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
-                  state.ok
-                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                    : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
-                }`}
-              >
-                {state.ok ? '全部通过' : '存在阻塞项'}
-              </span>
-            )}
-          </div>
-          <button
-            type="button"
-            aria-label="关闭自检"
-            onClick={onClose}
-            className="rounded-lg p-1 text-[var(--at-ink-muted)] hover:bg-[var(--at-hover)] hover:text-[var(--at-ink)]"
+    <Modal ariaLabel="算力环境自检" onClose={onClose} closeOnBackdrop size="lg" panelClassName="max-h-[82vh]">
+      <ModalHeader
+        title="算力环境自检"
+        closeLabel="关闭自检"
+        onClose={onClose}
+        badge={!state.busy && !state.error ? (
+          <span
+            className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+              state.ok
+                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+            }`}
           >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
+            {state.ok ? '全部通过' : '存在阻塞项'}
+          </span>
+        ) : undefined}
+      />
 
         <div className="flex-1 overflow-y-auto p-4 text-xs">
           {state.busy ? (
@@ -100,7 +84,6 @@ export function DoctorModal({ state, onClose, onAction }: DoctorModalProps) {
             </ul>
           )}
         </div>
-      </div>
-    </div>
+    </Modal>
   )
 }

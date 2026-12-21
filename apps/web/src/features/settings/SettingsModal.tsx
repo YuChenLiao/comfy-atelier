@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Check, Database, Loader2, RefreshCw, X } from 'lucide-react'
+import { Check, Database, Loader2, RefreshCw } from 'lucide-react'
 import type { LlmProviderId, ModelInfo, PublicSettings, ReactiveFollowupMode } from '@atelier/shared'
 import { api } from '../../api/client.js'
+import { Modal, ModalHeader } from '../../components/index.js'
 import {
   buildEmbeddingUpdatePayload,
   createEmbeddingDraft,
@@ -172,19 +173,14 @@ export function SettingsModal({ settings, initialTab = 'llm', onClose, onSaved }
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm dark:bg-black/75">
-      <div
-        className="w-full max-w-lg rounded-2xl border border-[var(--at-border-strong)] bg-[var(--at-surface)] p-5 text-[var(--at-ink)] shadow-2xl"
-      >
-        <div className="mb-3 flex items-center justify-between">
-          <div>
-            <h2 className="text-sm font-semibold text-[var(--at-ink)]">模型与环境设置</h2>
-            <p className="mt-0.5 text-[11px] text-[var(--at-ink-muted)]">配置对话模型与知识库 Embedding 引擎</p>
-          </div>
-          <button type="button" onClick={onClose} className="rounded-lg p-1 text-[var(--at-ink-muted)] hover:bg-[var(--at-hover)] hover:text-[var(--at-ink)]">
-            <X className="h-4 w-4" />
-          </button>
-        </div>
+    <Modal ariaLabel="模型与环境设置" onClose={onClose} size="lg">
+      <ModalHeader
+        title="模型与环境设置"
+        subtitle="配置对话模型与知识库 Embedding 引擎"
+        onClose={onClose}
+        className="px-5 py-3.5"
+      />
+      <div className="flex-1 overflow-y-auto px-5 py-4">
 
         <div className="mb-4 grid grid-cols-2 gap-1 rounded-lg border border-[var(--at-border)] bg-[var(--at-elevated)] p-1 text-xs">
           <button
@@ -426,6 +422,6 @@ export function SettingsModal({ settings, initialTab = 'llm', onClose, onSaved }
           </button>
         </div>
       </div>
-    </div>
+    </Modal>
   )
 }

@@ -1,7 +1,8 @@
 import { useState } from 'react'
-import { Check, Layers, X } from 'lucide-react'
+import { Check, Layers } from 'lucide-react'
 import type { MaterialCollectionHitDto } from '@atelier/shared'
 import { api } from '../../api/client.js'
+import { Modal, ModalHeader } from '../../components/index.js'
 
 interface CollectionEditorModalProps {
   initial?: MaterialCollectionHitDto | null
@@ -48,20 +49,17 @@ export function CollectionEditorModal({ initial, onClose, onSaved }: CollectionE
     }
   }
 
+  const modalTitle = isEditing ? '编辑个人组合卡' : '新建个人组合卡'
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-xs">
-      <div
-        className="w-full max-w-lg rounded-2xl border border-[var(--at-border-strong)] bg-[var(--at-surface)] p-5 text-xs text-[var(--at-ink)] shadow-2xl"
-      >
-        <div className="mb-4 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Layers className="h-4 w-4 text-[var(--at-accent)]" />
-            <h3 className="text-sm font-semibold">{isEditing ? '编辑个人组合卡' : '新建个人组合卡'}</h3>
-          </div>
-          <button type="button" onClick={onClose} className="rounded-lg p-1 text-[var(--at-ink-muted)] hover:bg-[var(--at-hover)]">
-            <X className="h-4 w-4" />
-          </button>
-        </div>
+    <Modal ariaLabel={modalTitle} onClose={onClose} size="lg" panelClassName="text-xs">
+      <ModalHeader
+        title={modalTitle}
+        icon={<Layers className="h-4 w-4 text-[var(--at-accent)]" />}
+        onClose={onClose}
+        className="px-5 py-3.5"
+      />
+      <div className="flex-1 overflow-y-auto p-5">
 
         <div className="space-y-3">
           <label className="block space-y-1">
@@ -133,6 +131,6 @@ export function CollectionEditorModal({ initial, onClose, onSaved }: CollectionE
           </button>
         </div>
       </div>
-    </div>
+    </Modal>
   )
 }
