@@ -2,13 +2,16 @@ import type { ReactNode } from 'react'
 import { Compass, Sparkles } from 'lucide-react'
 import type {
   AdvancePipelineInput,
+  ApproveMemoryProposalInput,
   GenerationRunDto,
+  MemoryProposalDto,
   MessageDto,
   PipelineRunDto,
   RunArtifact,
   RunStatusDto,
   WorkflowListItemDto,
 } from '@atelier/shared'
+import { MemoryProposalCard, parseMemoryProposalToolResult } from '../memory/index.js'
 import { parsePipelineToolResult, PipelineCard } from '../pipelines/index.js'
 import { BatchGridCard, GenerationRunCard } from '../runs/index.js'
 import type { BatchAddToChatOutcome, BatchLightboxItem, ParsedBatchResult } from '../runs/index.js'
@@ -37,6 +40,9 @@ interface ToolMessageBlockProps {
   workflows?: readonly WorkflowListItemDto[]
   onAdvancePipeline?: (pipelineId: string, input: AdvancePipelineInput) => Promise<void>
   onCancelPipeline?: (pipelineId: string) => Promise<void>
+  memoryProposalsById?: ReadonlyMap<string, MemoryProposalDto>
+  onApproveMemoryProposal?: (proposalId: string, input: ApproveMemoryProposalInput) => Promise<void>
+  onRejectMemoryProposal?: (proposalId: string) => Promise<void>
 }
 
 export function ToolMessageBlock({
@@ -61,6 +67,9 @@ export function ToolMessageBlock({
   workflows,
   onAdvancePipeline,
   onCancelPipeline,
+  memoryProposalsById,
+  onApproveMemoryProposal,
+  onRejectMemoryProposal,
 }: ToolMessageBlockProps) {
   const blocks: ReactNode[] = []
 
@@ -122,6 +131,25 @@ export function ToolMessageBlock({
             )}
           </div>,
         )
+      }
+    }
+
+    const parsedProposal = parseMemoryProposalToolResult(part)
+    if (parsedProposal && onApproveMemoryProposal && onRejectMemoryProposal) {
+      const hydrated = memoryProposalsById?.get(parsedProposal.proposalId)
+      const liveProposal = hydrated ?? parsedProposal.snapshot
+      if (liveProposal) {
+        blocks.push(
+          <MemoryProposalCard
+            key={`memory-proposal-${part.callId}-${liveProposal.id}`}
+            proposal={liveProposal}
+            busy={disabled}
+            isSnapshot={!hydrated}
+            onApprove={onApproveMemoryProposal}
+            onReject={onRejectMemoryProposal}
+          />,
+        )
+        continue
       }
     }
 

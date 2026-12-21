@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { RefObject } from 'react'
-import type { AssetItemDto, AtelierSseEvent, GenerationRunDto, PipelineRunDto, RunStatusDto } from '@atelier/shared'
+import type { AssetItemDto, AtelierSseEvent, GenerationRunDto, MemoryProposalDto, PipelineRunDto, RunStatusDto } from '@atelier/shared'
 import { api } from '../../api/client.js'
 
 const RECONNECT_DELAYS_MS = [1000, 2000, 4000, 8000, 15_000]
@@ -15,6 +15,7 @@ export interface UseConversationEventsOptions {
   onRunUpdated: (run: RunStatusDto, previewDropped?: boolean) => void
   onAssetCreated?: (asset: AssetItemDto) => void
   onPipelineUpdated?: (pipeline: PipelineRunDto) => void
+  onMemoryProposalUpdated?: (proposal: MemoryProposalDto) => void
   onConversationUpdated: (conversationId: string, title?: string) => void
   onReconnectSync: (conversationId: string) => void
 }
@@ -118,6 +119,11 @@ export function useConversationEvents(opts: UseConversationEventsOptions): {
 
         if (parsed.type === 'pipeline_updated') {
           cb.onPipelineUpdated?.(parsed.pipeline)
+          return
+        }
+
+        if (parsed.type === 'memory_proposal_updated') {
+          cb.onMemoryProposalUpdated?.(parsed.proposal)
           return
         }
 

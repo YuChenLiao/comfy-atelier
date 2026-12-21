@@ -4,6 +4,10 @@ import type { AssetItemDto, MaterialHitDto, MaterialRole } from '@atelier/shared
 import { api } from '../../api/client.js'
 import { Banner, Modal, ModalHeader } from '../../components/index.js'
 import { buildMaterialMediaUrl, MATERIAL_ROLE_LABELS } from './crop-style.js'
+import { extractSmartTagsFromPrompt } from './tag-extractor.js'
+
+const OC_DEFAULT_TAXONOMY = '原创角色 / OC'
+const GENERIC_DEFAULT_TAXONOMY = '默认分类'
 
 export interface PersonalMaterialInitial {
   mode: 'create' | 'edit'
@@ -36,9 +40,13 @@ export function PersonalMaterialModal({ initial, onClose, onSaved }: PersonalMat
   )
   const [role, setRole] = useState<MaterialRole>(editing?.role ?? 'character')
   const [en, setEn] = useState(editing?.en ?? '')
-  const [taxonomyText, setTaxonomyText] = useState((editing?.taxonomy ?? ['默认分类']).join(' / '))
+  const [taxonomyText, setTaxonomyText] = useState(
+    (editing?.taxonomy ?? ((editing?.role ?? 'character') === 'character' ? ['原创角色', 'OC'] : ['默认分类'])).join(' / '),
+  )
   const [tagsText, setTagsText] = useState(
-    (editing?.tags ?? (fromAsset?.workflowId ? [fromAsset.workflowId] : [])).join(', '),
+    (editing?.tags ?? (fromAsset
+      ? extractSmartTagsFromPrompt(fromAsset.positivePrompt, { workflowId: fromAsset.workflowId || undefined })
+      : [])).join(', '),
   )
   const [prompt, setPrompt] = useState(editing?.prompt ?? fromAsset?.positivePrompt ?? '')
   const [negativePrompt, setNegativePrompt] = useState(editing?.negativePrompt ?? fromAsset?.negativePrompt ?? '')
@@ -148,7 +156,13 @@ export function PersonalMaterialModal({ initial, onClose, onSaved }: PersonalMat
               <span className="text-[var(--at-ink-secondary)]">角色类型</span>
               <select
                 value={role}
-                onChange={e => setRole(e.target.value as MaterialRole)}
+                onChange={e => {
+                  const nextRole = e.target.value as MaterialRole
+                  setRole(nextRole)
+                  if (!editing && (taxonomyText === OC_DEFAULT_TAXONOMY || taxonomyText === GENERIC_DEFAULT_TAXONOMY)) {
+                    setTaxonomyText(nextRole === 'character' ? OC_DEFAULT_TAXONOMY : GENERIC_DEFAULT_TAXONOMY)
+                  }
+                }}
                 className="at-input py-2"
               >
                 {ALL_ROLES.map(r => (

@@ -17,6 +17,7 @@ import type {
   MaterialPackManifestDto,
   MaterialRole,
   MaterialSearchResponse,
+  MemoryProposalDto,
   MessageDto,
   ModelInfo,
   PipelineRunDto,
@@ -30,6 +31,7 @@ import type {
 
 import { computeApi } from './compute.js'
 import { ApiError, requestJson } from './http.js'
+import { memoryApi } from './memory.js'
 import { pipelinesApi } from './pipelines.js'
 import { promptsApi } from './prompts.js'
 import { ragApi } from './rag.js'
@@ -62,6 +64,7 @@ export const api = {
       messages: MessageDto[]
       runs: GenerationRunDto[]
       pipelines?: PipelineRunDto[]
+      memoryProposals?: MemoryProposalDto[]
       activeTurn?: ActiveTurnInfo | null
     }>(
       `/api/conversations/${encodeURIComponent(id)}`,
@@ -276,6 +279,7 @@ export const api = {
     return `/api/materials/image?${qs.toString()}`
   },
   ...computeApi,
+  ...memoryApi,
   ...pipelinesApi,
   ...promptsApi,
   ...ragApi,

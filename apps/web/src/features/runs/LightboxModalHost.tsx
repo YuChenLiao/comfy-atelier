@@ -22,6 +22,8 @@ interface LightboxModalHostProps {
   onAssetRerun: (asset: AssetItemDto) => void
   onAddAssetToChat: (asset: AssetItemDto) => void
   onApplyRegionEdit: (draft: RegionEditDraft, instruction?: string) => void
+  onSaveAssetAsMaterial?: (asset: AssetItemDto) => void
+  onSaveRunArtifactAsMaterial?: (promptId: string, artifact: RunArtifact) => Promise<void> | void
 }
 
 export function LightboxModalHost({
@@ -38,6 +40,8 @@ export function LightboxModalHost({
   onAssetRerun,
   onAddAssetToChat,
   onApplyRegionEdit,
+  onSaveAssetAsMaterial,
+  onSaveRunArtifactAsMaterial,
 }: LightboxModalHostProps) {
   if (!lightbox) return null
 
@@ -51,6 +55,7 @@ export function LightboxModalHost({
         onAssetRerun={onAssetRerun}
         onAddAssetToChat={onAddAssetToChat}
         onApplyRegionEdit={onApplyRegionEdit}
+        onSaveAssetAsMaterial={onSaveAssetAsMaterial}
       />
     )
   }
@@ -93,6 +98,7 @@ export function LightboxModalHost({
       onRerun={onRerunRun}
       onAddRunArtifactToChat={onAddRunArtifactToChat}
       onApplyRegionEdit={onApplyRegionEdit}
+      onSaveRunArtifactAsMaterial={onSaveRunArtifactAsMaterial}
     />
   )
 }

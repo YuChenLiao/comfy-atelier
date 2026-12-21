@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   AdvancePipelineInput,
+  ApproveMemoryProposalInput,
   AssetItemDto,
   ConversationDto,
   GenerationRunDto,
   LlmProviderId,
+  MemoryProposalDto,
   MessageDto,
   ModelInfo,
   PipelineRunDto,
@@ -18,38 +20,25 @@ import type {
 import { api } from '../../api/client.js'
 import { streamChatTurn } from '../../api/sse.js'
 import type { AttachedMedia, MaterialRefPayload } from './Composer.js'
+import {
+  appendUniqueMessage,
+  extractMemoryProposalFromToolResult,
+  extractPipelineFromToolResult,
+  mergeRunStatus,
+  upsertMemoryProposal,
+  upsertPipeline,
+} from './session-helpers.js'
 import { useConversationEvents } from './useConversationEvents.js'
 import { useConversationStreams } from './useConversationStreams.js'
 
-function appendUniqueMessage(prev: MessageDto[], msg: MessageDto): MessageDto[] {
-  return prev.some(m => m.id === msg.id) ? prev : [...prev, msg]
-}
-
-function mergeRunStatus(prev: Map<string, GenerationRunDto>, run: RunStatusDto): Map<string, GenerationRunDto> {
-  const existing = prev.get(run.promptId)
-  if (!existing) return prev
-  const next = new Map(prev)
-  next.set(run.promptId, {
-    ...existing,
-    state: run.state,
-    ...(run.artifacts && run.artifacts.length > 0 ? { artifacts: run.artifacts } : {}),
-    ...(run.error !== undefined ? { error: run.error } : {}),
-    ...(run.starred !== undefined ? { starred: run.starred } : {}),
-  })
-  return next
-}
-
-function upsertPipeline(prev: PipelineRunDto[], nextItem: PipelineRunDto): PipelineRunDto[] {
-  const idx = prev.findIndex(p => p.id === nextItem.id)
-  if (idx < 0) return [nextItem, ...prev]
-  const copy = [...prev]
-  copy[idx] = nextItem
-  return copy
-}
-
-export function useChatSession(opts?: { onSkillsMutated?: () => void }) {
+export function useChatSession(opts?: {
+  onSkillsMutated?: () => void
+  onMemoryApplied?: (proposal: MemoryProposalDto) => void
+}) {
   const onSkillsMutatedRef = useRef(opts?.onSkillsMutated)
   onSkillsMutatedRef.current = opts?.onSkillsMutated
+  const onMemoryAppliedRef = useRef(opts?.onMemoryApplied)
+  onMemoryAppliedRef.current = opts?.onMemoryApplied
   const [settings, setSettings] = useState<PublicSettings | null>(null)
   const [workbench, setWorkbench] = useState<WorkbenchStatusDto | null>(null)
   const [models, setModels] = useState<ModelInfo[]>([])
@@ -58,6 +47,7 @@ export function useChatSession(opts?: { onSkillsMutated?: () => void }) {
   const [messages, setMessages] = useState<MessageDto[]>([])
   const [runsByPromptId, setRunsByPromptId] = useState<Map<string, GenerationRunDto>>(new Map())
   const [pipelines, setPipelines] = useState<PipelineRunDto[]>([])
+  const [memoryProposals, setMemoryProposals] = useState<MemoryProposalDto[]>([])
   const [workflows, setWorkflows] = useState<WorkflowListItemDto[]>([])
   const [latestAsset, setLatestAsset] = useState<AssetItemDto | null>(null)
 
@@ -122,6 +112,7 @@ export function useChatSession(opts?: { onSkillsMutated?: () => void }) {
       setMessages([])
       setRunsByPromptId(new Map())
       setPipelines([])
+      setMemoryProposals([])
       return
     }
     if (skipNextLoadIdRef.current === activeId) {
@@ -141,6 +132,7 @@ export function useChatSession(opts?: { onSkillsMutated?: () => void }) {
         setModel(detail.conversation.model)
         setRunsByPromptId(new Map(detail.runs.map(r => [r.promptId, r])))
         setPipelines(detail.pipelines ?? [])
+        setMemoryProposals(detail.memoryProposals ?? [])
         if (detail.activeTurn && !ownTurnIdsRef.current.has(detail.activeTurn.turnId)) {
           streams.beginRemoteStream(activeId)
         } else if (!detail.activeTurn) {
@@ -162,6 +154,7 @@ export function useChatSession(opts?: { onSkillsMutated?: () => void }) {
       setMessages(detail.messages)
       setRunsByPromptId(new Map(detail.runs.map(r => [r.promptId, r])))
       setPipelines(detail.pipelines ?? [])
+      setMemoryProposals(detail.memoryProposals ?? [])
       if (detail.activeTurn && !ownTurnIdsRef.current.has(detail.activeTurn.turnId)) {
         streams.beginRemoteStream(conversationId)
       } else if (!detail.activeTurn) {
@@ -182,14 +175,11 @@ export function useChatSession(opts?: { onSkillsMutated?: () => void }) {
         if (ev.name === 'comfyui_workflow' || ev.name === 'comfyui_workflow_edit') {
           void api.listWorkflows().then(r => setWorkflows(r.workflows)).catch(() => {})
         }
-        if (
-          activeIdRef.current === convId
-          && (ev.name === 'atelier_start_pipeline' || ev.name === 'atelier_cancel_pipeline')
-          && ev.result
-          && typeof ev.result === 'object'
-        ) {
-          const p = (ev.result as { pipeline?: PipelineRunDto }).pipeline
-          if (p && p.conversationId === convId) setPipelines(prev => upsertPipeline(prev, p))
+        if (activeIdRef.current === convId) {
+          const p = extractPipelineFromToolResult(ev.name, ev.result, convId)
+          if (p) setPipelines(prev => upsertPipeline(prev, p))
+          const mp = extractMemoryProposalFromToolResult(ev.name, ev.result, convId)
+          if (mp) setMemoryProposals(prev => upsertMemoryProposal(prev, mp))
         }
       }
       if (activeIdRef.current !== convId) return
@@ -204,6 +194,10 @@ export function useChatSession(opts?: { onSkillsMutated?: () => void }) {
     onPipelineUpdated: pipeline => {
       if (activeIdRef.current !== pipeline.conversationId) return
       setPipelines(prev => upsertPipeline(prev, pipeline))
+    },
+    onMemoryProposalUpdated: proposal => {
+      if (activeIdRef.current !== proposal.conversationId) return
+      setMemoryProposals(prev => upsertMemoryProposal(prev, proposal))
     },
     onConversationUpdated: (convId, title) => {
       if (title) setConversations(prev => prev.map(c => (c.id === convId ? { ...c, title } : c)))
@@ -226,6 +220,7 @@ export function useChatSession(opts?: { onSkillsMutated?: () => void }) {
     setMessages([])
     setRunsByPromptId(new Map())
     setPipelines([])
+    setMemoryProposals([])
     return conv
   }
 
@@ -333,14 +328,11 @@ export function useChatSession(opts?: { onSkillsMutated?: () => void }) {
                 if (ev.name === 'comfyui_workflow' || ev.name === 'comfyui_workflow_edit') {
                   void api.listWorkflows().then(r => setWorkflows(r.workflows)).catch(() => {})
                 }
-                if (
-                  isVisible
-                  && (ev.name === 'atelier_start_pipeline' || ev.name === 'atelier_cancel_pipeline')
-                  && ev.result
-                  && typeof ev.result === 'object'
-                ) {
-                  const p = (ev.result as { pipeline?: PipelineRunDto }).pipeline
-                  if (p && p.conversationId === targetId) setPipelines(prev => upsertPipeline(prev, p))
+                if (isVisible) {
+                  const p = extractPipelineFromToolResult(ev.name, ev.result, targetId)
+                  if (p) setPipelines(prev => upsertPipeline(prev, p))
+                  const mp = extractMemoryProposalFromToolResult(ev.name, ev.result, targetId)
+                  if (mp) setMemoryProposals(prev => upsertMemoryProposal(prev, mp))
                 }
               }
               break
@@ -419,9 +411,32 @@ export function useChatSession(opts?: { onSkillsMutated?: () => void }) {
     }
   }, [])
 
+  const approveMemoryProposal = useCallback(async (
+    proposalId: string,
+    input: ApproveMemoryProposalInput,
+  ): Promise<void> => {
+    const updated = await api.approveMemoryProposal(proposalId, input)
+    if (activeIdRef.current === updated.conversationId) {
+      setMemoryProposals(prev => upsertMemoryProposal(prev, updated))
+    }
+    onMemoryAppliedRef.current?.(updated)
+  }, [])
+
+  const rejectMemoryProposal = useCallback(async (proposalId: string): Promise<void> => {
+    const updated = await api.rejectMemoryProposal(proposalId)
+    if (activeIdRef.current === updated.conversationId) {
+      setMemoryProposals(prev => upsertMemoryProposal(prev, updated))
+    }
+  }, [])
+
   const pipelineCtx = useMemo(
     () => ({ pipelines, workflows, onAdvance: advancePipeline, onCancel: cancelPipeline }),
     [pipelines, workflows, advancePipeline, cancelPipeline],
+  )
+
+  const memoryCtx = useMemo(
+    () => ({ proposals: memoryProposals, onApprove: approveMemoryProposal, onReject: rejectMemoryProposal }),
+    [memoryProposals, approveMemoryProposal, rejectMemoryProposal],
   )
 
   return {
@@ -433,6 +448,7 @@ export function useChatSession(opts?: { onSkillsMutated?: () => void }) {
     messages,
     runsByPromptId, setRunsByPromptId,
     pipelines, pipelineCtx,
+    memoryProposals, memoryCtx,
     latestAsset,
     provider, setProvider,
     model, setModel,

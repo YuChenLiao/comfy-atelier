@@ -14,6 +14,10 @@ import type {
   LlmProviderId,
   MaterialMediaDto,
   MaterialRole,
+  MemoryProposalAppliedResult,
+  MemoryProposalPayload,
+  MemoryProposalStatus,
+  MemoryProposalTargetType,
   MessagePart,
   MessageRole,
   PipelineDraftCandidateDto,
@@ -196,4 +200,21 @@ export const pipelineRuns = pgTable('pipeline_runs', {
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   finishedAt: timestamp('finished_at', { withTimezone: true }),
+})
+
+export const memoryProposals = pgTable('memory_proposals', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  conversationId: uuid('conversation_id')
+    .notNull()
+    .references(() => conversations.id, { onDelete: 'cascade' }),
+  targetType: text('target_type').$type<MemoryProposalTargetType>().notNull(),
+  status: text('status').$type<MemoryProposalStatus>().notNull().default('pending'),
+  title: text('title').notNull(),
+  rationale: text('rationale').notNull().default(''),
+  payload: jsonb('payload').$type<MemoryProposalPayload>().notNull(),
+  appliedResult: jsonb('applied_result').$type<MemoryProposalAppliedResult | null>(),
+  error: text('error'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  resolvedAt: timestamp('resolved_at', { withTimezone: true }),
 })

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ChevronLeft, ChevronRight, MessageSquarePlus, Paintbrush, RefreshCw, Star, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Loader2, MessageSquarePlus, Paintbrush, RefreshCw, Star, UserPlus, X } from 'lucide-react'
 import type { AssetItemDto, RunArtifact, RunStatusDto } from '@atelier/shared'
 import { api } from '../../api/client.js'
 import { CopyButton } from '../../components/index.js'
@@ -27,6 +27,8 @@ interface ArtifactLightboxProps {
   onAssetFavoriteToggle?: (asset: AssetItemDto) => void
   onAssetRerun?: (asset: AssetItemDto) => void
   onAddAssetToChat?: (asset: AssetItemDto) => void
+  onSaveAssetAsMaterial?: (asset: AssetItemDto) => void
+  onSaveRunArtifactAsMaterial?: (promptId: string, artifact: RunArtifact) => Promise<void> | void
 }
 
 export function ArtifactLightbox({
@@ -44,8 +46,11 @@ export function ArtifactLightbox({
   onAssetFavoriteToggle,
   onAssetRerun,
   onAddAssetToChat,
+  onSaveAssetAsMaterial,
+  onSaveRunArtifactAsMaterial,
 }: ArtifactLightboxProps) {
   const [editMode, setEditMode] = useState(false)
+  const [savingMaterial, setSavingMaterial] = useState(false)
 
   const filePath = asset?.filePath ?? artifact?.path ?? ''
   const kind = asset?.kind ?? (artifact ? inferMediaKind(artifact) : 'image')
@@ -256,6 +261,28 @@ export function ArtifactLightbox({
               >
                 <Paintbrush className="h-3.5 w-3.5" />
                 局部重绘 / 标注重绘区
+              </button>
+            )}
+            {((asset && onSaveAssetAsMaterial) || (artifact && run && onSaveRunArtifactAsMaterial)) && (
+              <button
+                type="button"
+                disabled={savingMaterial}
+                onClick={() => {
+                  if (asset && onSaveAssetAsMaterial) {
+                    onSaveAssetAsMaterial(asset)
+                    return
+                  }
+                  if (artifact && run && onSaveRunArtifactAsMaterial) {
+                    setSavingMaterial(true)
+                    void Promise.resolve(onSaveRunArtifactAsMaterial(run.promptId, artifact)).finally(() => {
+                      setSavingMaterial(false)
+                    })
+                  }
+                }}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3 py-2 text-xs font-medium text-emerald-700 transition hover:bg-emerald-500/20 disabled:opacity-50 dark:text-emerald-300"
+              >
+                {savingMaterial ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <UserPlus className="h-3.5 w-3.5" />}
+                存为 OC / 素材
               </button>
             )}
             {((asset && onAddAssetToChat) || (artifact && run && onAddRunArtifactToChat)) && (

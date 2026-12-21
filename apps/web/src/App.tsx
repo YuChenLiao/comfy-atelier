@@ -2,11 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import { Upload } from 'lucide-react'
 import type {
   AssetItemDto,
-  AssetRefPart,
   MaterialCollectionHitDto,
   MaterialHitDto,
-  MaterialRefPart,
-  RunArtifact,
+  MemoryProposalDto,
 } from '@atelier/shared'
 import { api } from './api/client.js'
 import { AssetsPanel } from './features/assets/index.js'
@@ -23,13 +21,13 @@ import {
   MaterialsPanel,
   PersonalMaterialModal,
 } from './features/materials/index.js'
-import type { MaterialRefSelection } from './features/materials/index.js'
 import { usePromptsState } from './features/prompts/index.js'
-import { LightboxModalHost, resolveRunArtifactsToAssets } from './features/runs/index.js'
-import type { BatchAddToChatOutcome, LightboxState, RegionEditDraft } from './features/runs/index.js'
+import { LightboxModalHost } from './features/runs/index.js'
+import type { LightboxState } from './features/runs/index.js'
 import { SettingsModal } from './features/settings/index.js'
 import type { SettingsModalTab } from './features/settings/index.js'
 import { WorkflowsPanel } from './features/workflows/index.js'
+import { useAppMediaHandlers } from './useAppMediaHandlers.js'
 
 function readStorage(key: string): string | null {
   try { return localStorage.getItem(key) } catch { return null }
@@ -37,7 +35,6 @@ function readStorage(key: string): string | null {
 
 export function App() {
   const prompts = usePromptsState()
-  const session = useChatSession({ onSkillsMutated: () => { void prompts.refresh() } })
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsTab, setSettingsTab] = useState<SettingsModalTab>('llm')
   const [lightbox, setLightbox] = useState<LightboxState | null>(null)
@@ -56,6 +53,23 @@ export function App() {
   } | null>(null)
   const [isDraggingFiles, setIsDraggingFiles] = useState(false)
 
+  const handleMemoryApplied = (proposal: MemoryProposalDto): void => {
+    if (proposal.targetType === 'workflow_skill') {
+      setWorkflowsRefreshVersion(v => v + 1)
+      setRagRefreshVersion(v => v + 1)
+    } else if (proposal.targetType === 'skill_reference') {
+      void prompts.refresh()
+    } else if (proposal.targetType === 'personal_material') {
+      setMaterialsRefreshVersion(v => v + 1)
+      setRagRefreshVersion(v => v + 1)
+    }
+  }
+
+  const session = useChatSession({
+    onSkillsMutated: () => { void prompts.refresh() },
+    onMemoryApplied: handleMemoryApplied,
+  })
+
   const composerRef = useRef<ComposerHandle | null>(null)
   const dragDepthRef = useRef(0)
 
@@ -72,122 +86,31 @@ export function App() {
     setLightbox(prev => (prev?.kind === 'run' ? null : prev))
   }, [session.activeId])
 
-  const handleStarToggle = async (promptId: string, starred: boolean): Promise<boolean> => {
-    try {
-      const updated = await api.toggleStar(promptId, starred)
-      session.setRunsByPromptId(prev => new Map(prev).set(promptId, updated))
-      return true
-    } catch (err) {
-      session.setErrorBanner(`更新收藏状态失败：${err instanceof Error ? err.message : String(err)}`)
-      return false
-    }
-  }
-
-  const handleAssetFavoriteToggle = async (asset: AssetItemDto): Promise<void> => {
-    const updated = await api.toggleAssetFavorite(asset.id, !asset.favorite)
-    setLightbox(prev => (prev?.kind === 'asset' && prev.asset.id === updated.id ? { kind: 'asset', asset: updated } : prev))
-  }
-
-  const handleAddAssetToChat = (asset: AssetItemDto): void => {
-    composerRef.current?.addAssetRef(asset)
-    if (galleryExpanded) setGalleryExpanded(false)
-  }
-
-  const handleApplyRegionEdit = (draft: RegionEditDraft, instruction?: string): void => {
-    const added = composerRef.current?.addRegionEdit(draft)
-    if (added && instruction) composerRef.current?.insertText(instruction)
-    setLightbox(null)
-    if (galleryExpanded) setGalleryExpanded(false)
-  }
-
-  const handleAddMaterialToChat = (selection: MaterialRefSelection): void => {
-    composerRef.current?.addMaterialRef(selection)
-    if (galleryExpanded) setGalleryExpanded(false)
-  }
-
-  const handleUseWorkflowInChat = (workflowId: string): void => {
-    composerRef.current?.insertText(`请使用工作流 ${workflowId}：`)
-    if (galleryExpanded) setGalleryExpanded(false)
-  }
-
-  const handleOpenMaterialByRef = (ref: string, kind: 'entry' | 'collection'): void => {
-    if (kind === 'collection') {
-      void api.getMaterialCollection(ref).then(res => {
-        setMaterialDetail({ collection: res.collection })
-      }).catch(err => {
-        session.setErrorBanner(`无法打开合集详情：${err instanceof Error ? err.message : String(err)}`)
-      })
-      return
-    }
-    void api.getMaterialEntry(ref).then(res => {
-      setMaterialDetail({ entry: res.entry })
-    }).catch(err => {
-      session.setErrorBanner(`无法打开素材详情：${err instanceof Error ? err.message : String(err)}`)
-    })
-  }
-
-  const handleOpenMaterialRef = (refPart: MaterialRefPart): void => {
-    handleOpenMaterialByRef(refPart.ref, refPart.kind)
-  }
-
-  const handleAddRunArtifactsToChat = async (
-    items: Array<{ promptId: string; artifact: RunArtifact }>,
-  ): Promise<BatchAddToChatOutcome> => {
-    try {
-      const { assets, missingCount } = await resolveRunArtifactsToAssets(items)
-      if (assets.length === 0) {
-        session.setErrorBanner('选中产物尚未入库或已被移入回收站，暂时无法以资产引用加入对话')
-        return { added: 0, skippedLimit: 0, missingCount }
-      }
-      const res = composerRef.current?.addAssetRefs(assets) ?? { added: 0, skippedDuplicate: 0, skippedLimit: 0 }
-      if (missingCount > 0) {
-        session.setErrorBanner(`已加入 ${res.added} 张引用，另有 ${missingCount} 张尚未入库`)
-      }
-      return { added: res.added, skippedDuplicate: res.skippedDuplicate, skippedLimit: res.skippedLimit, missingCount }
-    } catch (err) {
-      session.setErrorBanner(`引用资产失败：${err instanceof Error ? err.message : String(err)}`)
-      return { added: 0, skippedLimit: 0, missingCount: items.length }
-    }
-  }
-
-  const handleAddRunArtifactToChat = (promptId: string, artifact: RunArtifact): void => {
-    void handleAddRunArtifactsToChat([{ promptId, artifact }])
-  }
-
-  const handleOpenAssetById = (assetId: string): void => {
-    void api.inspectAsset(assetId).then(inspected => {
-      setLightbox({
-        kind: 'asset',
-        asset: {
-          id: inspected.assetId,
-          filePath: inspected.filePath,
-          fileName: inspected.fileName,
-          kind: inspected.kind,
-          mime: inspected.mime,
-          bytes: null,
-          width: inspected.width,
-          height: inspected.height,
-          promptId: inspected.promptId,
-          conversationId: session.activeId,
-          workflowId: inspected.workflowId,
-          checkpoint: inspected.checkpoint,
-          positivePrompt: inspected.positivePrompt,
-          negativePrompt: inspected.negativePrompt,
-          seed: inspected.seed,
-          vars: inspected.vars,
-          favorite: inspected.favorite,
-          trashedAt: null,
-          createdAt: new Date().toISOString(),
-        },
-      })
-    }).catch(err => {
-      session.setErrorBanner(`无法打开引用资产详情：${err instanceof Error ? err.message : String(err)}`)
-    })
-  }
-
-  const handleOpenAssetRef = (refPart: AssetRefPart): void => {
-    handleOpenAssetById(refPart.assetId)
-  }
+  const {
+    handleStarToggle,
+    handleAssetFavoriteToggle,
+    handleAddAssetToChat,
+    handleApplyRegionEdit,
+    handleAddMaterialToChat,
+    handleUseWorkflowInChat,
+    handleOpenMaterialByRef,
+    handleOpenMaterialRef,
+    handleAddRunArtifactsToChat,
+    handleAddRunArtifactToChat,
+    handleSaveRunArtifactAsMaterial,
+    handleOpenAssetById,
+    handleOpenAssetRef,
+  } = useAppMediaHandlers({
+    activeId: session.activeId,
+    galleryExpanded,
+    setGalleryExpanded,
+    setLightbox,
+    setSaveAssetTarget,
+    setMaterialDetail,
+    setRunsByPromptId: session.setRunsByPromptId,
+    setErrorBanner: session.setErrorBanner,
+    composerRef,
+  })
 
   const handleOpenComputePanel = (): void => {
     setGalleryExpanded(false)
@@ -334,6 +257,7 @@ export function App() {
           onManageModes={() => { setSettingsTab('modes'); setSettingsOpen(true) }}
           onStartConversationWithMode={modeId => void session.createConversation(false, { modeId })}
           pipelineCtx={session.pipelineCtx}
+          memoryCtx={session.memoryCtx}
         />
 
         <Composer
@@ -465,6 +389,11 @@ export function App() {
         onAssetRerun={session.rerunAsset}
         onAddAssetToChat={handleAddAssetToChat}
         onApplyRegionEdit={handleApplyRegionEdit}
+        onSaveAssetAsMaterial={asset => {
+          setLightbox(null)
+          setSaveAssetTarget(asset)
+        }}
+        onSaveRunArtifactAsMaterial={handleSaveRunArtifactAsMaterial}
       />
       {saveAssetTarget && (
         <PersonalMaterialModal

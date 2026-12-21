@@ -17,6 +17,7 @@ import { ConversationEventBus } from '../events/conversation-event-bus.service.j
 import { LlmRouterService } from '../llm/llm-router.service.js'
 import type { LlmToolDef } from '../llm/llm.types.js'
 import { MaterialsService } from '../materials/materials.service.js'
+import { MemoryService } from '../memory/memory.service.js'
 import { PipelinesService } from '../pipelines/pipelines.service.js'
 import { PromptsService } from '../prompts/prompts.service.js'
 import { RagIngestionService } from '../rag/rag-ingestion.service.js'
@@ -72,6 +73,7 @@ export class AgentLoopService implements OnModuleInit {
     @Optional() @Inject(VlmCritiqueService) private readonly vision?: VlmCritiqueService,
     @Optional() @Inject(PromptsService) private readonly prompts?: PromptsService,
     @Optional() @Inject(PipelinesService) private readonly pipelines?: PipelinesService,
+    @Optional() @Inject(MemoryService) private readonly memory?: MemoryService,
   ) {}
 
   private getAllTools(
@@ -87,6 +89,7 @@ export class AgentLoopService implements OnModuleInit {
       vision: this.vision,
       prompts: this.prompts,
       pipelines: this.pipelines,
+      memory: this.memory,
       activeModeSnapshot,
       allowMaterialize,
       preferredVisionTarget,
@@ -182,6 +185,9 @@ export class AgentLoopService implements OnModuleInit {
       this.retryTracker.reset(conversationId)
       const promptCtx = await prepareTurnPromptContext({
         prompts: this.prompts,
+        pipelines: this.pipelines,
+        memory: this.memory,
+        conversationId,
         modeId: conv.modeId,
         existingSnapshot: conv.modeSnapshot,
         freezeSnapshot: true,
@@ -205,12 +211,7 @@ export class AgentLoopService implements OnModuleInit {
         this.getAllTools(true, { provider, model }, promptCtx.frozenModeSnapshot),
         parseStoredToolGroups(conv.enabledToolGroups),
       )
-      const hasPipelines = await this.pipelines?.hasForConversation(conversationId)
-      toolSession.enableGroups([
-        ...detectRequiredGroupsFromHistory(rawHistory),
-        ...promptCtx.extraGroups,
-        ...(hasPipelines ? (['pipeline'] as SessionToolGroup[]) : []),
-      ])
+      toolSession.enableGroups([...detectRequiredGroupsFromHistory(rawHistory), ...promptCtx.extraGroups])
       const currentCompactSeq = Number(conv.compactBeforeSeq ?? 0)
       const nextCompactSeq = computeNextCompactWatermark(rawHistory, currentCompactSeq)
       const compacted = nextCompactSeq > currentCompactSeq

@@ -6,6 +6,7 @@ import type { AtelierDb } from '../database/database.module.js'
 import { conversations } from '../database/schema.js'
 import type { ConversationModeSnapshot } from '../database/schema.js'
 import type { MaterialsService } from '../materials/materials.service.js'
+import type { MemoryService } from '../memory/memory.service.js'
 import type { PipelinesService } from '../pipelines/pipelines.service.js'
 import { MODE_CREATOR_ID } from '../prompts/builtin-catalog.js'
 import type { PromptsService } from '../prompts/prompts.service.js'
@@ -14,6 +15,7 @@ import type { VlmCritiqueService } from '../vision/vlm-critique.service.js'
 import type { WorkbenchService } from '../workbench/workbench.service.js'
 import { buildSystemPrompt } from './agent-prompts.js'
 import { createAtelierNativeTools, wrapCoreMaterialTool } from './atelier-tools.js'
+import { createMemoryTools } from './memory-tools.js'
 import { createPipelineTools } from './pipeline-tools.js'
 import { createReadSkillTool, createSaveCreativeModeTool } from './skill-tools.js'
 import type { SessionToolGroup } from './tool-loader.js'
@@ -32,6 +34,7 @@ export function assembleAgentTools(opts: {
   vision?: VlmCritiqueService
   prompts?: PromptsService
   pipelines?: PipelinesService
+  memory?: MemoryService
   activeModeSnapshot?: ConversationModeSnapshot | null
   allowMaterialize: boolean
   preferredVisionTarget?: { provider: LlmProviderId; model: string }
@@ -52,6 +55,7 @@ export function assembleAgentTools(opts: {
       ? [createReadSkillTool(opts.prompts, opts.activeModeSnapshot), createSaveCreativeModeTool(opts.prompts)]
       : []),
     ...(opts.pipelines ? createPipelineTools(opts.pipelines) : []),
+    ...(opts.memory ? createMemoryTools(opts.memory) : []),
   ]
 }
 
@@ -73,6 +77,9 @@ export async function persistConversationStatePatch(
 
 export async function prepareTurnPromptContext(opts: {
   prompts?: PromptsService
+  pipelines?: PipelinesService
+  memory?: MemoryService
+  conversationId?: string
   modeId: string
   existingSnapshot: ConversationModeSnapshot | null
   freezeSnapshot: boolean
@@ -80,6 +87,10 @@ export async function prepareTurnPromptContext(opts: {
   const extraGroups: SessionToolGroup[] = []
   if (opts.modeId === MODE_CREATOR_ID) {
     extraGroups.push('mode_creator')
+  }
+  if (opts.conversationId) {
+    if (await opts.pipelines?.hasForConversation(opts.conversationId)) extraGroups.push('pipeline')
+    if (await opts.memory?.hasForConversation(opts.conversationId)) extraGroups.push('memory')
   }
 
   if (!opts.prompts) {

@@ -13,11 +13,13 @@ import type { PromptsService } from '../prompts/prompts.service.js'
 import type { SettingsService } from '../settings/settings.service.js'
 import { stampTurnId, toMessageDto } from './agent-prompts.js'
 import type { SequencedMessage } from './context-compactor.js'
+import { PROPOSE_MEMORY_TOOL_NAME } from './memory-tools.js'
 import { CANCEL_PIPELINE_TOOL_NAME, START_PIPELINE_TOOL_NAME } from './pipeline-tools.js'
 
 const BLOCKED_REFINE_TOOLS = new Set<string>([
   START_PIPELINE_TOOL_NAME,
   CANCEL_PIPELINE_TOOL_NAME,
+  PROPOSE_MEMORY_TOOL_NAME,
   'comfyui_run_batch',
 ])
 import { createSessionToolLoader, detectRequiredGroupsFromHistory, parseStoredToolGroups } from './tool-loader.js'

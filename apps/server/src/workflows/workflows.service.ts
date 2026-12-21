@@ -181,6 +181,26 @@ export class WorkflowsService {
     }
   }
 
+  /** Non-network local read of a workflow's skill snapshot (avoids 2s ComfyUI object_info probe). */
+  getSkillSnapshot(rawId: string): {
+    workflowId: string
+    title: string
+    enabled: boolean
+    skill: string
+    skillHash: string
+  } {
+    const id = assertSafeId(rawId)
+    const entry = readEntry(this.workflowsDir, id)
+    if (!entry) throw new NotFoundException(`找不到工作流：${id}`)
+    return {
+      workflowId: entry.surface.workflowId,
+      title: entry.surface.title,
+      enabled: entry.surface.enabled,
+      skill: entry.skill?.content ?? '',
+      skillHash: entry.skill?.hash ?? '',
+    }
+  }
+
   async getDetail(rawId: string, refresh = false): Promise<WorkflowSurfaceDto> {
     const id = assertSafeId(rawId)
     const entry = readEntry(this.workflowsDir, id)

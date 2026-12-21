@@ -1,7 +1,7 @@
 import type { ToolSpec } from 'agent-comfyui-workbench-core'
 import type { MessagePart } from '@atelier/shared'
 
-export type DynamicToolGroup = 'edit' | 'materials' | 'pipeline'
+export type DynamicToolGroup = 'edit' | 'materials' | 'pipeline' | 'memory'
 export type AutoToolGroup = 'asset_inspect' | 'material_inspect' | 'skill_read' | 'mode_creator'
 export type SessionToolGroup = DynamicToolGroup | AutoToolGroup
 
@@ -15,7 +15,7 @@ export const BASE_TOOL_NAMES = [
   'atelier_critique_image',
 ] as const
 
-const DYNAMIC_GROUPS: readonly DynamicToolGroup[] = ['edit', 'materials', 'pipeline']
+const DYNAMIC_GROUPS: readonly DynamicToolGroup[] = ['edit', 'materials', 'pipeline', 'memory']
 
 export const GROUP_TOOL_NAMES: Record<SessionToolGroup, readonly string[]> = {
   edit: ['comfyui_workflow_edit', 'comfyui_node_search', 'comfyui_doctor'],
@@ -29,6 +29,7 @@ export const GROUP_TOOL_NAMES: Record<SessionToolGroup, readonly string[]> = {
     'danbooru_sync',
   ],
   pipeline: ['atelier_start_pipeline', 'atelier_get_pipeline', 'atelier_cancel_pipeline'],
+  memory: ['atelier_propose_memory_update'],
   asset_inspect: ['atelier_inspect_asset'],
   material_inspect: ['atelier_inspect_material'],
   skill_read: ['atelier_read_skill'],
@@ -39,6 +40,7 @@ const ALL_GROUPS: readonly SessionToolGroup[] = [
   'edit',
   'materials',
   'pipeline',
+  'memory',
   'asset_inspect',
   'material_inspect',
   'skill_read',
@@ -153,7 +155,8 @@ export function createSessionToolLoader(
       '按需加载额外 ComfyUI 扩展工具组（会话内单调追加，保持前缀缓存稳定）。可用分组：'
       + 'edit（修改工作流节点、搜索节点与环境诊断 comfyui_workflow_edit / comfyui_node_search / comfyui_doctor）、'
       + 'materials（画风/角色/服饰/姿态/Danbooru 标签与提示词拼装素材库）、'
-      + 'pipeline（多阶段创作流水线 Draft→Pick→Refine/Upscale 编排工具 atelier_start_pipeline / atelier_get_pipeline / atelier_cancel_pipeline）。调用后下一步即可直接使用对应工具。',
+      + 'pipeline（多阶段创作流水线 Draft→Pick→Refine/Upscale 编排工具 atelier_start_pipeline / atelier_get_pipeline / atelier_cancel_pipeline）、'
+      + 'memory（需用户确认的记忆沉淀提案工具 atelier_propose_memory_update，用于写回工作流 Skill、技能参考文档或 OC 个人素材）。调用后下一步即可直接使用对应工具。',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -163,7 +166,7 @@ export function createSessionToolLoader(
           type: 'array',
           items: {
             type: 'string',
-            enum: ['edit', 'materials', 'pipeline'],
+            enum: ['edit', 'materials', 'pipeline', 'memory'],
           },
           description: '需要启用的工具分组列表',
         },
@@ -175,7 +178,7 @@ export function createSessionToolLoader(
       const newlyAddedTools: string[] = []
 
       for (const item of rawGroups) {
-        if (item === 'edit' || item === 'materials' || item === 'pipeline') {
+        if (item === 'edit' || item === 'materials' || item === 'pipeline' || item === 'memory') {
           const group: DynamicToolGroup = item
           validGroups.push(group)
           const added = enableGroups([group])
@@ -191,7 +194,7 @@ export function createSessionToolLoader(
         return {
           ok: false,
           code: 'invalid_groups',
-          message: '请至少提供一个有效分组：edit、materials 或 pipeline。',
+          message: '请至少提供一个有效分组：edit、materials、pipeline 或 memory。',
         }
       }
 

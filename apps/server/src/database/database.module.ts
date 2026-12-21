@@ -208,6 +208,23 @@ CREATE TABLE IF NOT EXISTS pipeline_runs (
 );
 CREATE INDEX IF NOT EXISTS idx_pipeline_runs_conversation_created
   ON pipeline_runs (conversation_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS memory_proposals (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  conversation_id uuid NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+  target_type text NOT NULL,
+  status text NOT NULL DEFAULT 'pending',
+  title text NOT NULL,
+  rationale text NOT NULL DEFAULT '',
+  payload jsonb NOT NULL,
+  applied_result jsonb,
+  error text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  resolved_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS idx_memory_proposals_conversation_created
+  ON memory_proposals (conversation_id, created_at DESC);
 `
 
 export async function ensureRagExtensionDdl(
