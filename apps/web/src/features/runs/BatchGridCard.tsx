@@ -25,6 +25,7 @@ import { useBatchRunStatuses } from './useBatchRunStatuses.js'
 
 export interface BatchAddToChatOutcome {
   added: number
+  skippedDuplicate?: number
   skippedLimit: number
   missingCount: number
 }
@@ -38,7 +39,7 @@ interface BatchGridCardProps {
   onOpenLightbox: (artifact: RunArtifact, run: RunStatusDto) => void
   onOpenBatchLightbox?: (items: BatchLightboxItem[], initialIndex: number) => void
   onRerun: (artifact: RunArtifact, promptId: string) => void
-  onStarToggle: (promptId: string, starred: boolean) => void | Promise<void>
+  onStarToggle: (promptId: string, starred: boolean) => Promise<boolean> | boolean | void
   onAddSingleToChat?: (promptId: string, artifact: RunArtifact) => void
   onAddBatchToChat?: (items: Array<{ promptId: string; artifact: RunArtifact }>) => Promise<BatchAddToChatOutcome>
 }
@@ -76,6 +77,8 @@ export function BatchGridCard({
     cancellingIds,
     recheckingIds,
     isCancellingAll,
+    pollStalled,
+    retryPoll,
     cancelRun,
     cancelAllActive,
     recheckRun,
@@ -85,7 +88,7 @@ export function BatchGridCard({
     runsByPromptId,
     liveStatusByPromptId,
     sseConnected,
-    onStarToggle: (pid, starred) => { void onStarToggle(pid, starred) },
+    onStarToggle,
   })
 
   const { sharedVars, uniformWorkflowId, diffChipsByIndex } = useMemo(
@@ -165,6 +168,7 @@ export function BatchGridCard({
       const res = await onAddBatchToChat(targets.map(t => ({ promptId: t.promptId, artifact: t.artifact })))
       const parts: string[] = []
       if (res.added > 0) parts.push(`已加入 ${res.added} 张引用`)
+      if (res.skippedDuplicate && res.skippedDuplicate > 0) parts.push(`已存在 ${res.skippedDuplicate} 张引用`)
       if (res.skippedLimit > 0) parts.push(`${res.skippedLimit} 张超出单次 8 图上限`)
       if (res.missingCount > 0) parts.push(`${res.missingCount} 张尚未入库`)
       setPickFeedback(parts.join(' · ') || '暂无可加入的资产')
@@ -178,9 +182,19 @@ export function BatchGridCard({
     const unstarredIds = [
       ...new Set(selectedTargets.filter(t => !t.run.starred).map(t => t.promptId)),
     ]
-    if (unstarredIds.length === 0) return
-    await Promise.allSettled(unstarredIds.map(pid => Promise.resolve(toggleStar(pid))))
-    setPickFeedback(`已收藏 ${unstarredIds.length} 项`)
+    if (unstarredIds.length === 0) {
+      setPickFeedback('选中项均已收藏')
+      return
+    }
+    const results = await Promise.all(unstarredIds.map(pid => toggleStar(pid)))
+    const okCount = results.filter(Boolean).length
+    setPickFeedback(
+      okCount === unstarredIds.length
+        ? `已收藏 ${okCount} 项`
+        : okCount > 0
+          ? `已收藏 ${okCount}/${unstarredIds.length} 项（部分失败）`
+          : '收藏失败，请稍后重试',
+    )
   }
 
   const activeMatrix = viewMode === 'matrix' && batch.matrix ? batch.matrix : null
@@ -350,10 +364,17 @@ export function BatchGridCard({
       {/* 聚合进度条 */}
       {stats.active > 0 && (
         <div className="h-1 w-full bg-[var(--at-elevated)]">
-          <div
-            className="h-full bg-[var(--at-accent)] transition-all duration-300"
-            style={{ width: `${Math.max(8, stats.avgPct)}%` }}
-          />
+          <div className="h-full bg-[var(--at-accent)] transition-all duration-300" style={{ width: `${Math.max(8, stats.avgPct)}%` }} />
+        </div>
+      )}
+
+      {/* 断线轮询耗尽提示 */}
+      {pollStalled && stats.active > 0 && (
+        <div className="flex items-center justify-between gap-2 border-b border-amber-500/25 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-800 dark:text-amber-200">
+          <span>状态刷新连续失败，点击手动重试</span>
+          <button type="button" onClick={retryPoll} className="rounded border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium hover:bg-amber-500/25">
+            重试刷新
+          </button>
         </div>
       )}
 
@@ -418,61 +439,27 @@ export function BatchGridCard({
       {(selectedTargets.length > 0 || pickFeedback) && (
         <div className="sticky bottom-0 z-10 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--at-border-strong)] bg-[var(--at-elevated)]/95 px-3 py-2 text-xs backdrop-blur">
           <div className="flex flex-wrap items-center gap-2">
-            {selectedTargets.length > 0 && (
-              <span className="font-semibold text-[var(--at-ink)]">
-                已选 {selectedTargets.length} 张
-              </span>
-            )}
-            {selectedTargets.length > 8 && (
-              <span className="text-[11px] text-amber-600 dark:text-amber-300">
-                单次最多引用 8 张
-              </span>
-            )}
-            {pickFeedback && (
-              <span className="text-[11px] text-[var(--at-accent)]">{pickFeedback}</span>
-            )}
+            {selectedTargets.length > 0 && <span className="font-semibold text-[var(--at-ink)]">已选 {selectedTargets.length} 张</span>}
+            {selectedTargets.length > 8 && <span className="text-[11px] text-amber-600 dark:text-amber-300">单次最多引用 8 张</span>}
+            {pickFeedback && <span className="text-[11px] text-[var(--at-accent)]">{pickFeedback}</span>}
           </div>
 
           {selectedTargets.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5">
               {canCompareSelected && (
-                <button
-                  type="button"
-                  onClick={() => setCompareOpen(true)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--at-border-strong)] bg-[var(--at-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--at-ink)] hover:border-[var(--at-accent-border)] hover:text-[var(--at-accent)]"
-                >
-                  <Columns2 className="h-3.5 w-3.5" />
-                  双图对比
+                <button type="button" onClick={() => setCompareOpen(true)} className="inline-flex items-center gap-1 rounded-lg border border-[var(--at-border-strong)] bg-[var(--at-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--at-ink)] hover:border-[var(--at-accent-border)] hover:text-[var(--at-accent)]">
+                  <Columns2 className="h-3.5 w-3.5" />双图对比
                 </button>
               )}
-              <button
-                type="button"
-                onClick={() => void handleBulkStar()}
-                className="inline-flex items-center gap-1 rounded-lg border border-[var(--at-border-strong)] bg-[var(--at-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--at-ink)] hover:bg-[var(--at-hover)]"
-              >
-                <Star className="h-3.5 w-3.5" />
-                批量收藏
+              <button type="button" onClick={() => void handleBulkStar()} className="inline-flex items-center gap-1 rounded-lg border border-[var(--at-border-strong)] bg-[var(--at-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--at-ink)] hover:bg-[var(--at-hover)]">
+                <Star className="h-3.5 w-3.5" />批量收藏
               </button>
               {onAddBatchToChat && (
-                <button
-                  type="button"
-                  disabled={isAddingBatch}
-                  onClick={() => void handleAddTargetsToChat(selectedTargets)}
-                  className="inline-flex items-center gap-1 rounded-lg bg-[var(--at-accent)] px-3 py-1 text-[11px] font-semibold text-[var(--at-accent-fg)] hover:bg-[var(--at-accent-hover)] disabled:opacity-50"
-                >
-                  <MessageSquarePlus className="h-3.5 w-3.5" />
-                  {isAddingBatch ? '加入中…' : '加入对话 (@引用)'}
+                <button type="button" disabled={isAddingBatch} onClick={() => void handleAddTargetsToChat(selectedTargets)} className="inline-flex items-center gap-1 rounded-lg bg-[var(--at-accent)] px-3 py-1 text-[11px] font-semibold text-[var(--at-accent-fg)] hover:bg-[var(--at-accent-hover)] disabled:opacity-50">
+                  <MessageSquarePlus className="h-3.5 w-3.5" />{isAddingBatch ? '加入中…' : '加入对话 (@引用)'}
                 </button>
               )}
-              <button
-                type="button"
-                aria-label="清空选择"
-                onClick={() => {
-                  setSelectedKeys(new Set())
-                  setPickFeedback(null)
-                }}
-                className="rounded-lg p-1 text-[var(--at-ink-muted)] hover:bg-[var(--at-hover)] hover:text-[var(--at-ink)]"
-              >
+              <button type="button" aria-label="清空选择" onClick={() => { setSelectedKeys(new Set()); setPickFeedback(null) }} className="rounded-lg p-1 text-[var(--at-ink-muted)] hover:bg-[var(--at-hover)] hover:text-[var(--at-ink)]">
                 <X className="h-3.5 w-3.5" />
               </button>
             </div>

@@ -66,6 +66,70 @@ export function BatchGridCell({
     ? Math.min(100, Math.round((status.progress.value / status.progress.max) * 100))
     : undefined
   const canSelect = Boolean(slot.promptId && primaryArt && state === 'done')
+  const mediaKind = primaryArt ? inferMediaKind(primaryArt) : 'image'
+  const isImage = mediaKind === 'image'
+
+  const renderActionButtons = (overlay: boolean) => {
+    if (!primaryArt || !status || !slot.promptId) return null
+    const btnBase = overlay
+      ? 'rounded bg-black/50 p-1 text-zinc-200 backdrop-blur transition hover:bg-black/75 disabled:opacity-40'
+      : 'rounded border border-[var(--at-border)] bg-[var(--at-surface)] p-1 text-[var(--at-ink-secondary)] transition hover:text-[var(--at-accent)] disabled:opacity-40'
+    return (
+      <div className="flex items-center gap-1">
+        <button
+          type="button"
+          title={status.starred ? '取消星标' : '星标收藏'}
+          onClick={e => {
+            e.stopPropagation()
+            onToggleStar(slot.promptId!)
+          }}
+          className={
+            status.starred
+              ? (overlay ? 'rounded bg-amber-400/25 p-1 text-amber-300 backdrop-blur' : 'rounded border border-amber-500/35 bg-amber-500/15 p-1 text-amber-600 dark:text-amber-300')
+              : btnBase
+          }
+        >
+          <Star className={`h-3 w-3 ${status.starred ? 'fill-current' : ''}`} />
+        </button>
+        <button
+          type="button"
+          title="同参换种重跑"
+          disabled={disabled}
+          onClick={e => {
+            e.stopPropagation()
+            if (!disabled) onRerun(primaryArt, slot.promptId!)
+          }}
+          className={btnBase}
+        >
+          <RefreshCw className="h-3 w-3" />
+        </button>
+        {onAddSingleToChat && (
+          <button
+            type="button"
+            title="加入对话（引用参数）"
+            onClick={e => {
+              e.stopPropagation()
+              onAddSingleToChat(slot.promptId!, primaryArt)
+            }}
+            className={btnBase}
+          >
+            <MessageSquarePlus className="h-3 w-3" />
+          </button>
+        )}
+        <button
+          type="button"
+          title="放大查看"
+          onClick={e => {
+            e.stopPropagation()
+            onOpenLightbox(primaryArt, status)
+          }}
+          className={btnBase}
+        >
+          <Maximize2 className="h-3 w-3" />
+        </button>
+      </div>
+    )
+  }
 
   return (
     <div
@@ -105,15 +169,15 @@ export function BatchGridCell({
       {/* 主视觉区域 */}
       <div className="relative flex min-h-[150px] flex-1 items-center justify-center bg-neutral-100/75 dark:bg-black/35">
         {primaryArt && status && slot.promptId ? (
-          <div className="group relative flex h-full w-full items-center justify-center">
-            {inferMediaKind(primaryArt) === 'video' ? (
+          <div className="group relative flex h-full w-full flex-col items-center justify-center">
+            {mediaKind === 'video' ? (
               <video
                 src={api.mediaUrl(primaryArt.path)}
                 controls
                 playsInline
                 className="max-h-72 w-full object-contain"
               />
-            ) : inferMediaKind(primaryArt) === 'audio' ? (
+            ) : mediaKind === 'audio' ? (
               <div className="flex w-full flex-col items-center gap-2 p-3">
                 <span className="truncate text-[11px] text-[var(--at-ink-secondary)]">
                   {primaryArt.path.split(/[\\/]/).pop()}
@@ -140,10 +204,10 @@ export function BatchGridCell({
                   e.stopPropagation()
                   onToggleSelect()
                 }}
-                className={`absolute left-2 top-2 flex h-5 w-5 items-center justify-center rounded-md border text-white shadow-sm transition ${
+                className={`absolute left-2 top-2 flex h-5 w-5 items-center justify-center rounded-md border shadow-sm transition ${
                   selected
-                    ? 'border-[var(--at-accent)] bg-[var(--at-accent)]'
-                    : 'border-white/75 bg-black/45 hover:bg-black/70'
+                    ? 'border-[var(--at-accent)] bg-[var(--at-accent)] text-[var(--at-accent-fg)]'
+                    : 'border-white/75 bg-black/45 text-white hover:bg-black/70'
                 }`}
               >
                 {selected && <Check className="h-3.5 w-3.5 stroke-[2.5]" />}
@@ -157,65 +221,22 @@ export function BatchGridCell({
               </span>
             )}
 
-            {/* 底部悬停快捷操作栏 */}
-            <div className="absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-black/80 via-black/40 to-transparent px-2 pb-1.5 pt-5 opacity-0 transition group-hover:opacity-100">
-              <span className="font-mono text-[10px] text-zinc-200">
-                {primaryArt.width && primaryArt.height ? `${primaryArt.width}×${primaryArt.height}` : ''}
-              </span>
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  title={status.starred ? '取消星标' : '星标收藏'}
-                  onClick={e => {
-                    e.stopPropagation()
-                    onToggleStar(slot.promptId!)
-                  }}
-                  className={`rounded p-1 backdrop-blur transition ${
-                    status.starred
-                      ? 'bg-amber-400/25 text-amber-300'
-                      : 'bg-black/50 text-zinc-200 hover:bg-black/75'
-                  }`}
-                >
-                  <Star className={`h-3 w-3 ${status.starred ? 'fill-amber-300' : ''}`} />
-                </button>
-                <button
-                  type="button"
-                  title="同参换种重跑"
-                  disabled={disabled}
-                  onClick={e => {
-                    e.stopPropagation()
-                    if (!disabled) onRerun(primaryArt, slot.promptId!)
-                  }}
-                  className="rounded bg-black/50 p-1 text-zinc-200 backdrop-blur transition hover:bg-black/75 disabled:opacity-40"
-                >
-                  <RefreshCw className="h-3 w-3" />
-                </button>
-                {onAddSingleToChat && (
-                  <button
-                    type="button"
-                    title="加入对话（引用参数）"
-                    onClick={e => {
-                      e.stopPropagation()
-                      onAddSingleToChat(slot.promptId!, primaryArt)
-                    }}
-                    className="rounded bg-black/50 p-1 text-zinc-200 backdrop-blur transition hover:bg-black/75"
-                  >
-                    <MessageSquarePlus className="h-3 w-3" />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  title="放大查看"
-                  onClick={e => {
-                    e.stopPropagation()
-                    onOpenLightbox(primaryArt, status)
-                  }}
-                  className="rounded bg-black/50 p-1 text-zinc-200 backdrop-blur transition hover:bg-black/75"
-                >
-                  <Maximize2 className="h-3 w-3" />
-                </button>
+            {/* 图片悬停操作栏（不拦截未悬停点击）；视频/音频改为底部非重叠操作条 */}
+            {isImage ? (
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-black/80 via-black/40 to-transparent px-2 pb-1.5 pt-5 opacity-0 transition group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100">
+                <span className="font-mono text-[10px] text-zinc-200">
+                  {primaryArt.width && primaryArt.height ? `${primaryArt.width}×${primaryArt.height}` : ''}
+                </span>
+                {renderActionButtons(true)}
               </div>
-            </div>
+            ) : (
+              <div className="flex w-full items-center justify-between border-t border-[var(--at-border)] bg-[var(--at-elevated)]/70 px-2 py-1">
+                <span className="font-mono text-[10px] text-[var(--at-ink-muted)]">
+                  {mediaKind === 'video' ? '视频' : '音频'}
+                </span>
+                {renderActionButtons(false)}
+              </div>
+            )}
           </div>
         ) : isActive && slot.promptId && status?.previewSeq !== undefined ? (
           <div className="relative flex h-full w-full items-center justify-center">

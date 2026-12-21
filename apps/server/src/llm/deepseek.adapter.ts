@@ -290,9 +290,12 @@ export class DeepSeekAdapter implements LlmAdapter {
     let res = await doFetch(initial.body)
 
     if (!res.ok && initial.hasImageParts && (res.status === 400 || res.status === 422) && !input.signal.aborted) {
-      this.markVisionUnsupported(cacheKey)
+      await res.text().catch(() => '')
       const fallback = buildBody(false)
       res = await doFetch(fallback.body)
+      if (res.ok) {
+        this.markVisionUnsupported(cacheKey)
+      }
     }
 
     if (!res.ok || !res.body) {

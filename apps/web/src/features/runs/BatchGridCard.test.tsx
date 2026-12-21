@@ -279,5 +279,66 @@ describe('BatchGridCard, CompareModal, Lightbox nav & Composer.addAssetRefs', ()
     })
     expect(res2).toEqual({ added: 2, skippedDuplicate: 1, skippedLimit: 2 })
     expect(screen.getByText(/单次最多引用 8 个资产/)).toBeInTheDocument()
+
+    // Removing a chip synchronously updates assetRefsRef so subsequent addAssetRefs does not resurrect it
+    const removeButtons = screen.getAllByRole('button', { name: /移除/ })
+    if (removeButtons[0]) {
+      fireEvent.click(removeButtons[0])
+      let res3: { added: number; skippedDuplicate: number; skippedLimit: number } | undefined
+      act(() => {
+        res3 = ref.current?.addAssetRefs([makeAsset(99)])
+      })
+      expect(res3?.added).toBe(1)
+    }
+  })
+
+  it('lets fallback poll override frozen liveStatus when SSE is disconnected and rolls back optimistic star on failure', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(api, 'getRunStatus').mockResolvedValue({
+      promptId: 'p0',
+      state: 'running',
+      progress: { value: 18, max: 20 },
+    })
+
+    const batch = make2DBatch()
+    const runs = new Map<string, GenerationRunDto>([
+      ['p0', makeRun('p0', { state: 'running', artifacts: [], progress: { value: 2, max: 20 } })],
+      ['p1', makeRun('p1', { state: 'done', starred: false })],
+      ['p2', makeRun('p2', { state: 'done', starred: false })],
+      ['p3', makeRun('p3', { state: 'done', starred: false })],
+    ])
+    // Frozen pre-disconnect liveStatus stuck at 2/20
+    const frozenLive = new Map<string, RunStatusDto>([
+      ['p0', { promptId: 'p0', state: 'running', progress: { value: 2, max: 20 } }],
+    ])
+    const failingStar = vi.fn().mockResolvedValue(false)
+
+    render(
+      <BatchGridCard
+        batch={batch}
+        runsByPromptId={runs}
+        liveStatusByPromptId={frozenLive}
+        sseConnected={false}
+        onOpenLightbox={() => {}}
+        onRerun={() => {}}
+        onStarToggle={failingStar}
+      />,
+    )
+
+    // Advance past 400ms grace period -> fallback poll updates p0 to 90% (18/20) despite frozen liveStatus at 10%
+    await act(async () => {
+      vi.advanceTimersByTime(450)
+      await Promise.resolve()
+    })
+    expect(screen.getByText('采样 90%')).toBeInTheDocument()
+
+    // Select p1 and click bulk star when server rejects -> rolls back and shows failure feedback
+    fireEvent.click(screen.getByRole('checkbox', { name: '选择第 2 项' }))
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '批量收藏' }))
+      await Promise.resolve()
+    })
+    expect(failingStar).toHaveBeenCalledWith('p1', true)
+    expect(screen.getByText('收藏失败，请稍后重试')).toBeInTheDocument()
   })
 })

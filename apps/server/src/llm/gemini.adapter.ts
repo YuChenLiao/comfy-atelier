@@ -47,7 +47,7 @@ export function buildGeminiContents(
             const preScaled = inlineImageMap?.get(p.path)
             if (preScaled) {
               parts.push({ inlineData: { mimeType: preScaled.mimeType, data: preScaled.data } })
-            } else {
+            } else if (inlineImageMap === undefined) {
               try {
                 if (fs.existsSync(p.path)) {
                   const stat = fs.statSync(p.path)
@@ -85,7 +85,7 @@ export function buildGeminiContents(
             const preScaled = inlineImageMap?.get(p.path)
             if (preScaled) {
               parts.push({ inlineData: { mimeType: preScaled.mimeType, data: preScaled.data } })
-            } else {
+            } else if (inlineImageMap === undefined && (!p.mime || p.mime.startsWith('image/'))) {
               try {
                 if (fs.existsSync(p.path)) {
                   const stat = fs.statSync(p.path)

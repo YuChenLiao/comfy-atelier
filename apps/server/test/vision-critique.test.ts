@@ -14,12 +14,17 @@ import * as schema from '../src/database/schema.js'
 import type { AtelierDb } from '../src/database/database.module.js'
 import { AgentLoopService } from '../src/agent/agent-loop.service.js'
 import { ConversationTurnLock } from '../src/agent/conversation-turn-lock.service.js'
+import { buildReactiveToolResolver } from '../src/agent/reactive-retry.js'
+import { createSessionToolLoader } from '../src/agent/tool-loader.js'
 import type { AssetsService } from '../src/assets/assets.service.js'
 import { DeepSeekAdapter } from '../src/llm/deepseek.adapter.js'
+import { buildGeminiContents } from '../src/llm/gemini.adapter.js'
 import type { LlmRouterService } from '../src/llm/llm-router.service.js'
+import { formatNoticeText } from '../src/llm/llm.types.js'
 import type { LlmStreamChunk } from '../src/llm/llm.types.js'
 import type { SettingsService } from '../src/settings/settings.service.js'
 import { analyzeImageProgrammatically } from '../src/vision/programmatic-analyzer.js'
+import { parseVlmJson } from '../src/vision/vlm-critique-helpers.js'
 import { VlmCritiqueService } from '../src/vision/vlm-critique.service.js'
 import type { WorkbenchService } from '../src/workbench/workbench.service.js'
 
@@ -517,4 +522,134 @@ test('AgentLoopService enforces autoCritiqueRetry gate, max 2 retries, blocks ba
   } finally {
     await client.close()
   }
+})
+
+test('M4-A review regressions: formatNoticeText, DeepSeek 400 non-poisoning, Gemini empty map, gray+alpha/RGBA, parseVlmJson, trashed promptId, failed critique/run gate', async () => {
+  // 1. formatNoticeText omits contradictory "严禁自行提交新任务" when auto-retry tag is present
+  const noticeWithRetry = formatNoticeText('出图完成\n[自动审图微调已启用 · 剩余重试次数：2]')
+  assert.doesNotMatch(noticeWithRetry, /严禁自行提交新任务/)
+
+  // 2. parseVlmJson strips <think> block and parses string numeric score
+  const vlmReport = parseVlmJson('<think>some {braces} here</think>\n{"overallScore":"8.5","matchesPrompt":true,"summary":"清晰"}')
+  assert.equal(vlmReport.overallScore, 8.5)
+  assert.equal(vlmReport.summary, '清晰')
+
+  // 3. GeminiAdapter with empty inlineImageMap does NOT fall back to fs.readFileSync (e.g. video or >8 images)
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'atelier-reg-'))
+  try {
+    const fakeImg = path.join(tmpDir, 'clip.mp4')
+    fs.writeFileSync(fakeImg, Buffer.from('not-an-image'))
+    const gm = buildGeminiContents(
+      [
+        {
+          id: 'u1',
+          conversationId: 'c1',
+          role: 'user',
+          createdAt: '2026-01-01T00:00:00Z',
+          parts: [{ type: 'image', path: fakeImg, mime: 'video/mp4', name: 'clip.mp4' }],
+        },
+      ],
+      undefined,
+      undefined,
+      new Map(),
+    )
+    assert.equal(gm[0]?.parts?.some(p => 'inlineData' in p), false)
+
+    // 4. programmatic-analyzer handles 2-channel grayscale+alpha & transparent RGBA cutout without distortion
+    const grayAlphaBuf = await sharp({
+      create: { width: 256, height: 256, channels: 4, background: { r: 40, g: 40, b: 40, alpha: 1 } },
+    })
+      .toColorspace('b-w')
+      .png()
+      .toBuffer()
+    const grayReport = await analyzeImageProgrammatically({ buffer: grayAlphaBuf })
+    assert.ok((grayReport.metrics?.meanLuma ?? 999) < 60, `expected gray meanLuma ~40, got ${grayReport.metrics?.meanLuma}`)
+
+    const cutoutRaw = Buffer.alloc(256 * 256 * 4, 0) // 75% transparent (0,0,0,0)
+    for (let y = 0; y < 128; y += 1) {
+      for (let x = 0; x < 128; x += 1) {
+        const idx = (y * 256 + x) * 4
+        cutoutRaw[idx] = 160
+        cutoutRaw[idx + 1] = 140
+        cutoutRaw[idx + 2] = 120
+        cutoutRaw[idx + 3] = 255
+      }
+    }
+    const cutoutPng = await sharp(cutoutRaw, { raw: { width: 256, height: 256, channels: 4 } }).png().toBuffer()
+    const cutoutReport = await analyzeImageProgrammatically({ buffer: cutoutPng })
+    assert.equal(cutoutReport.flags.some(f => f.code === 'pure_black' || f.code === 'underexposed'), false)
+
+    // 5. VlmCritiqueService.critiqueImage({ promptId }) rejects trashed assets
+    const trashedAssets = {
+      listAllByPromptId: async () => [{ id: 'a-t', filePath: fakeImg, kind: 'image', trashedAt: '2026-01-01T00:00:00Z', vars: {} }],
+      listByPromptId: async () => [],
+    } as unknown as AssetsService
+    const wbStub = { isAuthorizedPath: () => true, getRunStatus: async () => ({ promptId: 'p-t', state: 'done', artifacts: [{ path: fakeImg }] }) } as unknown as WorkbenchService
+    const vlmSvc = new VlmCritiqueService(makeFakeSettings(), wbStub, trashedAssets)
+    await assert.rejects(() => vlmSvc.critiqueImage({ promptId: 'p-t' }), /回收站/)
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  }
+
+  // 6. DeepSeekAdapter does NOT poison visionUnsupportedCache when text-only fallback also fails with 400
+  let reqCount = 0
+  let sawImageOnSecondCall = false
+  const server = http.createServer((req, res) => {
+    const chunks: Buffer[] = []
+    req.on('data', c => chunks.push(c as Buffer))
+    req.on('end', () => {
+      reqCount += 1
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { messages: Array<{ content: unknown }> }
+      const hasImg = body.messages.some(m => Array.isArray(m.content) && m.content.some((p: { type?: string }) => p.type === 'image_url'))
+      if (reqCount === 3) sawImageOnSecondCall = hasImg
+      res.writeHead(400, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ error: { message: 'context_length_exceeded' } }))
+    })
+  })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  const port = (server.address() as { port: number }).port
+  try {
+    const adapter = new DeepSeekAdapter()
+    const input = {
+      model: 'multimodal-model',
+      apiKey: 'sk-test',
+      baseUrl: `http://127.0.0.1:${port}`,
+      systemPrompt: 'sys',
+      history: [{ id: 'u1', conversationId: 'c1', role: 'user' as const, createdAt: '2026-01-01T00:00:00Z', parts: [{ type: 'image' as const, path: '/tmp/x.png', mime: 'image/png', name: 'x.png' }] }],
+      tools: [],
+      inlineImageMap: new Map([['/tmp/x.png', { mimeType: 'image/webp', data: 'QUJD' }]]),
+      signal: new AbortController().signal,
+    }
+    await assert.rejects(async () => { for await (const _ of adapter.streamTurn(input)) { /* drain */ } })
+    await assert.rejects(async () => { for await (const _ of adapter.streamTurn(input)) { /* drain */ } })
+    assert.equal(sawImageOnSecondCall, true)
+  } finally {
+    server.close()
+  }
+
+  // 7. buildReactiveToolResolver does not unlock on failed critique or burn budget on failed run
+  let committed = 0
+  let failRunOnce = true
+  const tools: ToolSpec[] = [
+    { name: 'atelier_critique_image', description: 'c', parameters: { type: 'object', properties: {} }, execute: async (a) => (a.ok ? { ok: true } : { ok: false }) },
+    { name: 'comfyui_run', description: 'r', parameters: { type: 'object', properties: {} }, execute: async () => (failRunOnce ? ((failRunOnce = false), { ok: false }) : { ok: true, promptId: 'p-ok' }) },
+  ]
+  const resolver = buildReactiveToolResolver({
+    reactiveAllTools: tools,
+    reactiveToolSession: createSessionToolLoader(tools),
+    allowAutoRetry: true,
+    onGenerationCommitted: () => { committed += 1 },
+  })
+  await resolver.resolveTool('atelier_critique_image')!.execute({ ok: false }, { callId: 'c1' })
+  const blockedRun = (await resolver.resolveTool('comfyui_run')!.execute({}, { callId: 'c2' })) as { code?: string }
+  assert.equal(blockedRun.code, 'reactive_retry_gate')
+
+  await resolver.resolveTool('atelier_critique_image')!.execute({ ok: true }, { callId: 'c3' })
+  const failedRun = (await resolver.resolveTool('comfyui_run')!.execute({}, { callId: 'c4' })) as { ok?: boolean }
+  assert.equal(failedRun.ok, false)
+  assert.equal(committed, 0)
+
+  const okRun = (await resolver.resolveTool('comfyui_run')!.execute({}, { callId: 'c5' })) as { ok?: boolean }
+  assert.equal(okRun.ok, true)
+  assert.equal(committed, 1)
 })

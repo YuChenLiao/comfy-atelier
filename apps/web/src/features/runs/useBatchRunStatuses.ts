@@ -11,10 +11,11 @@ export function canApplyClientRunState(current: RunState, next: RunState): boole
   if (current === 'done') return false
   if (current === 'failed' || current === 'cancelled') return next === 'done'
   if (current === 'running' && next === 'queued') return false
+  if ((current === 'running' || current === 'queued') && next === 'unknown') return false
   return true
 }
 
-function mergeStatusMonotonic(
+export function mergeStatusMonotonic(
   prev: RunStatusDto | undefined,
   incoming: RunStatusDto,
   authoritativeStarred?: boolean,
@@ -64,7 +65,7 @@ export interface UseBatchRunStatusesOptions {
   runsByPromptId: ReadonlyMap<string, GenerationRunDto>
   liveStatusByPromptId?: ReadonlyMap<string, RunStatusDto>
   sseConnected?: boolean
-  onStarToggle: (promptId: string, starred: boolean) => void
+  onStarToggle: (promptId: string, starred: boolean) => Promise<boolean> | boolean | void
 }
 
 export interface UseBatchRunStatusesReturn {
@@ -74,10 +75,12 @@ export interface UseBatchRunStatusesReturn {
   cancellingIds: Set<string>
   recheckingIds: Set<string>
   isCancellingAll: boolean
+  pollStalled: boolean
+  retryPoll: () => void
   cancelRun: (promptId: string) => Promise<void>
   cancelAllActive: () => Promise<void>
   recheckRun: (promptId: string) => Promise<void>
-  toggleStar: (promptId: string) => void
+  toggleStar: (promptId: string) => Promise<boolean>
 }
 
 export function useBatchRunStatuses({
@@ -94,9 +97,17 @@ export function useBatchRunStatuses({
   const [cancellingIds, setCancellingIds] = useState<Set<string>>(() => new Set())
   const [recheckingIds, setRecheckingIds] = useState<Set<string>>(() => new Set())
   const [isCancellingAll, setIsCancellingAll] = useState(false)
+  const [pollStalled, setPollStalled] = useState(false)
   const [pollEpoch, setPollEpoch] = useState(0)
 
   const promptKey = promptIds.join(',')
+
+  // Clear stale fallback poll snapshots when SSE connects/reconnects
+  useEffect(() => {
+    if (!sseConnected) return
+    setPolledByPromptId(prev => (prev.size === 0 ? prev : new Map()))
+    setPollStalled(false)
+  }, [sseConnected])
 
   // Clear optimistic override once runsByPromptId catches up to that value
   useEffect(() => {
@@ -128,13 +139,18 @@ export function useBatchRunStatuses({
         ? toRunStatus(dbRun)
         : { promptId: pid, state: 'queued', starred: authoritativeStar ?? false }
 
-      if (polled) merged = mergeStatusMonotonic(merged, polled, authoritativeStar)
-      if (live) merged = mergeStatusMonotonic(merged, live, authoritativeStar)
+      if (sseConnected) {
+        if (live) merged = mergeStatusMonotonic(merged, live, authoritativeStar)
+      } else {
+        // When SSE is disconnected, frozen pre-disconnect liveStatus must yield to fresher fallback polls
+        if (live) merged = mergeStatusMonotonic(merged, live, authoritativeStar)
+        if (polled) merged = mergeStatusMonotonic(merged, polled, authoritativeStar)
+      }
       if (authoritativeStar !== undefined) merged.starred = authoritativeStar
       out.set(pid, merged)
     }
     return out
-  }, [promptKey, runsByPromptId, liveStatusByPromptId, polledByPromptId, optimisticStars])
+  }, [promptKey, sseConnected, runsByPromptId, liveStatusByPromptId, polledByPromptId, optimisticStars])
 
   const statusRef = useRef(statusByPromptId)
   statusRef.current = statusByPromptId
@@ -209,6 +225,8 @@ export function useBatchRunStatuses({
       const delay = nextPollDelayMs(consecutiveNetErrors)
       if (delay !== null) {
         timer = setTimeout(() => void pollTick(), delay)
+      } else {
+        setPollStalled(true)
       }
     }
 
@@ -285,8 +303,9 @@ export function useBatchRunStatuses({
         copy.delete(promptId)
         return copy
       })
-      setPolledByPromptId(prev => new Map(prev).set(promptId, mergeStatusMonotonic(prev.get(promptId), next)))
+      setPolledByPromptId(prev => new Map(prev).set(promptId, next))
       if (!RUN_POLL_STOP_STATES.has(next.state)) {
+        setPollStalled(false)
         setPollEpoch(v => v + 1)
       }
     } catch (err) {
@@ -306,11 +325,36 @@ export function useBatchRunStatuses({
     }
   }, [])
 
-  const toggleStar = useCallback((promptId: string): void => {
+  const retryPoll = useCallback((): void => {
+    setPollStalled(false)
+    setPollEpoch(v => v + 1)
+  }, [])
+
+  const toggleStar = useCallback(async (promptId: string): Promise<boolean> => {
     const current = Boolean(statusRef.current.get(promptId)?.starred)
     const nextStar = !current
     setOptimisticStars(prev => new Map(prev).set(promptId, nextStar))
-    onStarToggle(promptId, nextStar)
+    try {
+      const res = await onStarToggle(promptId, nextStar)
+      if (res === false) {
+        setOptimisticStars(prev => {
+          if (prev.get(promptId) !== nextStar) return prev
+          const copy = new Map(prev)
+          copy.delete(promptId)
+          return copy
+        })
+        return false
+      }
+      return true
+    } catch {
+      setOptimisticStars(prev => {
+        if (prev.get(promptId) !== nextStar) return prev
+        const copy = new Map(prev)
+        copy.delete(promptId)
+        return copy
+      })
+      return false
+    }
   }, [onStarToggle])
 
   return {
@@ -320,6 +364,8 @@ export function useBatchRunStatuses({
     cancellingIds,
     recheckingIds,
     isCancellingAll,
+    pollStalled,
+    retryPoll,
     cancelRun,
     cancelAllActive,
     recheckRun,

@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import { ChevronDown, ChevronRight, Film, Layers, Music, Sparkles, Wrench } from 'lucide-react'
 import type { AssetRefPart, GenerationRunDto, MaterialRefPart, MessageDto, RunArtifact, RunStatusDto } from '@atelier/shared'
 import { api } from '../../api/client.js'
 import { cropViewportStyle, MATERIAL_ROLE_LABELS, materialRefKey } from '../materials/index.js'
 import { GenerationRunCard, parseBatchToolResult } from '../runs/index.js'
-import type { BatchAddToChatOutcome, BatchLightboxItem } from '../runs/index.js'
+import type { BatchAddToChatOutcome, BatchLightboxItem, ParsedBatchResult } from '../runs/index.js'
 import { ToolMessageBlock } from './ToolMessageBlock.js'
 
 function formatToolDisplayName(name: string): string {
@@ -34,7 +34,7 @@ interface ChatTimelineProps {
   onAddRunArtifactToChat?: (promptId: string, artifact: RunArtifact) => void
   onAddBatchToChat?: (items: Array<{ promptId: string; artifact: RunArtifact }>) => Promise<BatchAddToChatOutcome>
   onRerun: (artifact: RunArtifact, promptId: string) => void
-  onStarToggle: (promptId: string, starred: boolean) => void | Promise<void>
+  onStarToggle: (promptId: string, starred: boolean) => Promise<boolean> | boolean | void
   onSuggestionClick: (text: string) => void
 }
 
@@ -88,39 +88,45 @@ export function ChatTimeline({
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [messages.length, streamingText, streamingReasoning, activeToolCalls.length])
 
-  const renderedPromptIds = new Set<string>()
-  const toolCallQueryById = new Map<string, string>()
-  const toolCallArgsById = new Map<string, Record<string, unknown>>()
-  for (const msg of messages) {
-    if (msg.role === 'assistant') {
+  const { renderedPromptIds, toolCallQueryById, parsedBatchByCallId } = useMemo(() => {
+    const rendered = new Set<string>()
+    const queries = new Map<string, string>()
+    const argsById = new Map<string, Record<string, unknown>>()
+    const batches = new Map<string, ParsedBatchResult>()
+
+    for (const msg of messages) {
+      if (msg.role === 'assistant') {
+        for (const part of msg.parts) {
+          if (part.type === 'tool_call') {
+            argsById.set(part.callId, part.args)
+            if (part.name === 'atelier_knowledge_search') {
+              const q = typeof part.args.query === 'string' && part.args.query.trim()
+                ? part.args.query.trim()
+                : typeof part.args.imageAssetId === 'string' && part.args.imageAssetId.trim()
+                  ? '以图检索'
+                  : ''
+              if (q) queries.set(part.callId, q)
+            }
+          }
+        }
+        continue
+      }
+      if (msg.role !== 'tool') continue
       for (const part of msg.parts) {
-        if (part.type === 'tool_call') {
-          toolCallArgsById.set(part.callId, part.args)
-          if (part.name === 'atelier_knowledge_search') {
-            const q = typeof part.args.query === 'string' && part.args.query.trim()
-              ? part.args.query.trim()
-              : typeof part.args.imageAssetId === 'string' && part.args.imageAssetId.trim()
-                ? '以图检索'
-                : ''
-            if (q) toolCallQueryById.set(part.callId, q)
+        if (part.type === 'tool_result') {
+          if (part.promptIds) {
+            for (const pid of part.promptIds) rendered.add(pid)
+          }
+          const parsedBatch = parseBatchToolResult(part, argsById.get(part.callId))
+          if (parsedBatch) {
+            batches.set(part.callId, parsedBatch)
+            for (const pid of parsedBatch.consumedPromptIds) rendered.add(pid)
           }
         }
       }
-      continue
     }
-    if (msg.role !== 'tool') continue
-    for (const part of msg.parts) {
-      if (part.type === 'tool_result') {
-        if (part.promptIds) {
-          for (const pid of part.promptIds) renderedPromptIds.add(pid)
-        }
-        const parsedBatch = parseBatchToolResult(part, toolCallArgsById.get(part.callId))
-        if (parsedBatch) {
-          for (const pid of parsedBatch.consumedPromptIds) renderedPromptIds.add(pid)
-        }
-      }
-    }
-  }
+    return { renderedPromptIds: rendered, toolCallQueryById: queries, parsedBatchByCallId: batches }
+  }, [messages])
   const standaloneRuns = [...runsByPromptId.values()]
     .filter(run => !renderedPromptIds.has(run.promptId))
     .sort((a, b) => a.submittedAt.localeCompare(b.submittedAt))
@@ -362,7 +368,7 @@ export function ChatTimeline({
                 key={msg.id}
                 message={msg}
                 toolCallQueryById={toolCallQueryById}
-                toolCallArgsById={toolCallArgsById}
+                parsedBatchByCallId={parsedBatchByCallId}
                 runsByPromptId={runsByPromptId}
                 liveStatusByPromptId={liveStatusByPromptId}
                 sseConnected={sseConnected}

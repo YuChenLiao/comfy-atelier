@@ -9,11 +9,28 @@ function sleep(ms: number): Promise<void> {
   })
 }
 
-async function listAssetsWithRetry(promptId: string): Promise<AssetItemDto[]> {
+function baseName(filePath: string): string {
+  return filePath.split(/[\\/]/).pop() ?? filePath
+}
+
+function matchArtifactAsset(list: readonly AssetItemDto[], artifactPath: string): AssetItemDto | undefined {
+  const exact = list.find(a => a.filePath === artifactPath)
+  if (exact) return exact
+  if (list.length === 1 && list[0]!.fileName === baseName(artifactPath)) {
+    return list[0]
+  }
+  return undefined
+}
+
+async function listAssetsWithRetry(
+  promptId: string,
+  expectedPaths: ReadonlySet<string>,
+): Promise<AssetItemDto[]> {
   for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt += 1) {
     try {
       const res = await api.listAssetsByPromptId(promptId)
-      if (res.items.length > 0 || attempt === RETRY_DELAYS_MS.length) {
+      const allMatched = [...expectedPaths].every(p => Boolean(matchArtifactAsset(res.items, p)))
+      if (allMatched || attempt === RETRY_DELAYS_MS.length) {
         return res.items
       }
     } catch {
@@ -34,9 +51,18 @@ export async function resolveRunArtifactsToAssets(
 ): Promise<ResolvedBatchAssets> {
   if (items.length === 0) return { assets: [], missingCount: 0 }
 
-  const uniquePromptIds = [...new Set(items.map(i => i.promptId))]
+  const pathsByPromptId = new Map<string, Set<string>>()
+  for (const item of items) {
+    let set = pathsByPromptId.get(item.promptId)
+    if (!set) {
+      set = new Set()
+      pathsByPromptId.set(item.promptId, set)
+    }
+    set.add(item.artifact.path)
+  }
+
   const settled = await Promise.all(
-    uniquePromptIds.map(async pid => [pid, await listAssetsWithRetry(pid)] as const),
+    [...pathsByPromptId.entries()].map(async ([pid, expected]) => [pid, await listAssetsWithRetry(pid, expected)] as const),
   )
   const byPromptId = new Map<string, AssetItemDto[]>(settled)
 
@@ -46,7 +72,7 @@ export async function resolveRunArtifactsToAssets(
 
   for (const item of items) {
     const list = byPromptId.get(item.promptId) ?? []
-    const matched = list.find(a => a.filePath === item.artifact.path) ?? list[0]
+    const matched = matchArtifactAsset(list, item.artifact.path)
     if (!matched) {
       missingCount += 1
       continue

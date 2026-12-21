@@ -155,7 +155,7 @@ export function SettingsModal({ settings, initialTab = 'llm', onClose, onSaved }
         defaultProvider: provider,
         defaultModel: defaultModel.trim() || (provider === 'gemini' ? 'gemini-carbon' : 'deepseek-chat'),
         reactiveFollowup,
-        autoCritiqueRetry,
+        autoCritiqueRetry: reactiveFollowup === 'off' ? false : autoCritiqueRetry,
         ...(urls.deepseek.trim() ? { deepseekBaseUrl: urls.deepseek.trim() } : {}),
         ...(keys.deepseek.trim() ? { deepseekApiKey: keys.deepseek.trim() } : {}),
         ...(urls.gemini.trim() ? { geminiBaseUrl: urls.gemini.trim() } : {}),
@@ -388,7 +388,7 @@ export function SettingsModal({ settings, initialTab = 'llm', onClose, onSaved }
             <input
               type="checkbox"
               aria-label="出图异常时自动审图并微调重跑"
-              checked={autoCritiqueRetry}
+              checked={reactiveFollowup !== 'off' && autoCritiqueRetry}
               disabled={reactiveFollowup === 'off'}
               onChange={e => setAutoCritiqueRetry(e.target.checked)}
               className="mt-0.5 h-3.5 w-3.5 rounded accent-[var(--at-accent)]"

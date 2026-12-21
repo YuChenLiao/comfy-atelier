@@ -55,6 +55,9 @@ export function formatNoticeText(text: string, opts?: { remainingRetries?: numbe
       + '请先调用 atelier_critique_image 对刚产出的图像进行审图；仅当发现明显崩坏或废图时才可微调参数提交最多 1 次 comfyui_run / comfyui_rerun 重跑，否则直接向用户汇报结果即可]'
     )
   }
+  if (text.includes('[自动审图微调已启用')) {
+    return `[后台任务通知]\n${text}`
+  }
   return `[后台任务通知]\n${text}\n[提示：以上为后台任务自动通知，仅汇报结果与下一步建议，严禁自行提交新任务]`
 }
 

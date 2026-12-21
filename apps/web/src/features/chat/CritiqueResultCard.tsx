@@ -46,6 +46,51 @@ export function parseCritiqueToolResult(part: ToolResultPart): ParsedCritiqueRes
   const prog = obj.programmatic as Record<string, unknown>
   if (typeof prog.verdict !== 'string' || !VALID_VERDICTS.has(prog.verdict)) return null
 
+  const rawFlags = Array.isArray(prog.flags) ? prog.flags : []
+  const flags: ProgrammaticImageFlag[] = rawFlags
+    .filter((f): f is Record<string, unknown> => Boolean(f && typeof f === 'object' && !Array.isArray(f)))
+    .map((f): ProgrammaticImageFlag => ({
+      code: (typeof f.code === 'string' ? f.code : 'corrupt_file') as ProgrammaticImageFlag['code'],
+      severity: f.severity === 'fail' || f.severity === 'warn' || f.severity === 'info' ? f.severity : 'warn',
+      message: typeof f.message === 'string' ? f.message : '',
+    }))
+    .filter(f => f.message !== '')
+
+  const rawMetrics = prog.metrics && typeof prog.metrics === 'object' && !Array.isArray(prog.metrics)
+    ? (prog.metrics as ProgrammaticCritiqueReport['metrics'])
+    : null
+
+  let vlm: VlmCritiqueReport | undefined
+  if (obj.vlm && typeof obj.vlm === 'object' && !Array.isArray(obj.vlm)) {
+    const rawVlm = obj.vlm as Record<string, unknown>
+    const defects = Array.isArray(rawVlm.defects)
+      ? rawVlm.defects
+          .filter((d): d is Record<string, unknown> => Boolean(d && typeof d === 'object' && !Array.isArray(d)))
+          .map(d => ({
+            area: typeof d.area === 'string' ? d.area : '画面',
+            severity: (d.severity === 'critical' || d.severity === 'major' || d.severity === 'minor' ? d.severity : 'minor') as 'minor' | 'major' | 'critical',
+            description: typeof d.description === 'string' ? d.description : '',
+          }))
+          .filter(d => d.description !== '')
+      : []
+    const suggestedTweaks = Array.isArray(rawVlm.suggestedTweaks)
+      ? rawVlm.suggestedTweaks
+          .filter((t): t is Record<string, unknown> => Boolean(t && typeof t === 'object' && !Array.isArray(t)))
+          .map(t => ({
+            param: typeof t.param === 'string' ? t.param : 'prompt',
+            suggestion: typeof t.suggestion === 'string' ? t.suggestion : '',
+          }))
+          .filter(t => t.suggestion !== '')
+      : []
+    vlm = {
+      overallScore: typeof rawVlm.overallScore === 'number' && Number.isFinite(rawVlm.overallScore) ? rawVlm.overallScore : 5,
+      matchesPrompt: typeof rawVlm.matchesPrompt === 'boolean' ? rawVlm.matchesPrompt : true,
+      summary: typeof rawVlm.summary === 'string' ? rawVlm.summary : '',
+      defects,
+      suggestedTweaks,
+    }
+  }
+
   return {
     callId: part.callId,
     result: {
@@ -54,9 +99,13 @@ export function parseCritiqueToolResult(part: ToolResultPart): ParsedCritiqueRes
       ...(typeof obj.promptId === 'string' ? { promptId: obj.promptId } : {}),
       ...(typeof obj.uploadId === 'string' ? { uploadId: obj.uploadId } : {}),
       ...(typeof obj.workflowId === 'string' ? { workflowId: obj.workflowId } : {}),
-      programmatic: prog as unknown as ProgrammaticCritiqueReport,
+      programmatic: {
+        verdict: prog.verdict as ProgrammaticVerdict,
+        metrics: rawMetrics,
+        flags,
+      },
       shortCircuited: Boolean(obj.shortCircuited),
-      ...(obj.vlm && typeof obj.vlm === 'object' ? { vlm: obj.vlm as VlmCritiqueReport } : {}),
+      ...(vlm ? { vlm } : {}),
       ...(obj.vlmProvider === 'deepseek' || obj.vlmProvider === 'gemini' ? { vlmProvider: obj.vlmProvider } : {}),
       ...(typeof obj.vlmModel === 'string' ? { vlmModel: obj.vlmModel } : {}),
       ...(typeof obj.degradedReason === 'string' && obj.degradedReason.trim()
@@ -155,7 +204,7 @@ export function CritiqueResultCard({ critique, defaultOpen = false }: CritiqueRe
             </div>
           )}
 
-          {degradedReason && !shortCircuited && (
+          {degradedReason && !shortCircuited && !vlm && (
             <div className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-amber-700 dark:text-amber-300">
               VLM 审图降级：{degradedReason}
             </div>

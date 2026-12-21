@@ -283,22 +283,23 @@ export function parseBatchToolResult(
     slots.sort((a, b) => a.index - b.index)
   }
 
-  // Reconcile part.promptIds (handles fallback batches without results[] OR post-submit wait:true failures)
-  for (const pid of partPromptIds) {
-    if (seenPromptIds.has(pid)) continue
+  // Reconcile part.promptIds (only bind 1:1 to a failed slot when unambiguous; otherwise append)
+  const unmatchedPids = partPromptIds.filter(pid => !seenPromptIds.has(pid))
+  const failedWithoutPid = slots.filter(s => !s.ok && !s.promptId)
+  if (unmatchedPids.length === 1 && failedWithoutPid.length === 1) {
+    const pid = unmatchedPids[0]!
     seenPromptIds.add(pid)
-    const orphanFailedSlot = slots.find(s => !s.ok && !s.promptId)
-    if (orphanFailedSlot) {
-      orphanFailedSlot.promptId = pid
-    } else {
+    failedWithoutPid[0]!.promptId = pid
+  } else {
+    for (const pid of unmatchedPids) {
+      seenPromptIds.add(pid)
       const nextIndex = slots.length > 0 ? Math.max(...slots.map(s => s.index)) + 1 : 0
+      const wfId = reconstructIntendedWorkflowId(nextIndex, toolCallArgs, runsArg)
       slots.push({
         index: nextIndex,
         ok: true,
         promptId: pid,
-        ...(reconstructIntendedWorkflowId(nextIndex, toolCallArgs, runsArg)
-          ? { workflowId: reconstructIntendedWorkflowId(nextIndex, toolCallArgs, runsArg) }
-          : {}),
+        ...(wfId ? { workflowId: wfId } : {}),
         vars: reconstructIntendedVars(nextIndex, sharedVars, runsArg, expandedGrid),
       })
     }
@@ -382,12 +383,16 @@ export function computeBatchVarDiffs(
   const sharedVars: Record<string, unknown> = {}
   const varyingKeys: string[] = []
 
+  const succeededCount = slots.filter(s => s.ok).length
+  const ignoreMissingOnFailed = succeededCount >= 2
+
   for (const key of allKeys) {
     const serialized = new Set<string>()
     let sampleVal: unknown
     for (const slot of slots) {
       const vars = effectiveByIndex.get(slot.index) ?? {}
       const val = vars[key]
+      if (val === undefined && !slot.ok && ignoreMissingOnFailed) continue
       serialized.add(stableStringify(val))
       if (val !== undefined) sampleVal = val
     }

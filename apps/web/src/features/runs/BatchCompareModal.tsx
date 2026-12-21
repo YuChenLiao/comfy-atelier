@@ -12,6 +12,7 @@ interface BatchCompareModalProps {
 }
 
 interface DiffRow {
+  key: string
   label: string
   leftVal: string
   rightVal: string
@@ -40,13 +41,13 @@ function buildCompareDiffRows(left: BatchArtifactTarget, right: BatchArtifactTar
   const wfL = left.run.workflowId || '—'
   const wfR = right.run.workflowId || '—'
   if (wfL !== wfR) {
-    rows.push({ label: '工作流', leftVal: wfL, rightVal: wfR })
+    rows.push({ key: '__workflow__', label: '工作流', leftVal: wfL, rightVal: wfR })
   }
 
   const resL = left.artifact.width && left.artifact.height ? `${left.artifact.width}×${left.artifact.height}` : '—'
   const resR = right.artifact.width && right.artifact.height ? `${right.artifact.width}×${right.artifact.height}` : '—'
   if (resL !== resR) {
-    rows.push({ label: '分辨率', leftVal: resL, rightVal: resR })
+    rows.push({ key: '__resolution__', label: '分辨率', leftVal: resL, rightVal: resR })
   }
 
   const varsL = left.run.vars ?? {}
@@ -57,6 +58,7 @@ function buildCompareDiffRows(left: BatchArtifactTarget, right: BatchArtifactTar
     const valR = formatAxisValue(varsR[key])
     if (valL === valR) continue
     rows.push({
+      key,
       label: COMPARE_LABELS[key] ?? key,
       leftVal: valL,
       rightVal: valR,
@@ -155,7 +157,7 @@ export function BatchCompareModal({
               </thead>
               <tbody>
                 {diffRows.map(row => (
-                  <tr key={row.label} className="border-b border-[var(--at-border)]/50 last:border-b-0">
+                  <tr key={row.key} className="border-b border-[var(--at-border)]/50 last:border-b-0">
                     <td className="py-1 pr-2 font-medium text-[var(--at-ink-secondary)]">{row.label}</td>
                     <td className="break-all py-1 pr-2 font-mono text-[var(--at-ink)]">{row.leftVal}</td>
                     <td className="break-all py-1 font-mono text-[var(--at-ink)]">{row.rightVal}</td>

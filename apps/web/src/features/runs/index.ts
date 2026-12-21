@@ -15,4 +15,5 @@ export type {
 } from './batch-grid.js'
 export { resolveRunArtifactsToAssets } from './resolve-batch-assets.js'
 export type { ResolvedBatchAssets } from './resolve-batch-assets.js'
+export { mergeStatusMonotonic } from './useBatchRunStatuses.js'
 export { nextPollDelayMs, RUN_POLL_STOP_STATES, shouldAutoPollInitial } from './run-poll-policy.js'

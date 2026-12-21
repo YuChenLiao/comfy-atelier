@@ -24,7 +24,7 @@ import {
   PersonalMaterialModal,
 } from './features/materials/index.js'
 import type { MaterialRefSelection } from './features/materials/index.js'
-import { ArtifactLightbox, resolveRunArtifactsToAssets } from './features/runs/index.js'
+import { ArtifactLightbox, mergeStatusMonotonic, resolveRunArtifactsToAssets } from './features/runs/index.js'
 import type { BatchAddToChatOutcome, BatchLightboxItem } from './features/runs/index.js'
 import { SettingsModal } from './features/settings/index.js'
 import type { SettingsModalTab } from './features/settings/index.js'
@@ -69,12 +69,18 @@ export function App() {
     try { localStorage.setItem('atelier-right-panel', rightPanelOpen ? 'open' : 'closed') } catch { /* ignore */ }
   }, [rightPanelOpen])
 
-  const handleStarToggle = async (promptId: string, starred: boolean): Promise<void> => {
+  useEffect(() => {
+    setLightbox(prev => (prev?.kind === 'run' ? null : prev))
+  }, [session.activeId])
+
+  const handleStarToggle = async (promptId: string, starred: boolean): Promise<boolean> => {
     try {
       const updated = await api.toggleStar(promptId, starred)
       session.setRunsByPromptId(prev => new Map(prev).set(promptId, updated))
+      return true
     } catch (err) {
       session.setErrorBanner(`更新收藏状态失败：${err instanceof Error ? err.message : String(err)}`)
+      return false
     }
   }
 
@@ -131,7 +137,7 @@ export function App() {
       if (missingCount > 0) {
         session.setErrorBanner(`已加入 ${res.added} 张引用，另有 ${missingCount} 张尚未入库`)
       }
-      return { added: res.added, skippedLimit: res.skippedLimit, missingCount }
+      return { added: res.added, skippedDuplicate: res.skippedDuplicate, skippedLimit: res.skippedLimit, missingCount }
     } catch (err) {
       session.setErrorBanner(`引用资产失败：${err instanceof Error ? err.message : String(err)}`)
       return { added: 0, skippedLimit: 0, missingCount: items.length }
@@ -266,7 +272,7 @@ export function App() {
           onAddRunArtifactToChat={handleAddRunArtifactToChat}
           onAddBatchToChat={handleAddRunArtifactsToChat}
           onRerun={session.rerunRun}
-          onStarToggle={(pid, s) => void handleStarToggle(pid, s)}
+          onStarToggle={handleStarToggle}
           onSuggestionClick={text => {
             if (!session.isBusy) void session.sendMessage(text, [])
           }}
@@ -384,10 +390,21 @@ export function App() {
         if (!activeItem) return null
         const dbRun = session.runsByPromptId.get(activeItem.promptId)
         const liveRun = session.liveStatusByPromptId.get(activeItem.promptId)
-        const resolvedRun: RunStatusDto = {
-          ...activeItem.fallbackRun,
-          ...(dbRun ? { state: dbRun.state, workflowId: dbRun.workflowId, vars: dbRun.vars, artifacts: dbRun.artifacts, starred: dbRun.starred } : {}),
-          ...(liveRun ? { ...liveRun, starred: dbRun?.starred ?? activeItem.fallbackRun.starred } : {}),
+        const authoritativeStar = dbRun?.starred ?? activeItem.fallbackRun.starred
+        let resolvedRun: RunStatusDto = activeItem.fallbackRun
+        if (dbRun) {
+          resolvedRun = mergeStatusMonotonic(resolvedRun, {
+            promptId: dbRun.promptId,
+            state: dbRun.state,
+            workflowId: dbRun.workflowId,
+            vars: dbRun.vars,
+            artifacts: dbRun.artifacts,
+            starred: dbRun.starred,
+            error: dbRun.error ?? undefined,
+          }, authoritativeStar)
+        }
+        if (liveRun) {
+          resolvedRun = mergeStatusMonotonic(resolvedRun, liveRun, authoritativeStar)
         }
         return (
           <ArtifactLightbox

@@ -1,14 +1,14 @@
 import type { ReactNode } from 'react'
 import type { GenerationRunDto, MessageDto, RunArtifact, RunStatusDto } from '@atelier/shared'
-import { BatchGridCard, GenerationRunCard, parseBatchToolResult } from '../runs/index.js'
-import type { BatchAddToChatOutcome, BatchLightboxItem } from '../runs/index.js'
+import { BatchGridCard, GenerationRunCard } from '../runs/index.js'
+import type { BatchAddToChatOutcome, BatchLightboxItem, ParsedBatchResult } from '../runs/index.js'
 import { CritiqueResultCard, parseCritiqueToolResult } from './CritiqueResultCard.js'
 import { parseRagToolResult, RagCitationsDrawer } from './RagCitationsDrawer.js'
 
 interface ToolMessageBlockProps {
   message: MessageDto
   toolCallQueryById: ReadonlyMap<string, string>
-  toolCallArgsById: ReadonlyMap<string, Record<string, unknown>>
+  parsedBatchByCallId: ReadonlyMap<string, ParsedBatchResult>
   runsByPromptId: ReadonlyMap<string, GenerationRunDto>
   liveStatusByPromptId?: ReadonlyMap<string, RunStatusDto>
   sseConnected?: boolean
@@ -16,7 +16,7 @@ interface ToolMessageBlockProps {
   onOpenLightbox: (artifact: RunArtifact, run: RunStatusDto) => void
   onOpenBatchLightbox?: (items: BatchLightboxItem[], initialIndex: number) => void
   onRerun: (artifact: RunArtifact, promptId: string) => void
-  onStarToggle: (promptId: string, starred: boolean) => void | Promise<void>
+  onStarToggle: (promptId: string, starred: boolean) => Promise<boolean> | boolean | void
   onAddRunArtifactToChat?: (promptId: string, artifact: RunArtifact) => void
   onAddBatchToChat?: (items: Array<{ promptId: string; artifact: RunArtifact }>) => Promise<BatchAddToChatOutcome>
   onUseWorkflow?: (workflowId: string) => void
@@ -27,7 +27,7 @@ interface ToolMessageBlockProps {
 export function ToolMessageBlock({
   message,
   toolCallQueryById,
-  toolCallArgsById,
+  parsedBatchByCallId,
   runsByPromptId,
   liveStatusByPromptId,
   sseConnected,
@@ -66,7 +66,7 @@ export function ToolMessageBlock({
       blocks.push(<CritiqueResultCard key={`critique-${part.callId}`} critique={parsedCritique} />)
     }
 
-    const parsedBatch = parseBatchToolResult(part, toolCallArgsById.get(part.callId))
+    const parsedBatch = parsedBatchByCallId.get(part.callId)
     if (parsedBatch) {
       blocks.push(
         <BatchGridCard

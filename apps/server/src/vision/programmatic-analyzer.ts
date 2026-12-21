@@ -42,6 +42,13 @@ export async function analyzeImageProgrammatically(
   let buffer: Buffer
   try {
     if (input.buffer) {
+      if (input.buffer.length <= 0 || input.buffer.length > MAX_VISION_INPUT_BYTES) {
+        return {
+          verdict: 'fail',
+          metrics: null,
+          flags: [{ code: 'corrupt_file', severity: 'fail', message: '图像数据为空或超出 50MB 限制' }],
+        }
+      }
       buffer = input.buffer
     } else if (input.filePath) {
       const stat = await fs.stat(input.filePath)
@@ -73,11 +80,15 @@ export async function analyzeImageProgrammatically(
   let rawPixels: Buffer
   let rawInfo: OutputInfo
   try {
-    const base = sharp(buffer, { failOn: 'error', limitInputPixels: 100_000_000 })
-    ;[meta, stats] = await Promise.all([base.metadata(), base.stats()])
+    meta = await sharp(buffer, { failOn: 'error', limitInputPixels: 100_000_000 }).metadata()
+    stats = await sharp(buffer, { failOn: 'error', limitInputPixels: 100_000_000 })
+      .rotate()
+      .toColorspace('srgb')
+      .stats()
     const sampled = await sharp(buffer, { failOn: 'error', limitInputPixels: 100_000_000 })
+      .rotate()
       .resize({ width: 256, height: 256, fit: 'inside', withoutEnlargement: true })
-      .removeAlpha()
+      .ensureAlpha()
       .toColorspace('srgb')
       .raw()
       .toBuffer({ resolveWithObject: true })
@@ -91,11 +102,15 @@ export async function analyzeImageProgrammatically(
     }
   }
 
-  const width = meta.width ?? rawInfo.width
-  const height = meta.height ?? rawInfo.height
+  const swappedByExif = typeof meta.orientation === 'number' && meta.orientation >= 5 && meta.orientation <= 8
+  const rawW = meta.width ?? rawInfo.width
+  const rawH = meta.height ?? rawInfo.height
+  const width = swappedByExif ? rawH : rawW
+  const height = swappedByExif ? rawW : rawH
   const chR = stats.channels[0]
-  const chG = stats.channels[1] ?? chR
-  const chB = stats.channels[2] ?? chR
+  const isGrayscale = stats.channels.length <= 2
+  const chG = isGrayscale ? chR : (stats.channels[1] ?? chR)
+  const chB = isGrayscale ? chR : (stats.channels[2] ?? chR)
 
   const meanLuma = chR && chG && chB
     ? 0.299 * chR.mean + 0.587 * chG.mean + 0.114 * chB.mean
@@ -104,13 +119,16 @@ export async function analyzeImageProgrammatically(
     ? 0.299 * chR.stdev + 0.587 * chG.stdev + 0.114 * chB.stdev
     : 0
 
-  const channels = rawInfo.channels || 3
-  const pixelCount = Math.max(1, Math.floor(rawPixels.length / channels))
+  const channels = rawInfo.channels || 4
+  let opaquePixels = 0
   let highlightClip = 0
   let shadowClip = 0
   let oversaturated = 0
 
-  for (let i = 0; i + 2 < rawPixels.length; i += channels) {
+  for (let i = 0; i + 3 < rawPixels.length; i += channels) {
+    const a = rawPixels[i + 3]!
+    if (a < 16) continue
+    opaquePixels += 1
     const r = rawPixels[i]!
     const g = rawPixels[i + 1]!
     const b = rawPixels[i + 2]!
@@ -123,9 +141,10 @@ export async function analyzeImageProgrammatically(
     if (sat > 0.92 && maxC > 220) oversaturated += 1
   }
 
-  const highlightClipRatio = highlightClip / pixelCount
-  const shadowClipRatio = shadowClip / pixelCount
-  const oversaturatedRatio = oversaturated / pixelCount
+  const denom = Math.max(1, opaquePixels)
+  const highlightClipRatio = opaquePixels > 0 ? highlightClip / denom : 0
+  const shadowClipRatio = opaquePixels > 0 ? shadowClip / denom : 0
+  const oversaturatedRatio = opaquePixels > 0 ? oversaturated / denom : 0
   const actualAspect = height > 0 ? width / height : 1
   const expectedAspect = input.expectedWidth && input.expectedHeight && input.expectedHeight > 0
     ? input.expectedWidth / input.expectedHeight
@@ -152,7 +171,10 @@ export async function analyzeImageProgrammatically(
   const flags: ProgrammaticImageFlag[] = []
   let isSolidFailure = false
 
-  if (shadowClipRatio >= 0.96 && contrastStdev < 6) {
+  if (opaquePixels === 0) {
+    isSolidFailure = true
+    flags.push({ code: 'blank_or_flat', severity: 'fail', message: '画面完全透明，缺乏有效内容' })
+  } else if (shadowClipRatio >= 0.96 && contrastStdev < 6) {
     isSolidFailure = true
     flags.push({ code: 'pure_black', severity: 'fail', message: '疑似 VAE NaN / 全黑废图（几乎全图死黑）' })
   } else if (highlightClipRatio >= 0.96 && contrastStdev < 6) {

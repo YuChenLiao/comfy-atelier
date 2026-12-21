@@ -4,10 +4,7 @@ import { BadRequestException, ForbiddenException, Inject, Injectable, Logger, Op
 import type {
   ImageCritiqueResult,
   LlmProviderId,
-  ProgrammaticCritiqueReport,
-  VlmCritiqueDefect,
   VlmCritiqueReport,
-  VlmCritiqueTweak,
 } from '@atelier/shared'
 import { AssetsService } from '../assets/assets.service.js'
 import { SettingsService } from '../settings/settings.service.js'
@@ -16,6 +13,14 @@ import { WorkbenchService } from '../workbench/workbench.service.js'
 import { prepareVisionImageFromFile } from './image-preprocessor.js'
 import type { PreparedVisionImage } from './image-preprocessor.js'
 import { analyzeImageProgrammatically } from './programmatic-analyzer.js'
+import {
+  buildCritiquePrompt,
+  combineSignal,
+  extractNumericVar,
+  normalizeGeminiBaseUrl,
+  parseVlmJson,
+  readFileHeadBytes,
+} from './vlm-critique-helpers.js'
 
 export interface CritiqueImageInput {
   assetId?: string
@@ -41,98 +46,6 @@ class VisionUnsupportedHttpError extends Error {
     super(`HTTP ${status}: ${body.slice(0, 240)}`)
     this.name = 'VisionUnsupportedHttpError'
   }
-}
-
-function normalizeGeminiBaseUrl(raw?: string): string | undefined {
-  const trimmed = raw?.trim().replace(/\/+$/, '')
-  if (!trimmed || trimmed === 'https://generativelanguage.googleapis.com') return undefined
-  return trimmed.replace(/\/(v1beta|v1)$/i, '')
-}
-
-function extractNumericVar(vars: Record<string, unknown>, keys: string[]): number | undefined {
-  for (const k of keys) {
-    const val = vars[k]
-    if (typeof val === 'number' && Number.isFinite(val) && val > 0) return val
-    if (typeof val === 'string') {
-      const n = Number(val)
-      if (Number.isFinite(n) && n > 0) return n
-    }
-  }
-  return undefined
-}
-
-function buildCritiquePrompt(
-  expectedPrompt: string | undefined,
-  workflowId: string | undefined,
-  programmatic: ProgrammaticCritiqueReport,
-): string {
-  return [
-    '你是专业的 AI 绘画视觉质检师。请结合图像画面与下方程序预检指标，给出客观、精炼的结构化 JSON 审图报告。',
-    '严禁输出 Markdown 代码块以外的多余解释，必须返回合法 JSON 对象，字段如下：',
-    '{',
-    '  "overallScore": 1到10的数字（可带0.5小数）,',
-    '  "matchesPrompt": true或false,',
-    '  "summary": "一句到两句中文总体评价",',
-    '  "defects": [{"area": "手部/面部/构图/光影/文字/背景/风格等", "severity": "minor|major|critical", "description": "具体问题描述"}],',
-    '  "suggestedTweaks": [{"param": "prompt|negative_prompt|cfg|steps|denoise|seed|workflow", "suggestion": "可执行的具体修改建议"}]',
-    '}',
-    workflowId ? `工作流：${workflowId}` : '',
-    expectedPrompt ? `期望提示词：${expectedPrompt}` : '',
-    `程序前置体检结果：${JSON.stringify(programmatic)}`,
-  ].filter(Boolean).join('\n')
-}
-
-function parseVlmJson(rawText: string): VlmCritiqueReport {
-  const stripped = rawText
-    .trim()
-    .replace(/^```(?:json)?\s*/i, '')
-    .replace(/\s*```$/i, '')
-    .trim()
-  const start = stripped.indexOf('{')
-  const end = stripped.lastIndexOf('}')
-  const jsonStr = start >= 0 && end > start ? stripped.slice(start, end + 1) : stripped
-  const parsed = JSON.parse(jsonStr) as Record<string, unknown>
-
-  const rawScore = typeof parsed.overallScore === 'number' && Number.isFinite(parsed.overallScore)
-    ? parsed.overallScore
-    : 5
-  const overallScore = Math.max(1, Math.min(10, Math.round(rawScore * 10) / 10))
-  const matchesPrompt = parsed.matchesPrompt !== false
-  const summary = typeof parsed.summary === 'string' && parsed.summary.trim()
-    ? parsed.summary.trim()
-    : '已完成视觉审图'
-
-  const defects: VlmCritiqueDefect[] = Array.isArray(parsed.defects)
-    ? parsed.defects
-        .filter((d): d is Record<string, unknown> => Boolean(d && typeof d === 'object'))
-        .map(d => ({
-          area: typeof d.area === 'string' && d.area.trim() ? d.area.trim() : '整体',
-          severity: (d.severity === 'critical' || d.severity === 'major' || d.severity === 'minor'
-            ? d.severity
-            : 'minor') as VlmCritiqueDefect['severity'],
-          description: typeof d.description === 'string' ? d.description.trim() : '',
-        }))
-        .filter(d => d.description !== '')
-        .slice(0, 8)
-    : []
-
-  const suggestedTweaks: VlmCritiqueTweak[] = Array.isArray(parsed.suggestedTweaks)
-    ? parsed.suggestedTweaks
-        .filter((t): t is Record<string, unknown> => Boolean(t && typeof t === 'object'))
-        .map(t => ({
-          param: typeof t.param === 'string' && t.param.trim() ? t.param.trim() : 'prompt',
-          suggestion: typeof t.suggestion === 'string' ? t.suggestion.trim() : '',
-        }))
-        .filter(t => t.suggestion !== '')
-        .slice(0, 6)
-    : []
-
-  return { overallScore, matchesPrompt, summary, defects, suggestedTweaks }
-}
-
-function combineSignal(outer?: AbortSignal, timeoutMs = 30_000): AbortSignal {
-  const timeout = AbortSignal.timeout(timeoutMs)
-  return outer ? AbortSignal.any([outer, timeout]) : timeout
 }
 
 @Injectable()
@@ -182,10 +95,15 @@ export class VlmCritiqueService {
     if (input.promptId?.trim()) {
       const pid = input.promptId.trim()
       const idx = Math.max(0, Math.floor(input.artifactIndex ?? 0))
+      let allAssetsForPrompt: Awaited<ReturnType<AssetsService['listAllByPromptId']>> = []
       if (this.assets) {
-        const list = await this.assets.listByPromptId(pid)
-        const picked = list[idx] ?? list[0]
-        if (picked && !picked.trashedAt && picked.kind === 'image') {
+        allAssetsForPrompt = typeof this.assets.listAllByPromptId === 'function'
+          ? await this.assets.listAllByPromptId(pid)
+          : await this.assets.listByPromptId(pid)
+        const picked = allAssetsForPrompt[idx] ?? allAssetsForPrompt[0]
+        if (picked) {
+          if (picked.trashedAt) throw new BadRequestException('引用的资产已移入回收站，拒绝审图')
+          if (picked.kind !== 'image') throw new BadRequestException('仅支持对图像资产进行视觉审图')
           if (!this.workbench.isAuthorizedPath(picked.filePath)) {
             throw new ForbiddenException('拒绝读取未授权路径内的图像')
           }
@@ -205,11 +123,18 @@ export class VlmCritiqueService {
       if (!artifact?.path) {
         throw new BadRequestException(`任务 ${pid} 尚未产出可审图的图像产物`)
       }
+      const matchedAsset = allAssetsForPrompt.find(a => a.filePath === artifact.path)
+      if (matchedAsset?.trashedAt) {
+        throw new BadRequestException('引用的资产已移入回收站，拒绝审图')
+      }
+      if (matchedAsset && matchedAsset.kind !== 'image') {
+        throw new BadRequestException('仅支持对图像资产进行视觉审图')
+      }
       if (!this.workbench.isAuthorizedPath(artifact.path) || !fs.existsSync(artifact.path)) {
         throw new ForbiddenException('拒绝读取未授权或不存在的任务产物路径')
       }
-      const head = fs.readFileSync(artifact.path).subarray(0, 64)
-      if (!detectImageType(head)) {
+      const head = readFileHeadBytes(artifact.path, 64)
+      if (!head || !detectImageType(head)) {
         throw new BadRequestException('该任务产物不是受支持的图像文件')
       }
       const vars = (runStatus?.vars ?? {}) as Record<string, unknown>
@@ -302,6 +227,7 @@ export class VlmCritiqueService {
     model: string
     promptText: string
     image: PreparedVisionImage
+    signal?: AbortSignal
   }): Promise<VlmCritiqueReport> {
     const customBase = normalizeGeminiBaseUrl(opts.baseUrl)
     const ai = new GoogleGenAI({
@@ -322,6 +248,7 @@ export class VlmCritiqueService {
       config: {
         temperature: 0.25,
         responseMimeType: 'application/json',
+        abortSignal: combineSignal(opts.signal, 30_000),
       },
     })
     const text = res.text ?? ''
@@ -424,6 +351,7 @@ export class VlmCritiqueService {
           model: modelId,
           promptText,
           image: prepared,
+          signal: input.signal,
         })
         vlmProvider = 'gemini'
         vlmModel = modelId
@@ -457,7 +385,11 @@ export class VlmCritiqueService {
     if (prefProvider === 'gemini') {
       const ok = await tryGemini(prefModel || 'gemini-2.5-flash')
       if (!ok && cfg.deepseekApiKey) {
-        await tryOpenAiCompat('deepseek-chat')
+        const fallbackModel = cfg.defaultProvider === 'deepseek' && cfg.defaultModel
+          ? cfg.defaultModel
+          : 'deepseek-chat'
+        const status = await tryOpenAiCompat(fallbackModel)
+        if (status === 'ok') degradedReason = undefined
       }
     } else {
       const status = await tryOpenAiCompat(prefModel || 'deepseek-chat')

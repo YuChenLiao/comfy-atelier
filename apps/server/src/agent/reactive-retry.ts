@@ -14,6 +14,8 @@ const REACTIVE_RETRY_GENERATION_TOOLS: ReadonlySet<string> = new Set([
   'comfyui_rerun',
 ])
 
+const MAX_TRACKED_CONVERSATIONS = 1000
+
 export class ReactiveRetryTracker {
   private readonly counts = new Map<string, number>()
 
@@ -28,7 +30,13 @@ export class ReactiveRetryTracker {
 
   consume(conversationId: string): number {
     const next = (this.counts.get(conversationId) ?? 0) + 1
+    if (this.counts.has(conversationId)) this.counts.delete(conversationId)
     this.counts.set(conversationId, next)
+    while (this.counts.size > MAX_TRACKED_CONVERSATIONS) {
+      const oldest = this.counts.keys().next().value
+      if (oldest === undefined) break
+      this.counts.delete(oldest)
+    }
     return Math.max(0, MAX_AUTO_CRITIQUE_RETRIES - next)
   }
 }
@@ -102,8 +110,10 @@ export function buildReactiveToolResolver(opts: {
           return {
             ...spec,
             execute: async (args, exec) => {
-              critiqueCalled = true
-              return spec.execute(args, exec)
+              const res = await spec.execute(args, exec)
+              const failed = res && typeof res === 'object' && (res as { ok?: unknown }).ok === false
+              if (!failed) critiqueCalled = true
+              return res
             },
           }
         }
@@ -113,24 +123,25 @@ export function buildReactiveToolResolver(opts: {
       if (REACTIVE_RETRY_GENERATION_TOOLS.has(name)) {
         const spec = byName.get(name)
         if (!spec) return undefined
-        if (!critiqueCalled || generationCalls >= 1) {
-          return {
-            ...spec,
-            execute: async () => ({
-              ok: false,
-              code: 'reactive_retry_gate',
-              message: !critiqueCalled
-                ? '自动重试前必须先调用 atelier_critique_image 完成审图确认存在缺陷。'
-                : '单次自动审图回合最多提交 1 次微调重跑，请结束本回合等待结果。',
-            }),
-          }
-        }
         return {
           ...spec,
           execute: async (args, exec) => {
-            generationCalls += 1
-            onGenerationCommitted()
-            return spec.execute(args, exec)
+            if (!critiqueCalled || generationCalls >= 1) {
+              return {
+                ok: false,
+                code: 'reactive_retry_gate',
+                message: !critiqueCalled
+                  ? '自动重试前必须先调用 atelier_critique_image 完成审图确认存在缺陷。'
+                  : '单次自动审图回合最多提交 1 次微调重跑，请结束本回合等待结果。',
+              }
+            }
+            const res = await spec.execute(args, exec)
+            const failed = res && typeof res === 'object' && (res as { ok?: unknown }).ok === false
+            if (!failed) {
+              generationCalls += 1
+              onGenerationCommitted()
+            }
+            return res
           },
         }
       }

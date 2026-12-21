@@ -201,4 +201,37 @@ describe('batch-grid parser & diff engine', () => {
     expect(inferMediaKind({ path: '/out/bgm.wav' })).toBe('audio')
     expect(inferMediaKind({ path: '/out/img.png' })).toBe('image')
   })
+
+  it('does not misbind orphan promptId when multiple failed slots lack promptId, and ignores missing defaults on failed slots in diffs', () => {
+    const part: ToolResultPart = {
+      type: 'tool_result',
+      callId: 'c-multi-fail',
+      name: 'comfyui_run_batch',
+      promptIds: ['p0', 'p1', 'p3-orphan'],
+      result: {
+        ok: true,
+        submitted: 2,
+        failed: 2,
+        results: [
+          { index: 0, ok: true, promptId: 'p0', workflowId: 't2i', effectiveVars: { prompt: 'cat', cfg: 5, steps: 20, scheduler: 'normal' } },
+          { index: 1, ok: true, promptId: 'p1', workflowId: 't2i', effectiveVars: { prompt: 'cat', cfg: 7, steps: 20, scheduler: 'normal' } },
+          { index: 2, ok: false, error: 'pre-submit invalid' },
+          { index: 3, ok: false, error: 'post-submit wait timeout' },
+        ],
+      },
+    }
+    const parsed = parseBatchToolResult(part, {
+      vars: { prompt: 'cat' },
+      runs: [{ vars: { cfg: 5 } }, { vars: { cfg: 7 } }, { vars: { cfg: 9 } }, { vars: { cfg: 11 } }],
+    })
+    expect(parsed).not.toBeNull()
+    // Ambiguous 2 failed slots without promptId -> p3-orphan appended rather than misbound to slot 2
+    expect(parsed!.slots.find(s => s.index === 2)?.promptId).toBeUndefined()
+    expect(parsed!.consumedPromptIds).toContain('p3-orphan')
+
+    // Missing workflow defaults (steps, scheduler) on failed slots must NOT eject them from sharedVars
+    const diffs = computeBatchVarDiffs(parsed!.slots.slice(0, 4), new Map())
+    expect(diffs.sharedVars).toEqual({ prompt: 'cat', steps: 20, scheduler: 'normal' })
+    expect((diffs.diffChipsByIndex.get(0) ?? []).map(c => c.key)).toEqual(['cfg'])
+  })
 })

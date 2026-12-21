@@ -64,8 +64,13 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const [text, setText] = useState('')
   const [attachments, setAttachments] = useState<AttachedMedia[]>([])
   const [assetRefs, setAssetRefs] = useState<AssetItemDto[]>([])
-  const assetRefsRef = useRef<AssetItemDto[]>(assetRefs)
-  assetRefsRef.current = assetRefs
+  const assetRefsRef = useRef<AssetItemDto[]>([])
+
+  const updateAssetRefs = (updater: (prev: AssetItemDto[]) => AssetItemDto[]): void => {
+    const next = updater(assetRefsRef.current)
+    assetRefsRef.current = next
+    setAssetRefs(next)
+  }
   const [materialRefs, setMaterialRefs] = useState<MaterialRefSelection[]>([])
   const [uploading, setUploading] = useState(false)
   const [uploadError, setUploadError] = useState('')
@@ -120,8 +125,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     }
 
     if (added > 0) {
-      assetRefsRef.current = nextList
-      setAssetRefs(nextList)
+      updateAssetRefs(() => nextList)
       setUploadError(skippedLimit > 0 ? `单次最多引用 8 个资产，已跳过 ${skippedLimit} 个` : '')
       requestAnimationFrame(() => textareaRef.current?.focus())
     } else if (skippedLimit > 0) {
@@ -174,11 +178,11 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     if (!hasAnyContent || isStreaming || disabled) return
     const draftText = text
     const draftAttachments = attachments
-    const draftAssetRefs = assetRefs
+    const draftAssetRefs = assetRefsRef.current
     const draftMaterialRefs = materialRefs
     setText('')
     setAttachments([])
-    setAssetRefs([])
+    updateAssetRefs(() => [])
     setMaterialRefs([])
     setUploadError('')
 
@@ -199,7 +203,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       if (accepted === false) {
         setText(prev => (prev === '' ? draftText : prev))
         setAttachments(prev => (prev.length === 0 ? draftAttachments : prev))
-        setAssetRefs(prev => (prev.length === 0 ? draftAssetRefs : prev))
+        updateAssetRefs(prev => (prev.length === 0 ? draftAssetRefs : prev))
         setMaterialRefs(prev => (prev.length === 0 ? draftMaterialRefs : prev))
       }
     })
@@ -250,7 +254,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           assetRefs={assetRefs}
           materialRefs={materialRefs}
           attachments={attachments}
-          onRemoveAssetRef={id => setAssetRefs(prev => prev.filter(a => a.id !== id))}
+          onRemoveAssetRef={id => updateAssetRefs(prev => prev.filter(a => a.id !== id))}
           onRemoveMaterialRef={key => setMaterialRefs(prev => prev.filter(m => materialRefKey(m) !== key))}
           onRemoveAttachment={idx => setAttachments(prev => prev.filter((_, i) => i !== idx))}
         />

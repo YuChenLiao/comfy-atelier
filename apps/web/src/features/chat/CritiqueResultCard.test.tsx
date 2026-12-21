@@ -112,4 +112,25 @@ describe('CritiqueResultCard', () => {
     expect(screen.getByText(/0 VLM Token/)).toBeTruthy()
     expect(screen.getByText(/自动短路跳过 VLM 调用/)).toBeTruthy()
   })
+
+  it('safely handles malformed nested arrays/objects without crashing on expand', () => {
+    const part: ToolResultPart = {
+      type: 'tool_result',
+      callId: 'call-crit-malformed',
+      name: 'atelier_critique_image',
+      result: {
+        ok: true,
+        programmatic: { verdict: 'pass', metrics: null, flags: null },
+        shortCircuited: false,
+        vlm: { overallScore: 8, summary: '正常', defects: null, suggestedTweaks: 'invalid' },
+        degradedReason: 'should hide when vlm present',
+        tookMs: 50,
+      },
+    }
+    const parsed = parseCritiqueToolResult(part)
+    expect(parsed).not.toBeNull()
+    render(<CritiqueResultCard critique={parsed!} defaultOpen />)
+    expect(screen.getByText('正常')).toBeTruthy()
+    expect(screen.queryByText(/should hide/)).toBeNull()
+  })
 })

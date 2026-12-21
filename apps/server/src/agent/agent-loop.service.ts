@@ -178,7 +178,6 @@ export class AgentLoopService implements OnModuleInit {
       const cfg = await this.settings.resolve()
       const provider: LlmProviderId = input.provider ?? conv.provider ?? cfg.defaultProvider
       const model: string = input.model?.trim() || conv.model || cfg.defaultModel
-      this.retryTracker.reset(conversationId)
       const resolvedInput = await resolveTurnInputParts(input, {
         workbench: this.workbench,
         ...(this.assets ? { assets: this.assets } : {}),
@@ -189,6 +188,7 @@ export class AgentLoopService implements OnModuleInit {
         emitTerminal()
         return
       }
+      this.retryTracker.reset(conversationId)
       const shouldAutoTitle = conv.title === '新画室对话' && input.text.trim() !== ''
       const nextTitle = shouldAutoTitle ? deriveTitle(input.text) : conv.title
       await this.db.update(conversations).set({ provider, model, title: nextTitle, updatedAt: new Date() }).where(eq(conversations.id, conversationId))
@@ -296,7 +296,9 @@ export class AgentLoopService implements OnModuleInit {
       const cfg = await this.settings.resolve()
       const provider: LlmProviderId = conv.provider ?? cfg.defaultProvider
       const model: string = conv.model || cfg.defaultModel
-      const remainingRetries = cfg.autoCritiqueRetry ? this.retryTracker.remaining(conversationId) : 0
+      const remainingRetries = cfg.reactiveFollowup !== 'off' && cfg.autoCritiqueRetry
+        ? this.retryTracker.remaining(conversationId)
+        : 0
       const allowAutoRetry = remainingRetries > 0
       const storedNoticeText = await formatReactiveNoticeText(this.db, conversationId, noticeText, remainingRetries)
 
@@ -399,7 +401,7 @@ export class AgentLoopService implements OnModuleInit {
         tools: toolResolver.getActiveToolDefs(),
         signal,
         ...(resolvedMaterialImages.size > 0 ? { resolvedMaterialImages } : {}),
-        ...(inlineImageMap.size > 0 ? { inlineImageMap } : {}),
+        inlineImageMap,
         ...(compactedMessageIds.size > 0 ? { compactedMessageIds } : {}),
       })) {
         if (signal.aborted) break

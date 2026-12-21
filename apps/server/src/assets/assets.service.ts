@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import { BadRequestException, ForbiddenException, Inject, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common'
 import type { OnModuleInit } from '@nestjs/common'
-import { and, desc, eq, ilike, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, ilike, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
 import { ensureThumb, forgetMeta, sidecarPathOf, thumbPathFor } from 'agent-comfyui-workbench-core/assets'
 import type {
@@ -242,7 +242,16 @@ export class AssetsService implements OnModuleInit {
       .select()
       .from(assets)
       .where(and(eq(assets.promptId, promptId), isNull(assets.trashedAt)))
-      .orderBy(desc(assets.createdAt))
+      .orderBy(asc(assets.createdAt), asc(assets.fileName))
+    return rows.map(toAssetDto)
+  }
+
+  async listAllByPromptId(promptId: string): Promise<AssetItemDto[]> {
+    const rows = await this.db
+      .select()
+      .from(assets)
+      .where(eq(assets.promptId, promptId))
+      .orderBy(asc(assets.createdAt), asc(assets.fileName))
     return rows.map(toAssetDto)
   }
 
