@@ -32,8 +32,8 @@ const SCORE_TAG_RE = /^score[_\s]\d+(?:[_\s]up)?$/i
 function cleanSingleTag(raw: string): string {
   // Remove LoRA/LyCORIS/embedding angle-bracket blocks like <lora:foo:0.8>
   let s = raw.replace(/<[^>]+>/g, ' ')
-  // Strip outer weight parens/brackets like (white hair:1.2) -> white hair
-  s = s.replace(/[()[\]{}]/g, ' ')
+  // Strip escaped backslashes and outer weight parens/brackets like \(vocaloid\) or (white hair:1.2)
+  s = s.replace(/[\\()[\]{}]/g, ' ')
   // Strip trailing numeric weight like ":1.2" or ": 0.85"
   s = s.replace(/:\s*-?\d+(?:\.\d+)?\b/g, ' ')
   // Collapse whitespace & underscores
@@ -63,20 +63,20 @@ export function extractSmartTagsFromPrompt(
     result.push(cleaned)
   }
 
+  const workflowId = opts?.workflowId?.trim() || ''
+  const promptLimit = workflowId ? Math.max(0, maxTags - 1) : maxTags
+
   if (prompt) {
     // Strip angle-bracket tags before splitting on commas/newlines
     const stripped = prompt.replace(/<[^>]+>/g, ',')
     for (const part of stripped.split(/[,，\n;；]+/)) {
-      if (result.length >= maxTags) break
+      if (result.length >= promptLimit) break
       pushTag(part)
     }
   }
 
-  if (opts?.workflowId && result.length < maxTags) {
-    const wf = opts.workflowId.trim()
-    if (wf && !seen.has(wf.toLowerCase())) {
-      result.push(wf)
-    }
+  if (workflowId && result.length < maxTags && !seen.has(workflowId.toLowerCase())) {
+    result.push(workflowId)
   }
 
   return result

@@ -19,6 +19,7 @@ import {
   buildApproveInputFromDraft,
   createDraftFromPayload,
   MemoryProposalEditor,
+  previewPayloadFromDraft,
 } from './MemoryProposalEditor.js'
 import type { ProposalDraftState } from './MemoryProposalEditor.js'
 
@@ -59,12 +60,28 @@ export function MemoryProposalCard({
   useEffect(() => {
     setDraft(createDraftFromPayload(proposal.payload))
     setHasEdited(false)
-  }, [proposal.id, proposal.updatedAt])
+    if (proposal.status !== 'pending') {
+      setEditing(false)
+      setLocalError('')
+      setConflict(null)
+    }
+  }, [proposal.id, proposal.updatedAt, proposal.status])
+
+  useEffect(() => {
+    setEditing(false)
+    setLocalError('')
+    setConflict(null)
+    setShowExisting(false)
+  }, [proposal.id])
 
   const meta = TARGET_META[proposal.targetType]
   const Icon = meta.icon
   const isPending = proposal.status === 'pending'
   const controlsDisabled = Boolean(busy || submitting || isSnapshot)
+  const snapshotTooltip = isSnapshot ? '正在同步最新提案状态，请稍候' : undefined
+  const displayPayload = isPending && hasEdited
+    ? previewPayloadFromDraft(proposal.payload, draft)
+    : proposal.payload
 
   const handleApproveClick = async (forceOverwrite = false): Promise<void> => {
     setLocalError('')
@@ -86,6 +103,7 @@ export function MemoryProposalCard({
             : '',
         })
       } else {
+        setConflict(null)
         setLocalError(err instanceof Error ? err.message : String(err))
       }
     } finally {
@@ -137,6 +155,11 @@ export function MemoryProposalCard({
                 {meta.label}
               </span>
               <span className="truncate font-semibold text-[var(--at-ink)]">{proposal.title}</span>
+              {isPending && hasEdited && (
+                <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300">
+                  已修改
+                </span>
+              )}
             </div>
           </div>
         </div>
@@ -151,17 +174,18 @@ export function MemoryProposalCard({
 
       {/* Target preview */}
       <div className="mt-2.5 space-y-2">
-        {proposal.payload.targetType === 'workflow_skill' && (
+        {displayPayload.targetType === 'workflow_skill' && (
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-[var(--at-ink-muted)]">
               <span>
-                目标工作流：<span className="font-mono text-[var(--at-ink)]">{proposal.payload.workflowId}</span>
+                目标工作流：<span className="font-mono text-[var(--at-ink)]">{displayPayload.workflowId}</span>
                 {' · '}
-                {proposal.payload.mode === 'replace' ? '全量替换' : '追加到末尾'}
+                {displayPayload.mode === 'replace' ? '全量替换' : '追加到末尾'}
               </span>
-              {proposal.payload.existingPreview && (
+              {displayPayload.existingPreview && (
                 <button
                   type="button"
+                  aria-expanded={showExisting}
                   onClick={() => setShowExisting(v => !v)}
                   className="inline-flex items-center gap-0.5 text-[11px] text-[var(--at-accent)] hover:underline"
                 >
@@ -170,83 +194,91 @@ export function MemoryProposalCard({
                 </button>
               )}
             </div>
-            {showExisting && proposal.payload.existingPreview && (
+            {showExisting && displayPayload.existingPreview && (
               <pre className="max-h-36 overflow-auto whitespace-pre-wrap rounded-lg border border-[var(--at-border)] bg-[var(--at-canvas)]/70 p-2 font-mono text-[11px] text-[var(--at-ink-muted)]">
-                {proposal.payload.existingPreview}
+                {displayPayload.existingPreview}
               </pre>
             )}
             {!editing && (
               <pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded-lg border border-[var(--at-border)] bg-[var(--at-surface)] p-2.5 font-mono text-[11px] text-[var(--at-ink)]">
-                {proposal.payload.content}
+                {displayPayload.content}
               </pre>
             )}
           </div>
         )}
 
-        {proposal.payload.targetType === 'skill_reference' && (
+        {displayPayload.targetType === 'skill_reference' && (
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--at-ink-muted)]">
               <span>
-                目标{proposal.payload.skillKind === 'mode' ? '创作模式' : '通用技能'}：
-                <span className="font-medium text-[var(--at-ink)]">{proposal.payload.skillName}</span>
+                目标{displayPayload.skillKind === 'mode' ? '创作模式' : '通用技能'}：
+                <span className="font-medium text-[var(--at-ink)]">{displayPayload.skillName}</span>
               </span>
               <span>·</span>
-              <span className="font-mono text-[var(--at-ink)]">{proposal.payload.referencePath}</span>
+              <span className="font-mono text-[var(--at-ink)]">{displayPayload.referencePath}</span>
               <span className="rounded bg-[var(--at-surface)] px-1.5 py-0.5 text-[10px]">
-                {proposal.payload.existedBefore ? '覆盖已有文档' : '新建参考文档'}
+                {displayPayload.existedBefore ? '覆盖已有文档' : '新建参考文档'}
               </span>
             </div>
-            {proposal.payload.referenceDescription && !editing && (
+            {displayPayload.referenceDescription && !editing && (
               <div className="text-[11px] text-[var(--at-ink-secondary)]">
-                摘要：{proposal.payload.referenceDescription}
+                摘要：{displayPayload.referenceDescription}
               </div>
             )}
             {!editing && (
               <pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded-lg border border-[var(--at-border)] bg-[var(--at-surface)] p-2.5 font-mono text-[11px] text-[var(--at-ink)]">
-                {proposal.payload.content}
+                {displayPayload.content}
               </pre>
             )}
           </div>
         )}
 
-        {proposal.payload.targetType === 'personal_material' && (
+        {displayPayload.targetType === 'personal_material' && (
           <div className="space-y-1.5">
-            {proposal.payload.duplicateNameWarning && isPending && (
+            {displayPayload.duplicateNameWarning && isPending && (
               <div className="flex items-start gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-800 dark:text-amber-200">
                 <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                <span>{proposal.payload.duplicateNameWarning}</span>
+                <span>{displayPayload.duplicateNameWarning}</span>
               </div>
             )}
             {!editing && (
               <div className="flex gap-3 rounded-lg border border-[var(--at-border)] bg-[var(--at-surface)] p-2.5">
-                {proposal.payload.assetId ? (
+                {displayPayload.assetId ? (
                   <img
-                    src={api.assetThumbUrl(proposal.payload.assetId)}
-                    alt={proposal.payload.name}
+                    src={api.assetThumbUrl(displayPayload.assetId)}
+                    alt={displayPayload.name}
                     className="h-16 w-16 shrink-0 rounded-lg border border-[var(--at-border)] object-cover"
                   />
-                ) : proposal.payload.imagePath ? (
+                ) : displayPayload.imagePath ? (
                   <img
-                    src={api.mediaUrl(proposal.payload.imagePath)}
-                    alt={proposal.payload.name}
+                    src={api.mediaUrl(displayPayload.imagePath)}
+                    alt={displayPayload.name}
                     className="h-16 w-16 shrink-0 rounded-lg border border-[var(--at-border)] object-cover"
                   />
                 ) : null}
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="font-semibold text-[var(--at-ink)]">{proposal.payload.name}</span>
+                    <span className="font-semibold text-[var(--at-ink)]">{displayPayload.name}</span>
+                    {displayPayload.en && (
+                      <span className="font-mono text-[10px] text-[var(--at-ink-muted)]">{displayPayload.en}</span>
+                    )}
                     <span className="rounded bg-[var(--at-elevated)] px-1.5 py-0.5 text-[10px] text-[var(--at-ink-secondary)]">
-                      {MATERIAL_ROLE_LABELS[proposal.payload.role]}
+                      {MATERIAL_ROLE_LABELS[displayPayload.role]}
                     </span>
-                    {proposal.payload.taxonomy.length > 0 && (
+                    {displayPayload.taxonomy.length > 0 && (
                       <span className="text-[10px] text-[var(--at-ink-muted)]">
-                        {proposal.payload.taxonomy.join(' / ')}
+                        {displayPayload.taxonomy.join(' / ')}
+                      </span>
+                    )}
+                    {displayPayload.adult && (
+                      <span className="rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] text-rose-600 dark:text-rose-300">
+                        成人向
                       </span>
                     )}
                   </div>
-                  {proposal.payload.tags.length > 0 && (
+                  {displayPayload.tags.length > 0 && (
                     <div className="flex flex-wrap gap-1">
-                      {proposal.payload.tags.map(tag => (
+                      {displayPayload.tags.map(tag => (
                         <span
                           key={tag}
                           className="rounded-full bg-[var(--at-elevated)] px-1.5 py-0.5 text-[10px] text-[var(--at-ink-secondary)]"
@@ -256,14 +288,14 @@ export function MemoryProposalCard({
                       ))}
                     </div>
                   )}
-                  {proposal.payload.prompt && (
+                  {displayPayload.prompt && (
                     <div className="line-clamp-2 font-mono text-[11px] text-[var(--at-ink-secondary)]">
-                      {proposal.payload.prompt}
+                      {displayPayload.prompt}
                     </div>
                   )}
-                  {proposal.payload.description && (
+                  {displayPayload.description && (
                     <div className="line-clamp-2 text-[11px] text-[var(--at-ink-muted)]">
-                      {proposal.payload.description}
+                      {displayPayload.description}
                     </div>
                   )}
                 </div>
@@ -286,7 +318,7 @@ export function MemoryProposalCard({
       </div>
 
       {conflict && isPending && (
-        <div className="mt-2.5 space-y-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5 text-[11px] text-amber-800 dark:text-amber-200">
+        <div role="alert" className="mt-2.5 space-y-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5 text-[11px] text-amber-800 dark:text-amber-200">
           <div className="flex items-start gap-1.5 font-medium">
             <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             <span>{conflict.message}</span>
@@ -300,6 +332,7 @@ export function MemoryProposalCard({
             <button
               type="button"
               disabled={controlsDisabled}
+              title={snapshotTooltip}
               onClick={() => void handleApproveClick(true)}
               className="inline-flex items-center gap-1 rounded-lg bg-amber-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-amber-700 disabled:opacity-50"
             >
@@ -318,8 +351,8 @@ export function MemoryProposalCard({
         </div>
       )}
 
-      {localError && (
-        <div className="mt-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-700 dark:text-rose-200">
+      {isPending && localError && (
+        <div role="alert" className="mt-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-700 dark:text-rose-200">
           {localError}
         </div>
       )}
@@ -332,19 +365,37 @@ export function MemoryProposalCard({
 
       {isPending && (
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--at-border)] pt-2.5">
-          <button
-            type="button"
-            disabled={controlsDisabled}
-            onClick={() => setEditing(v => !v)}
-            className="inline-flex items-center gap-1 rounded-lg border border-[var(--at-border)] bg-[var(--at-surface)] px-2.5 py-1 text-[11px] text-[var(--at-ink-secondary)] hover:border-[var(--at-accent)] hover:text-[var(--at-ink)] disabled:opacity-50"
-          >
-            <Pencil className="h-3 w-3" />
-            {editing ? '完成编辑预览' : '编辑后再确认'}
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              aria-expanded={editing}
+              disabled={controlsDisabled}
+              title={snapshotTooltip}
+              onClick={() => setEditing(v => !v)}
+              className="inline-flex items-center gap-1 rounded-lg border border-[var(--at-border)] bg-[var(--at-surface)] px-2.5 py-1 text-[11px] text-[var(--at-ink-secondary)] hover:border-[var(--at-accent)] hover:text-[var(--at-ink)] disabled:opacity-50"
+            >
+              <Pencil className="h-3 w-3" />
+              {editing ? '完成编辑预览' : '编辑后再确认'}
+            </button>
+            {hasEdited && (
+              <button
+                type="button"
+                disabled={controlsDisabled}
+                onClick={() => {
+                  setDraft(createDraftFromPayload(proposal.payload))
+                  setHasEdited(false)
+                }}
+                className="rounded-lg px-2 py-1 text-[11px] text-[var(--at-ink-muted)] hover:bg-[var(--at-surface)] hover:text-[var(--at-ink)] disabled:opacity-50"
+              >
+                还原
+              </button>
+            )}
+          </div>
           <div className="flex items-center gap-2">
             <button
               type="button"
               disabled={controlsDisabled}
+              title={snapshotTooltip}
               onClick={() => void handleRejectClick()}
               className="inline-flex items-center gap-1 rounded-lg border border-[var(--at-border)] bg-[var(--at-surface)] px-2.5 py-1 text-[11px] text-[var(--at-ink-secondary)] hover:bg-[var(--at-elevated)] disabled:opacity-50"
             >
@@ -354,6 +405,7 @@ export function MemoryProposalCard({
             <button
               type="button"
               disabled={controlsDisabled}
+              title={snapshotTooltip}
               onClick={() => void handleApproveClick(false)}
               className="inline-flex items-center gap-1 rounded-lg bg-[var(--at-accent)] px-3 py-1 text-[11px] font-medium text-[var(--at-accent-fg)] hover:bg-[var(--at-accent-hover)] disabled:opacity-50"
             >

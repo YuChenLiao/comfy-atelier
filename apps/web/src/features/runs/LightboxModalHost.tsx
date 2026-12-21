@@ -23,7 +23,7 @@ interface LightboxModalHostProps {
   onAddAssetToChat: (asset: AssetItemDto) => void
   onApplyRegionEdit: (draft: RegionEditDraft, instruction?: string) => void
   onSaveAssetAsMaterial?: (asset: AssetItemDto) => void
-  onSaveRunArtifactAsMaterial?: (promptId: string, artifact: RunArtifact) => Promise<void> | void
+  onSaveRunArtifactAsMaterial?: (promptId: string, artifact: RunArtifact) => Promise<{ ok: boolean; error?: string } | void> | void
 }
 
 export function LightboxModalHost({

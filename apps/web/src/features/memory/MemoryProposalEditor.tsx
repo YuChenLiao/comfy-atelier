@@ -1,3 +1,4 @@
+import { useId } from 'react'
 import type {
   ApproveMemoryProposalInput,
   MaterialRole,
@@ -71,6 +72,46 @@ export function createDraftFromPayload(payload: MemoryProposalPayload): Proposal
   }
 }
 
+function parseDraftTaxonomy(taxonomyText: string): string[] {
+  return taxonomyText
+    .split(/[/,，、]/)
+    .map(s => s.trim())
+    .filter(Boolean)
+    .slice(0, 2)
+}
+
+function parseDraftTags(tagsText: string): string[] {
+  return tagsText
+    .split(/[,，\n]/)
+    .map(s => s.trim())
+    .filter(Boolean)
+    .slice(0, 16)
+}
+
+export function previewPayloadFromDraft(
+  payload: MemoryProposalPayload,
+  draft: ProposalDraftState,
+): MemoryProposalPayload {
+  if (payload.targetType === 'workflow_skill') {
+    return { ...payload, mode: draft.mode, content: draft.content }
+  }
+  if (payload.targetType === 'skill_reference') {
+    return { ...payload, referenceDescription: draft.referenceDescription, content: draft.content }
+  }
+  return {
+    ...payload,
+    name: draft.name,
+    role: draft.role,
+    en: draft.en.trim() || undefined,
+    taxonomy: parseDraftTaxonomy(draft.taxonomyText),
+    tags: parseDraftTags(draft.tagsText),
+    prompt: draft.prompt,
+    negativePrompt: draft.negativePrompt,
+    description: draft.description,
+    adult: draft.adult,
+  }
+}
+
 export function buildApproveInputFromDraft(
   payload: MemoryProposalPayload,
   draft: ProposalDraftState,
@@ -89,22 +130,12 @@ export function buildApproveInputFromDraft(
       referenceDescription: draft.referenceDescription,
     }
   }
-  const taxonomy = draft.taxonomyText
-    .split(/[/,，、]/)
-    .map(s => s.trim())
-    .filter(Boolean)
-    .slice(0, 2)
-  const tags = draft.tagsText
-    .split(/[,，\n]/)
-    .map(s => s.trim())
-    .filter(Boolean)
-    .slice(0, 16)
   return {
     name: draft.name,
     role: draft.role,
     en: draft.en,
-    taxonomy,
-    tags,
+    taxonomy: parseDraftTaxonomy(draft.taxonomyText),
+    tags: parseDraftTags(draft.tagsText),
     prompt: draft.prompt,
     negativePrompt: draft.negativePrompt,
     description: draft.description,
@@ -125,6 +156,9 @@ export function MemoryProposalEditor({
   disabled,
   onChange,
 }: MemoryProposalEditorProps) {
+  const radioId = useId()
+  const radioName = `wf-skill-mode-${radioId}`
+
   if (payload.targetType === 'workflow_skill') {
     return (
       <div className="space-y-2 rounded-lg border border-[var(--at-border)] bg-[var(--at-surface)] p-2.5 text-xs">
@@ -133,7 +167,7 @@ export function MemoryProposalEditor({
           <label className="inline-flex items-center gap-1 text-[11px] text-[var(--at-ink)]">
             <input
               type="radio"
-              name="wf-skill-mode"
+              name={radioName}
               checked={draft.mode === 'append'}
               disabled={disabled}
               onChange={() => onChange({ ...draft, mode: 'append' })}
@@ -143,7 +177,7 @@ export function MemoryProposalEditor({
           <label className="inline-flex items-center gap-1 text-[11px] text-[var(--at-ink)]">
             <input
               type="radio"
-              name="wf-skill-mode"
+              name={radioName}
               checked={draft.mode === 'replace'}
               disabled={disabled}
               onChange={() => onChange({ ...draft, mode: 'replace' })}
@@ -267,6 +301,32 @@ export function MemoryProposalEditor({
           className="w-full rounded-lg border border-[var(--at-border)] bg-[var(--at-canvas)] px-2 py-1.5 font-mono text-[11px] text-[var(--at-ink)] outline-none focus:border-[var(--at-accent)]"
         />
       </label>
+      <div className="grid grid-cols-2 gap-2">
+        <label className="space-y-1">
+          <span className="text-[11px] font-medium text-[var(--at-ink-secondary)]">英文名 / 术语（可选）</span>
+          <input
+            type="text"
+            aria-label="编辑英文名"
+            value={draft.en}
+            disabled={disabled}
+            onChange={e => onChange({ ...draft, en: e.target.value })}
+            className="w-full rounded-lg border border-[var(--at-border)] bg-[var(--at-canvas)] px-2 py-1 font-mono text-xs text-[var(--at-ink)] outline-none focus:border-[var(--at-accent)]"
+          />
+        </label>
+        <label className="flex items-end pb-1.5">
+          <span className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-[var(--at-ink-secondary)]">
+            <input
+              type="checkbox"
+              aria-label="标记为成人向"
+              checked={draft.adult}
+              disabled={disabled}
+              onChange={e => onChange({ ...draft, adult: e.target.checked })}
+              className="accent-[var(--at-accent)]"
+            />
+            标记为成人向
+          </span>
+        </label>
+      </div>
       <label className="block space-y-1">
         <span className="text-[11px] font-medium text-[var(--at-ink-secondary)]">设定说明</span>
         <textarea

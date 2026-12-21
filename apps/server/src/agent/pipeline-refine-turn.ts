@@ -15,6 +15,9 @@ import { stampTurnId, toMessageDto } from './agent-prompts.js'
 import type { SequencedMessage } from './context-compactor.js'
 import { PROPOSE_MEMORY_TOOL_NAME } from './memory-tools.js'
 import { CANCEL_PIPELINE_TOOL_NAME, START_PIPELINE_TOOL_NAME } from './pipeline-tools.js'
+import { createSessionToolLoader, detectRequiredGroupsFromHistory, parseStoredToolGroups } from './tool-loader.js'
+import type { SessionToolGroup } from './tool-loader.js'
+import { persistConversationStatePatch, prepareTurnPromptContext } from './turn-context.js'
 
 const BLOCKED_REFINE_TOOLS = new Set<string>([
   START_PIPELINE_TOOL_NAME,
@@ -22,9 +25,6 @@ const BLOCKED_REFINE_TOOLS = new Set<string>([
   PROPOSE_MEMORY_TOOL_NAME,
   'comfyui_run_batch',
 ])
-import { createSessionToolLoader, detectRequiredGroupsFromHistory, parseStoredToolGroups } from './tool-loader.js'
-import type { SessionToolGroup } from './tool-loader.js'
-import { persistConversationStatePatch, prepareTurnPromptContext } from './turn-context.js'
 
 export interface PipelineRefineTurnDeps {
   db: AtelierDb

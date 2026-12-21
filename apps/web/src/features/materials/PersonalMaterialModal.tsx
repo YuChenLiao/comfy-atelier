@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Check, ImagePlus, Trash2, X } from 'lucide-react'
 import type { AssetItemDto, MaterialHitDto, MaterialRole } from '@atelier/shared'
 import { api } from '../../api/client.js'
@@ -57,6 +57,15 @@ export function PersonalMaterialModal({ initial, onClose, onSaved }: PersonalMat
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const fileRef = useRef<HTMLInputElement>(null)
+  const blobUrlsRef = useRef<Set<string>>(new Set())
+
+  useEffect(() => {
+    const urls = blobUrlsRef.current
+    return () => {
+      for (const u of urls) URL.revokeObjectURL(u)
+      urls.clear()
+    }
+  }, [])
 
   const existingMedia = (editing?.media ?? []).filter(m => !removeSlots.includes(m.slot))
 
@@ -66,14 +75,23 @@ export function PersonalMaterialModal({ initial, onClose, onSaved }: PersonalMat
     for (const file of Array.from(files)) {
       if (!file.type.startsWith('image/')) continue
       const idx = existingMedia.length + pendingFiles.length + next.length + 1
+      const previewUrl = URL.createObjectURL(file)
+      blobUrlsRef.current.add(previewUrl)
       next.push({
         file,
         slot: idx === 1 && existingMedia.length === 0 && !fromAsset ? 'default' : `img_${idx}`,
         label: idx === 1 ? '主图' : `图 ${idx}`,
-        previewUrl: URL.createObjectURL(file),
+        previewUrl,
       })
     }
-    setPendingFiles(prev => [...prev, ...next].slice(0, 8))
+    setPendingFiles(prev => {
+      const merged = [...prev, ...next]
+      for (const dropped of merged.slice(8)) {
+        URL.revokeObjectURL(dropped.previewUrl)
+        blobUrlsRef.current.delete(dropped.previewUrl)
+      }
+      return merged.slice(0, 8)
+    })
   }
 
   const handleSave = async (): Promise<void> => {
@@ -316,7 +334,11 @@ export function PersonalMaterialModal({ initial, onClose, onSaved }: PersonalMat
                   </div>
                   <button
                     type="button"
-                    onClick={() => setPendingFiles(prev => prev.filter((_, i) => i !== idx))}
+                    onClick={() => {
+                      URL.revokeObjectURL(p.previewUrl)
+                      blobUrlsRef.current.delete(p.previewUrl)
+                      setPendingFiles(prev => prev.filter((_, i) => i !== idx))
+                    }}
                     className="absolute right-1.5 top-1.5 rounded p-0.5 text-[var(--at-ink-muted)] hover:text-rose-500"
                   >
                     <X className="h-3 w-3" />

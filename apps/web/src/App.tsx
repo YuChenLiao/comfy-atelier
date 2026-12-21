@@ -72,6 +72,8 @@ export function App() {
 
   const composerRef = useRef<ComposerHandle | null>(null)
   const dragDepthRef = useRef(0)
+  const lightboxRef = useRef<LightboxState | null>(null)
+  lightboxRef.current = lightbox
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark')
@@ -103,6 +105,7 @@ export function App() {
   } = useAppMediaHandlers({
     activeId: session.activeId,
     galleryExpanded,
+    lightboxRef,
     setGalleryExpanded,
     setLightbox,
     setSaveAssetTarget,

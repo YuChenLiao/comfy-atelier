@@ -17,6 +17,7 @@ import type { BatchAddToChatOutcome, LightboxState, RegionEditDraft } from './fe
 interface UseAppMediaHandlersArgs {
   activeId: string | null
   galleryExpanded: boolean
+  lightboxRef: RefObject<LightboxState | null>
   setGalleryExpanded: Dispatch<SetStateAction<boolean>>
   setLightbox: Dispatch<SetStateAction<LightboxState | null>>
   setSaveAssetTarget: Dispatch<SetStateAction<AssetItemDto | null>>
@@ -32,6 +33,7 @@ interface UseAppMediaHandlersArgs {
 export function useAppMediaHandlers({
   activeId,
   galleryExpanded,
+  lightboxRef,
   setGalleryExpanded,
   setLightbox,
   setSaveAssetTarget,
@@ -122,18 +124,26 @@ export function useAppMediaHandlers({
     void handleAddRunArtifactsToChat([{ promptId, artifact }])
   }
 
-  const handleSaveRunArtifactAsMaterial = async (promptId: string, artifact: RunArtifact): Promise<void> => {
+  const handleSaveRunArtifactAsMaterial = async (
+    promptId: string,
+    artifact: RunArtifact,
+  ): Promise<{ ok: true } | { ok: false; error: string }> => {
     try {
       const { assets } = await resolveRunArtifactsToAssets([{ promptId, artifact }])
       const first = assets[0]
       if (!first) {
-        setErrorBanner('该成图尚未入库或已被移入回收站，暂时无法存为个人素材')
-        return
+        return { ok: false, error: '该成图尚未入库或已被移入回收站，暂时无法存为个人素材' }
       }
+      const cur = lightboxRef.current
+      const stillViewingSame = cur?.kind === 'run'
+        && cur.items[cur.index]?.promptId === promptId
+        && cur.items[cur.index]?.artifact.path === artifact.path
+      if (!stillViewingSame) return { ok: true }
       setLightbox(null)
       setSaveAssetTarget(first)
+      return { ok: true }
     } catch (err) {
-      setErrorBanner(`无法打开素材保存弹窗：${err instanceof Error ? err.message : String(err)}`)
+      return { ok: false, error: `无法打开素材保存弹窗：${err instanceof Error ? err.message : String(err)}` }
     }
   }
 

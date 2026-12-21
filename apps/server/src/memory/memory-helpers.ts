@@ -4,13 +4,55 @@ import { eq } from 'drizzle-orm'
 import type { MemoryProposalDto, SkillReferenceDto } from '@atelier/shared'
 import type { AssetsService } from '../assets/assets.service.js'
 import type { AtelierDb } from '../database/database.module.js'
-import { generationRuns } from '../database/schema.js'
+import { assets as assetsTable, generationRuns } from '../database/schema.js'
 import type { memoryProposals } from '../database/schema.js'
 import { normalizeAndValidateReferences, normalizeReferencePath } from '../prompts/skill-bundle.js'
 import { resolveAuthorizedRunArtifactImage } from '../vision/vlm-critique-helpers.js'
 import type { WorkbenchService } from '../workbench/workbench.service.js'
 
 export const WORKFLOW_SKILL_MAX_BYTES = 16 * 1024
+export const MATERIAL_PROMPT_MAX_LEN = 8000
+
+export function readOptionalStringEdit(raw: unknown, fieldName: string, maxLen?: number): string | undefined {
+  if (raw === undefined) return undefined
+  if (typeof raw !== 'string') {
+    throw new BadRequestException(`字段 ${fieldName} 必须为字符串`)
+  }
+  const trimmed = raw.trim()
+  return maxLen !== undefined ? trimmed.slice(0, maxLen) : trimmed
+}
+
+export function validateApproveEdits(edits: unknown): void {
+  if (edits === undefined) return
+  if (edits === null || typeof edits !== 'object' || Array.isArray(edits)) {
+    throw new BadRequestException('审批参数必须为 JSON 对象')
+  }
+  const e = edits as Record<string, unknown>
+  if (e.mode !== undefined && e.mode !== 'append' && e.mode !== 'replace') {
+    throw new BadRequestException('mode 必须为 append 或 replace')
+  }
+  if (e.forceOverwrite !== undefined && typeof e.forceOverwrite !== 'boolean') {
+    throw new BadRequestException('forceOverwrite 必须为布尔值')
+  }
+  if (e.adult !== undefined && typeof e.adult !== 'boolean') {
+    throw new BadRequestException('adult 必须为布尔值')
+  }
+  if (e.taxonomy !== undefined && !Array.isArray(e.taxonomy)) {
+    throw new BadRequestException('taxonomy 必须为字符串数组')
+  }
+  if (e.tags !== undefined && !Array.isArray(e.tags)) {
+    throw new BadRequestException('tags 必须为字符串数组')
+  }
+}
+
+function readVarPromptFallback(vars: Record<string, unknown> | undefined, keys: string[]): string | undefined {
+  if (!vars) return undefined
+  for (const key of keys) {
+    const val = vars[key]
+    if (typeof val === 'string' && val.trim()) return val.trim()
+  }
+  return undefined
+}
 
 export function toMemoryProposalDto(row: typeof memoryProposals.$inferSelect): MemoryProposalDto {
   return {
@@ -75,7 +117,11 @@ export function upsertSkillReferenceList(
   existingRefs: readonly SkillReferenceDto[],
   opts: { referencePath: string; description: string; content: string },
 ): { nextRefs: SkillReferenceDto[]; normPath: string; existedBefore: boolean } {
-  const cleanedPrefix = opts.referencePath.trim().replace(/^references\//i, 'references/')
+  const cleanedPrefix = opts.referencePath
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/^\/+/, '')
+    .replace(/^references\//i, 'references/')
   const normPath = normalizeReferencePath(cleanedPrefix)
   const lower = normPath.toLowerCase()
   const idx = existingRefs.findIndex(r => r.path.toLowerCase() === lower)
@@ -142,14 +188,25 @@ export async function resolveProposalImageTarget(
         const exact = list.find(a => a.filePath === resolved.filePath)
         resolvedAssetId = exact?.id
       }
+      if (!resolvedAssetId) {
+        const [byPath] = await deps.db.select().from(assetsTable).where(eq(assetsTable.filePath, resolved.filePath))
+        if (byPath) {
+          if (byPath.trashedAt) throw new BadRequestException('关联资产已移入回收站，拒绝转存')
+          resolvedAssetId = byPath.id
+        }
+      }
     }
+    const positivePrompt = resolved.positivePrompt
+      ?? readVarPromptFallback(resolved.vars, ['prompt', 'positivePrompt', 'positive_prompt'])
+    const negativePrompt = resolved.negativePrompt
+      ?? readVarPromptFallback(resolved.vars, ['negative', 'negativePrompt', 'negative_prompt'])
     return {
       ...(resolvedAssetId ? { assetId: resolvedAssetId } : {}),
       promptId,
       artifactIndex,
       imagePath: resolved.filePath,
-      positivePrompt: resolved.positivePrompt,
-      negativePrompt: resolved.negativePrompt,
+      positivePrompt,
+      negativePrompt,
     }
   }
 

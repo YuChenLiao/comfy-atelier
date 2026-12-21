@@ -1,9 +1,10 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { ApproveMemoryProposalInput, MemoryProposalDto } from '@atelier/shared'
+import type { ApproveMemoryProposalInput, MemoryProposalDto, ToolResultPart } from '@atelier/shared'
 import { ApiError } from '../../api/client.js'
+import { extractMemoryProposalFromToolResult } from '../chat/index.js'
 import { extractSmartTagsFromPrompt } from '../materials/index.js'
-import { MemoryProposalCard } from './MemoryProposalCard.js'
+import { MemoryProposalCard, parseMemoryProposalToolResult } from './index.js'
 
 afterEach(() => {
   cleanup()
@@ -139,12 +140,71 @@ describe('MemoryProposalCard', () => {
     fireEvent.click(screen.getByRole('button', { name: '忽略' }))
     await waitFor(() => expect(onReject).toHaveBeenCalledWith('prop-mat-1'))
   })
+
+  it('shows edited draft in preview after toggling "完成编辑预览", supports revert, en/adult edit, isSnapshot guard, and terminal state cleanup', async () => {
+    const onApprove = vi.fn<(id: string, input: ApproveMemoryProposalInput) => Promise<void>>().mockResolvedValue(undefined)
+    const onReject = vi.fn<(id: string) => Promise<void>>().mockResolvedValue(undefined)
+
+    const { rerender } = render(
+      <MemoryProposalCard proposal={MAT_PROPOSAL} onApprove={onApprove} onReject={onReject} />,
+    )
+
+    // Edit en & adult, collapse editor back to preview
+    fireEvent.click(screen.getByRole('button', { name: /编辑后再确认/ }))
+    fireEvent.change(screen.getByLabelText('编辑素材名称'), { target: { value: '银发红瞳 OC' } })
+    fireEvent.change(screen.getByLabelText('编辑英文名'), { target: { value: 'SilverGirl' } })
+    fireEvent.click(screen.getByLabelText('标记为成人向'))
+    fireEvent.click(screen.getByRole('button', { name: /完成编辑预览/ }))
+
+    // Preview must reflect edited draft & show 已修改 badge
+    expect(screen.getByText('已修改')).toBeTruthy()
+    expect(screen.getByText('银发红瞳 OC')).toBeTruthy()
+    expect(screen.getByText('SilverGirl')).toBeTruthy()
+    expect(screen.getByText('成人向')).toBeTruthy()
+
+    // Revert button restores original payload
+    fireEvent.click(screen.getByRole('button', { name: '还原' }))
+    expect(screen.getByText('白发少女 OC')).toBeTruthy()
+    expect(screen.queryByText('已修改')).toBeNull()
+
+    // isSnapshot disables controls
+    rerender(<MemoryProposalCard proposal={MAT_PROPOSAL} isSnapshot onApprove={onApprove} onReject={onReject} />)
+    expect((screen.getByRole('button', { name: '确认写入' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: '忽略' }) as HTMLButtonElement).disabled).toBe(true)
+
+    // Terminal applied state hides action buttons and shows appliedResult.message
+    rerender(
+      <MemoryProposalCard
+        proposal={{
+          ...MAT_PROPOSAL,
+          status: 'applied',
+          appliedResult: { materialId: 'm1', materialRef: 'personal:m1', message: '已保存为个人素材' },
+        }}
+        onApprove={onApprove}
+        onReject={onReject}
+      />,
+    )
+    expect(screen.queryByRole('button', { name: '确认写入' })).toBeNull()
+    expect(screen.getByText('已保存为个人素材')).toBeTruthy()
+  })
 })
 
-describe('extractSmartTagsFromPrompt', () => {
-  it('strips LoRA syntax, weights, quality stopwords, deduplicates, and appends workflowId', () => {
-    const prompt = 'masterpiece, best quality, score_9, <lora:cel_v2:0.75>, (white_hair:1.2), red eyes, WHITE HAIR, [school uniform], absurdres'
-    const tags = extractSmartTagsFromPrompt(prompt, { workflowId: 'wf_cel', maxTags: 6 })
-    expect(tags).toEqual(['white hair', 'red eyes', 'school uniform', 'wf_cel'])
+describe('memory proposal parsers & extractSmartTagsFromPrompt', () => {
+  it('parses tool_result and enforces conversationId match', () => {
+    const part: ToolResultPart = {
+      type: 'tool_result',
+      callId: 'c1',
+      name: 'atelier_propose_memory_update',
+      result: { ok: true, proposalId: WF_PROPOSAL.id, proposal: WF_PROPOSAL },
+    }
+    expect(parseMemoryProposalToolResult(part)?.proposalId).toBe('prop-wf-1')
+    expect(extractMemoryProposalFromToolResult(part.name, part.result, 'conv-1')?.id).toBe('prop-wf-1')
+    expect(extractMemoryProposalFromToolResult(part.name, part.result, 'other-conv')).toBeNull()
+  })
+
+  it('strips LoRA syntax, escaped parens, weights, quality stopwords, deduplicates, and reserves slot for workflowId', () => {
+    const prompt = 'masterpiece, best quality, score_9, <lora:cel_v2:0.75>, hatsune_miku_\\(vocaloid\\), (white_hair:1.2), red eyes, WHITE HAIR, [school uniform], blue sky, starry night, absurdres'
+    const tags = extractSmartTagsFromPrompt(prompt, { workflowId: 'wf_cel', maxTags: 5 })
+    expect(tags).toEqual(['hatsune miku vocaloid', 'white hair', 'red eyes', 'school uniform', 'wf_cel'])
   })
 })

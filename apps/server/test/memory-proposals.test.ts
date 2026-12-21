@@ -499,3 +499,122 @@ test('concurrent approve/reject serialization & tool missing sessionId rejection
     fs.rmSync(h.tmpDir, { recursive: true, force: true })
   }
 })
+
+test('M5-B review regressions: approve validation, 16KB on approve, same-skillId lock, Windows/slash refs, filePath fallback, and reject happy path', async () => {
+  const h = await setupHarness()
+  try {
+    // 1. 16KB UTF-8 limit enforced on approveProposal edited content
+    const pWf = await h.service.createProposal({
+      conversationId: h.convId,
+      targetType: 'workflow_skill',
+      workflowId: 'wf_cel',
+      mode: 'append',
+      content: '短经验',
+    })
+    await assert.rejects(
+      () => h.service.approveProposal(pWf.id, { content: '中'.repeat(6000) }),
+      BadRequestException,
+    )
+    // Non-string content rejected with 400 (not 500 TypeError)
+    await assert.rejects(
+      () => h.service.approveProposal(pWf.id, { content: null as unknown as string }),
+      BadRequestException,
+    )
+
+    // 2. Concurrent skill_reference approvals on the same skillId preserve BOTH references
+    const pRefA = await h.service.createProposal({
+      conversationId: h.convId,
+      targetType: 'skill_reference',
+      skillId: 'user-mode-oc',
+      referencePath: '/References\\Style.md',
+      content: '# 覆盖后的 Style',
+    })
+    assert.equal(pRefA.payload.targetType, 'skill_reference')
+    assert.equal(pRefA.payload.existedBefore, true)
+
+    const pRefB = await h.service.createProposal({
+      conversationId: h.convId,
+      targetType: 'skill_reference',
+      skillId: 'user-mode-oc',
+      referencePath: 'references/lighting.md',
+      content: '# 新增 Lighting',
+    })
+    await Promise.all([
+      h.service.approveProposal(pRefA.id, {}),
+      h.service.approveProposal(pRefB.id, {}),
+    ])
+    const refs = h.skillsMap.get('user-mode-oc')!.references
+    assert.equal(refs.length, 2)
+    assert.ok(refs.some(r => r.path.toLowerCase() === 'references/style.md' && r.content === '# 覆盖后的 Style'))
+    assert.ok(refs.some(r => r.path === 'references/lighting.md' && r.content === '# 新增 Lighting'))
+
+    // 3. Text-only material: clearing prompt+description on approve rejected (400); clearing en removes en from nextPayload
+    const pMat = await h.service.createProposal({
+      conversationId: h.convId,
+      targetType: 'personal_material',
+      name: '文本角色',
+      en: 'OldEnglishName',
+      prompt: '1girl, silver hair',
+      description: '旧设定',
+    })
+    await assert.rejects(
+      () => h.service.approveProposal(pMat.id, { prompt: '', description: '' }),
+      BadRequestException,
+    )
+    await assert.rejects(
+      () => h.service.approveProposal(pMat.id, { en: 123 as unknown as string }),
+      BadRequestException,
+    )
+    const appliedMat = await h.service.approveProposal(pMat.id, { en: '', taxonomy: [] })
+    assert.equal(appliedMat.payload.targetType, 'personal_material')
+    assert.equal(appliedMat.payload.en, undefined)
+    assert.deepEqual(appliedMat.payload.taxonomy, ['原创角色', 'OC'])
+
+    // 4. promptId auto-ingest fallback by filePath when asset already exists under different/null promptId + vars.prompt fallback
+    const PNG_1X1 = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=',
+      'base64',
+    )
+    const prePath = path.join(h.tmpDir, 'pre_existing.png')
+    fs.writeFileSync(prePath, PNG_1X1)
+    const [preAsset] = await h.db.insert(schema.assets).values({
+      filePath: prePath,
+      fileName: 'pre_existing.png',
+      promptId: null,
+    }).returning()
+    await h.db.insert(schema.generationRuns).values({
+      promptId: 'run-conflict-path',
+      conversationId: h.convId,
+      workflowId: 'wf_cel',
+      state: 'done',
+      vars: { prompt: '1girl, fallback vars prompt', negative: 'lowres' },
+      artifacts: [{ path: prePath, kind: 'image' }],
+    })
+    const pConflictPath = await h.service.createProposal({
+      conversationId: h.convId,
+      targetType: 'personal_material',
+      promptId: 'run-conflict-path',
+      name: '复用路径角色',
+    })
+    assert.equal(pConflictPath.payload.targetType, 'personal_material')
+    assert.equal(pConflictPath.payload.prompt, '1girl, fallback vars prompt')
+    const appliedConflict = await h.service.approveProposal(pConflictPath.id, {})
+    assert.equal(appliedConflict.payload.targetType, 'personal_material')
+    assert.equal(appliedConflict.payload.assetId, preAsset!.id)
+
+    // 5. rejectProposal happy path -> subsequent approve throws 409; invalid UUID throws 400
+    const pRej = await h.service.createProposal({
+      conversationId: h.convId,
+      targetType: 'personal_material',
+      name: '待忽略角色',
+      prompt: '1girl',
+    })
+    const rejected = await h.service.rejectProposal(pRej.id)
+    assert.equal(rejected.status, 'rejected')
+    await assert.rejects(() => h.service.approveProposal(pRej.id, {}), ConflictException)
+    await assert.rejects(() => h.service.rejectProposal('not-a-uuid'), BadRequestException)
+  } finally {
+    await h.client.close()
+    fs.rmSync(h.tmpDir, { recursive: true, force: true })
+  }
+})

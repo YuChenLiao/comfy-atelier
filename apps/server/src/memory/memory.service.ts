@@ -30,10 +30,13 @@ import {
   assertWorkflowSkillBytes,
   buildExistingPreview,
   cleanStringList,
+  MATERIAL_PROMPT_MAX_LEN,
   mergeWorkflowSkillContent,
+  readOptionalStringEdit,
   resolveProposalImageTarget,
   toMemoryProposalDto,
   upsertSkillReferenceList,
+  validateApproveEdits,
 } from './memory-helpers.js'
 
 export interface CreateMemoryProposalInput {
@@ -203,8 +206,8 @@ export class MemoryService {
         { db: this.db, workbench: this.workbench, assets: this.assets },
         { assetId: input.assetId, promptId: input.promptId, artifactIndex: input.artifactIndex },
       )
-      const prompt = (typeof input.prompt === 'string' ? input.prompt.trim() : '') || resolvedImg.positivePrompt || ''
-      const negativePrompt = (typeof input.negativePrompt === 'string' ? input.negativePrompt.trim() : '') || resolvedImg.negativePrompt || ''
+      const prompt = ((typeof input.prompt === 'string' ? input.prompt.trim() : '') || resolvedImg.positivePrompt || '').slice(0, MATERIAL_PROMPT_MAX_LEN)
+      const negativePrompt = ((typeof input.negativePrompt === 'string' ? input.negativePrompt.trim() : '') || resolvedImg.negativePrompt || '').slice(0, MATERIAL_PROMPT_MAX_LEN)
       const description = typeof input.description === 'string' ? input.description.trim().slice(0, 1000) : ''
       if (!resolvedImg.imagePath && !prompt && !description) {
         throw new BadRequestException('纯文本素材提案必须至少包含 prompt 或 description')
@@ -274,14 +277,37 @@ export class MemoryService {
     if (row.status !== 'pending') {
       throw new ConflictException(`该提案已处于 ${row.status} 状态，不可重复审批`)
     }
+    validateApproveEdits(edits)
 
+    const claimProposal = async (): Promise<typeof memoryProposals.$inferSelect> => {
+      const now = new Date()
+      const [claimed] = await this.db
+        .update(memoryProposals)
+        .set({ status: 'applied', error: null, updatedAt: now, resolvedAt: now })
+        .where(and(eq(memoryProposals.id, proposalId), eq(memoryProposals.status, 'pending')))
+        .returning()
+      if (!claimed) throw new ConflictException('提案状态已变更，请刷新重试')
+      return claimed
+    }
+
+    const revertClaim = async (err: unknown): Promise<void> => {
+      const msg = (err instanceof Error ? err.message : String(err)).slice(0, 500)
+      await this.db
+        .update(memoryProposals)
+        .set({ status: 'pending', resolvedAt: null, error: msg, updatedAt: new Date() })
+        .where(eq(memoryProposals.id, proposalId))
+        .catch(() => undefined)
+    }
+
+    let claimed: typeof memoryProposals.$inferSelect
     let nextPayload: MemoryProposalPayload = row.payload
     let appliedResult: MemoryProposalAppliedResult
 
     if (row.payload.targetType === 'workflow_skill') {
       const p = row.payload
-      const mode: 'append' | 'replace' = edits?.mode === 'replace' ? 'replace' : edits?.mode === 'append' ? 'append' : p.mode
-      const content = typeof edits?.content === 'string' ? edits.content.trim() : p.content
+      const mode: 'append' | 'replace' = edits?.mode ?? p.mode
+      const editedContent = readOptionalStringEdit(edits?.content, 'content')
+      const content = editedContent !== undefined ? editedContent : p.content
       if (!content) throw new BadRequestException('写入内容不能为空')
 
       const snap = this.workflows.getSkillSnapshot(p.workflowId)
@@ -297,10 +323,17 @@ export class MemoryService {
 
       const finalSkill = mergeWorkflowSkillContent(snap.skill, content, mode)
       assertWorkflowSkillBytes(finalSkill)
-      this.workflows.update(p.workflowId, {
-        skill: finalSkill,
-        ...(!edits?.forceOverwrite && p.baseSkillHash !== '' ? { expectSkillHash: p.baseSkillHash } : {}),
-      })
+
+      claimed = await claimProposal()
+      try {
+        this.workflows.update(p.workflowId, {
+          skill: finalSkill,
+          ...(!edits?.forceOverwrite && p.baseSkillHash !== '' ? { expectSkillHash: p.baseSkillHash } : {}),
+        })
+      } catch (err) {
+        await revertClaim(err)
+        throw err
+      }
       nextPayload = { ...p, mode, content }
       appliedResult = {
         workflowId: p.workflowId,
@@ -309,46 +342,73 @@ export class MemoryService {
     } else if (row.payload.targetType === 'skill_reference') {
       if (!this.prompts) throw new BadRequestException('提示词技能服务未就绪')
       const p = row.payload
-      const skill = await this.prompts.getSkill(p.skillId)
-      if (!skill) throw new NotFoundException(`目标技能已不存在：${p.skillId}`)
-      if (skill.trust !== 'user' || skill.hidden === true) {
-        throw new BadRequestException('目标为内置只读条目，不可写入参考文档')
-      }
-      const content = typeof edits?.content === 'string' ? edits.content.trim() : p.content
-      const referenceDescription = typeof edits?.referenceDescription === 'string'
-        ? edits.referenceDescription.trim().slice(0, 200)
-        : p.referenceDescription
+      const editedContent = readOptionalStringEdit(edits?.content, 'content')
+      const editedDesc = readOptionalStringEdit(edits?.referenceDescription, 'referenceDescription', 200)
+      const content = editedContent !== undefined ? editedContent : p.content
+      const referenceDescription = editedDesc !== undefined ? editedDesc : p.referenceDescription
       if (!content) throw new BadRequestException('参考文档内容不能为空')
 
-      const { nextRefs, normPath } = upsertSkillReferenceList(skill.references, {
+      const preSkill = await this.prompts.getSkill(p.skillId)
+      if (!preSkill) throw new NotFoundException(`目标技能已不存在：${p.skillId}`)
+      if (preSkill.trust !== 'user' || preSkill.hidden === true) {
+        throw new BadRequestException('目标为内置只读条目，不可写入参考文档')
+      }
+      // Validate path/content/limits before claiming
+      upsertSkillReferenceList(preSkill.references, {
         referencePath: p.referencePath,
         description: referenceDescription,
         content,
       })
-      await this.prompts.updateSkill(skill.id, { references: nextRefs })
-      nextPayload = { ...p, referencePath: normPath, referenceDescription, content }
-      appliedResult = {
-        skillId: skill.id,
-        referencePath: normPath,
-        message: skill.kind === 'mode'
-          ? `已写入创作模式「${skill.name}」参考文档 ${normPath}（新建对话后生效）`
-          : `已写入通用技能「${skill.name}」参考文档 ${normPath}`,
+
+      claimed = await claimProposal()
+      try {
+        const result = await this.serialize(`skill:${p.skillId}`, async () => {
+          const freshSkill = await this.prompts!.getSkill(p.skillId)
+          if (!freshSkill) throw new NotFoundException(`目标技能已不存在：${p.skillId}`)
+          if (freshSkill.trust !== 'user' || freshSkill.hidden === true) {
+            throw new BadRequestException('目标为内置只读条目，不可写入参考文档')
+          }
+          const { nextRefs, normPath } = upsertSkillReferenceList(freshSkill.references, {
+            referencePath: p.referencePath,
+            description: referenceDescription,
+            content,
+          })
+          await this.prompts!.updateSkill(freshSkill.id, { references: nextRefs })
+          return { skill: freshSkill, normPath }
+        })
+        nextPayload = { ...p, referencePath: result.normPath, referenceDescription, content }
+        appliedResult = {
+          skillId: result.skill.id,
+          referencePath: result.normPath,
+          message: result.skill.kind === 'mode'
+            ? `已写入创作模式「${result.skill.name}」参考文档 ${result.normPath}（新建对话后生效）`
+            : `已写入通用技能「${result.skill.name}」参考文档 ${result.normPath}`,
+        }
+      } catch (err) {
+        await revertClaim(err)
+        throw err
       }
     } else {
       if (!this.materials) throw new BadRequestException('素材库服务未就绪')
       const p = row.payload
-      const name = typeof edits?.name === 'string' ? edits.name.trim().slice(0, 80) : p.name
+      const editedName = readOptionalStringEdit(edits?.name, 'name', 80)
+      const name = editedName !== undefined ? editedName : p.name
       if (!name) throw new BadRequestException('素材名称不能为空')
       const roleRaw = edits?.role ?? p.role
       if (!isMaterialRole(roleRaw)) throw new BadRequestException(`无效的素材分类 role：${String(roleRaw)}`)
       const role = roleRaw as MaterialRole
-      const en = edits?.en !== undefined ? edits.en.trim().slice(0, 80) : (p.en ?? '')
+      const editedEn = readOptionalStringEdit(edits?.en, 'en', 80)
+      const en = editedEn !== undefined ? editedEn : (p.en ?? '')
       const taxonomy = edits?.taxonomy !== undefined ? cleanStringList(edits.taxonomy, 2, 32) : p.taxonomy
+      const finalTaxonomy = taxonomy.length > 0 ? taxonomy : (role === 'character' ? ['原创角色', 'OC'] : ['默认分类'])
       const tags = edits?.tags !== undefined ? cleanStringList(edits.tags, 16, 40) : p.tags
-      const prompt = edits?.prompt !== undefined ? edits.prompt.trim() : p.prompt
-      const negativePrompt = edits?.negativePrompt !== undefined ? edits.negativePrompt.trim() : p.negativePrompt
-      const description = edits?.description !== undefined ? edits.description.trim().slice(0, 1000) : p.description
-      const adult = edits?.adult !== undefined ? edits.adult === true : Boolean(p.adult)
+      const editedPrompt = readOptionalStringEdit(edits?.prompt, 'prompt', MATERIAL_PROMPT_MAX_LEN)
+      const prompt = editedPrompt !== undefined ? editedPrompt : p.prompt.slice(0, MATERIAL_PROMPT_MAX_LEN)
+      const editedNeg = readOptionalStringEdit(edits?.negativePrompt, 'negativePrompt', MATERIAL_PROMPT_MAX_LEN)
+      const negativePrompt = editedNeg !== undefined ? editedNeg : p.negativePrompt.slice(0, MATERIAL_PROMPT_MAX_LEN)
+      const editedDesc = readOptionalStringEdit(edits?.description, 'description', 1000)
+      const description = editedDesc !== undefined ? editedDesc : p.description
+      const adult = edits?.adult !== undefined ? edits.adult : Boolean(p.adult)
 
       const resolvedImg = await resolveProposalImageTarget(
         { db: this.db, workbench: this.workbench, assets: this.assets },
@@ -357,29 +417,41 @@ export class MemoryService {
       if ((p.assetId || p.promptId) && !resolvedImg.assetId) {
         throw new BadRequestException('无法将关联成图入库为资产，请稍后重试或从资产库手动保存')
       }
+      if (!resolvedImg.assetId && !prompt && !description) {
+        throw new BadRequestException('纯文本素材必须至少包含 prompt 或 description')
+      }
 
-      const created = await this.materials.createPersonalEntry({
-        name,
-        role,
-        ...(en ? { en } : {}),
-        taxonomy: taxonomy.length > 0 ? taxonomy : (role === 'character' ? ['原创角色', 'OC'] : ['默认分类']),
-        tags,
-        prompt,
-        negativePrompt,
-        description,
-        adult,
-        ...(resolvedImg.assetId
-          ? { fromAssetId: resolvedImg.assetId, fromAssetSlot: 'default', fromAssetLabel: '参考图' }
-          : {}),
-      })
+      claimed = await claimProposal()
+      let created: { entry: { id: string; ref: string } }
+      try {
+        created = await this.materials.createPersonalEntry({
+          name,
+          role,
+          ...(en ? { en } : {}),
+          taxonomy: finalTaxonomy,
+          tags,
+          prompt,
+          negativePrompt,
+          description,
+          adult,
+          ...(resolvedImg.assetId
+            ? { fromAssetId: resolvedImg.assetId, fromAssetSlot: 'default', fromAssetLabel: '参考图' }
+            : {}),
+        })
+      } catch (err) {
+        await revertClaim(err)
+        throw err
+      }
+      const { en: _prevEn, ...restP } = p
+      void _prevEn
       nextPayload = {
-        ...p,
+        ...restP,
         ...(resolvedImg.assetId ? { assetId: resolvedImg.assetId } : {}),
         ...(resolvedImg.imagePath ? { imagePath: resolvedImg.imagePath } : {}),
         name,
         role,
         ...(en ? { en } : {}),
-        taxonomy: taxonomy.length > 0 ? taxonomy : p.taxonomy,
+        taxonomy: finalTaxonomy,
         tags,
         prompt,
         negativePrompt,
@@ -393,21 +465,17 @@ export class MemoryService {
       }
     }
 
-    const now = new Date()
-    const [updated] = await this.db
+    const [finalRow] = await this.db
       .update(memoryProposals)
       .set({
-        status: 'applied',
         payload: nextPayload,
         appliedResult,
         error: null,
-        updatedAt: now,
-        resolvedAt: now,
+        updatedAt: new Date(),
       })
-      .where(and(eq(memoryProposals.id, proposalId), eq(memoryProposals.status, 'pending')))
+      .where(eq(memoryProposals.id, proposalId))
       .returning()
-    if (!updated) throw new ConflictException('提案状态已变更，请刷新重试')
-    return this.publish(updated)
+    return this.publish(finalRow ?? claimed)
   }
 
   async rejectProposal(proposalId: string): Promise<MemoryProposalDto> {
@@ -422,7 +490,11 @@ export class MemoryService {
         .set({ status: 'rejected', error: null, updatedAt: now, resolvedAt: now })
         .where(and(eq(memoryProposals.id, proposalId), eq(memoryProposals.status, 'pending')))
         .returning()
-      return this.publish(updated ?? row)
+      if (!updated) {
+        const [fresh] = await this.db.select().from(memoryProposals).where(eq(memoryProposals.id, proposalId))
+        return toMemoryProposalDto(fresh ?? row)
+      }
+      return this.publish(updated)
     })
   }
 }

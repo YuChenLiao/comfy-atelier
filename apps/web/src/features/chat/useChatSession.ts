@@ -61,6 +61,7 @@ export function useChatSession(opts?: {
   const skipNextLoadIdRef = useRef<string | null>(null)
   const isLoadingRef = useRef(false)
   const ownTurnIdsRef = useRef<Set<string>>(new Set())
+  const appliedProposalIdsRef = useRef<Set<string>>(new Set())
 
   const streams = useConversationStreams(activeId)
   const isBusy = streams.isStreaming || isLoadingConversation
@@ -132,7 +133,9 @@ export function useChatSession(opts?: {
         setModel(detail.conversation.model)
         setRunsByPromptId(new Map(detail.runs.map(r => [r.promptId, r])))
         setPipelines(detail.pipelines ?? [])
-        setMemoryProposals(detail.memoryProposals ?? [])
+        const loadedProposals = detail.memoryProposals ?? []
+        appliedProposalIdsRef.current = new Set(loadedProposals.filter(p => p.status === 'applied').map(p => p.id))
+        setMemoryProposals(loadedProposals)
         if (detail.activeTurn && !ownTurnIdsRef.current.has(detail.activeTurn.turnId)) {
           streams.beginRemoteStream(activeId)
         } else if (!detail.activeTurn) {
@@ -154,7 +157,9 @@ export function useChatSession(opts?: {
       setMessages(detail.messages)
       setRunsByPromptId(new Map(detail.runs.map(r => [r.promptId, r])))
       setPipelines(detail.pipelines ?? [])
-      setMemoryProposals(detail.memoryProposals ?? [])
+      const loadedProposals = detail.memoryProposals ?? []
+      appliedProposalIdsRef.current = new Set(loadedProposals.filter(p => p.status === 'applied').map(p => p.id))
+      setMemoryProposals(loadedProposals)
       if (detail.activeTurn && !ownTurnIdsRef.current.has(detail.activeTurn.turnId)) {
         streams.beginRemoteStream(conversationId)
       } else if (!detail.activeTurn) {
@@ -198,6 +203,10 @@ export function useChatSession(opts?: {
     onMemoryProposalUpdated: proposal => {
       if (activeIdRef.current !== proposal.conversationId) return
       setMemoryProposals(prev => upsertMemoryProposal(prev, proposal))
+      if (proposal.status === 'applied' && !appliedProposalIdsRef.current.has(proposal.id)) {
+        appliedProposalIdsRef.current.add(proposal.id)
+        onMemoryAppliedRef.current?.(proposal)
+      }
     },
     onConversationUpdated: (convId, title) => {
       if (title) setConversations(prev => prev.map(c => (c.id === convId ? { ...c, title } : c)))
@@ -416,6 +425,7 @@ export function useChatSession(opts?: {
     input: ApproveMemoryProposalInput,
   ): Promise<void> => {
     const updated = await api.approveMemoryProposal(proposalId, input)
+    appliedProposalIdsRef.current.add(updated.id)
     if (activeIdRef.current === updated.conversationId) {
       setMemoryProposals(prev => upsertMemoryProposal(prev, updated))
     }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, Loader2, MessageSquarePlus, Paintbrush, RefreshCw, Star, UserPlus, X } from 'lucide-react'
 import type { AssetItemDto, RunArtifact, RunStatusDto } from '@atelier/shared'
 import { api } from '../../api/client.js'
@@ -28,7 +28,7 @@ interface ArtifactLightboxProps {
   onAssetRerun?: (asset: AssetItemDto) => void
   onAddAssetToChat?: (asset: AssetItemDto) => void
   onSaveAssetAsMaterial?: (asset: AssetItemDto) => void
-  onSaveRunArtifactAsMaterial?: (promptId: string, artifact: RunArtifact) => Promise<void> | void
+  onSaveRunArtifactAsMaterial?: (promptId: string, artifact: RunArtifact) => Promise<{ ok: boolean; error?: string } | void> | void
 }
 
 export function ArtifactLightbox({
@@ -51,6 +51,8 @@ export function ArtifactLightbox({
 }: ArtifactLightboxProps) {
   const [editMode, setEditMode] = useState(false)
   const [savingMaterial, setSavingMaterial] = useState(false)
+  const [materialError, setMaterialError] = useState('')
+  const saveReqIdRef = useRef(0)
 
   const filePath = asset?.filePath ?? artifact?.path ?? ''
   const kind = asset?.kind ?? (artifact ? inferMediaKind(artifact) : 'image')
@@ -60,7 +62,14 @@ export function ArtifactLightbox({
 
   useEffect(() => {
     setEditMode(false)
+    setSavingMaterial(false)
+    setMaterialError('')
+    saveReqIdRef.current += 1
   }, [filePath])
+
+  useEffect(() => () => {
+    saveReqIdRef.current += 1
+  }, [])
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent): void => {
@@ -263,6 +272,11 @@ export function ArtifactLightbox({
                 局部重绘 / 标注重绘区
               </button>
             )}
+            {materialError && (
+              <div role="alert" className="w-full rounded-lg border border-rose-500/35 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-700 dark:text-rose-200">
+                {materialError}
+              </div>
+            )}
             {((asset && onSaveAssetAsMaterial) || (artifact && run && onSaveRunArtifactAsMaterial)) && (
               <button
                 type="button"
@@ -273,10 +287,21 @@ export function ArtifactLightbox({
                     return
                   }
                   if (artifact && run && onSaveRunArtifactAsMaterial) {
+                    const reqId = ++saveReqIdRef.current
+                    setMaterialError('')
                     setSavingMaterial(true)
-                    void Promise.resolve(onSaveRunArtifactAsMaterial(run.promptId, artifact)).finally(() => {
-                      setSavingMaterial(false)
-                    })
+                    void Promise.resolve(onSaveRunArtifactAsMaterial(run.promptId, artifact))
+                      .then(res => {
+                        if (reqId !== saveReqIdRef.current) return
+                        if (res && !res.ok && res.error) setMaterialError(res.error)
+                      })
+                      .catch(err => {
+                        if (reqId !== saveReqIdRef.current) return
+                        setMaterialError(err instanceof Error ? err.message : String(err))
+                      })
+                      .finally(() => {
+                        if (reqId === saveReqIdRef.current) setSavingMaterial(false)
+                      })
                   }
                 }}
                 className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3 py-2 text-xs font-medium text-emerald-700 transition hover:bg-emerald-500/20 disabled:opacity-50 dark:text-emerald-300"

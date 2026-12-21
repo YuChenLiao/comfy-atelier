@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Maximize2,
   Minimize2,
@@ -83,9 +83,21 @@ export function WorkflowsPanel({
     }
   }, [])
 
+  const openCardRef = useRef(openCard)
+  openCardRef.current = openCard
+
   useEffect(() => {
+    let cancelled = false
     setAudit(null)
+    setDetails({})
     void load(false)
+    const activeCard = openCardRef.current
+    if (activeCard) {
+      void api.getWorkflowDetail(activeCard).then(surface => {
+        if (!cancelled) setDetails(prev => ({ ...prev, [activeCard]: surface }))
+      }).catch(() => {})
+    }
+    return () => { cancelled = true }
   }, [load, refreshVersion, runninghubMode])
 
   useEffect(() => {
