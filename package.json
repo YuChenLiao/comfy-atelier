@@ -7,14 +7,16 @@
     "node": ">=22"
   },
   "scripts": {
-    "dev": "concurrently -n server,web -c cyan,magenta \"pnpm --filter @atelier/server dev\" \"pnpm --filter @atelier/web dev\"",
-    "dev:server": "pnpm --filter @atelier/server dev",
-    "dev:web": "pnpm --filter @atelier/web dev",
+    "prepare": "pnpm build:shared",
+    "build:shared": "pnpm --filter @atelier/shared build",
+    "dev": "pnpm build:shared && concurrently -n server,web -c cyan,magenta \"pnpm --filter @atelier/server dev\" \"pnpm --filter @atelier/web dev\"",
+    "dev:server": "pnpm build:shared && pnpm --filter @atelier/server dev",
+    "dev:web": "pnpm build:shared && pnpm --filter @atelier/web dev",
     "build": "pnpm --filter @atelier/shared build && pnpm --filter @atelier/server build && pnpm --filter @atelier/web build",
     "lint": "eslint packages/shared/src apps/server/src apps/web/src",
-    "typecheck": "pnpm -r typecheck",
-    "test": "pnpm -r test",
-    "check": "pnpm lint && pnpm typecheck && pnpm test && pnpm build",
+    "typecheck": "pnpm build:shared && pnpm -r typecheck",
+    "test": "pnpm build:shared && pnpm -r test",
+    "check": "pnpm build:shared && pnpm lint && pnpm -r typecheck && pnpm -r test && pnpm build",
     "hooks:install": "node scripts/setup-git-hooks.mjs",
     "db:up": "docker compose up -d postgres",
     "db:down": "docker compose down"

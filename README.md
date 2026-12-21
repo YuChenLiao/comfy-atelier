@@ -32,7 +32,9 @@ pnpm db:up
 
 ## 常用命令
 
-- `pnpm dev`：同时启动 `server`（热重载）与 `web`（Vite HMR）
+- `pnpm dev`：先构建 `@atelier/shared`，再同时启动 `server`（热重载）与 `web`（Vite HMR）
 - `pnpm build`：依次构建 `shared`、`server` 与 `web`
-- `pnpm typecheck`：全仓 TypeScript 严格类型校验
-- `pnpm test`：运行服务端安全回归测试与前端配置测试
+- `pnpm typecheck`：先构建 `@atelier/shared`，再执行全仓 TypeScript 严格类型校验
+- `pnpm test`：先构建 `@atelier/shared`，再运行服务端与前端全量回归测试
+- `pnpm check`：执行完整验收门禁（构建 `shared` → `lint` → `typecheck` → `test` → `build`）
+- `pnpm hooks:install`：启用本地 `.githooks`（`pre-commit` 自动执行 `lint` + `typecheck`）
