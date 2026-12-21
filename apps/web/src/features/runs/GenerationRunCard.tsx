@@ -2,9 +2,11 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { AlertCircle, CheckCircle2, ChevronDown, ChevronUp, Loader2, Maximize2, MessageSquarePlus, RefreshCw, Square, Star } from 'lucide-react'
 import type { GenerationRunDto, RunArtifact, RunStatusDto } from '@atelier/shared'
 import { api, ApiError } from '../../api/client.js'
+import { inferMediaKind } from './batch-grid.js'
 import { extractRunSummary } from './run-params.js'
 import { RunParamsPanel } from './RunParamsPanel.js'
 import { nextPollDelayMs, RUN_POLL_STOP_STATES, shouldAutoPollInitial } from './run-poll-policy.js'
+import { mergeStatusMonotonic, toRunStatus } from './useBatchRunStatuses.js'
 
 interface GenerationRunCardProps {
   promptId: string
@@ -29,18 +31,9 @@ export function GenerationRunCard({
   onStarToggle,
   onAddToChat,
 }: GenerationRunCardProps) {
-  const [status, setStatus] = useState<RunStatusDto>({
-    promptId,
-    state: initialRun?.state ?? 'queued',
-    ...(initialRun?.queuePosition !== undefined ? { queuePosition: initialRun.queuePosition } : {}),
-    ...(initialRun?.progress !== undefined ? { progress: initialRun.progress } : {}),
-    ...(initialRun?.previewSeq !== undefined ? { previewSeq: initialRun.previewSeq } : {}),
-    artifacts: initialRun?.artifacts,
-    error: initialRun?.error ?? undefined,
-    starred: initialRun?.starred ?? false,
-    workflowId: initialRun?.workflowId,
-    vars: initialRun?.vars,
-  })
+  const [status, setStatus] = useState<RunStatusDto>(() => (
+    initialRun ? toRunStatus(initialRun) : { promptId, state: 'queued', starred: false }
+  ))
   const [pollError, setPollError] = useState<string | null>(null)
   const [isNotFound, setIsNotFound] = useState(false)
   const [isRechecking, setIsRechecking] = useState(false)
@@ -54,16 +47,8 @@ export function GenerationRunCard({
     if (!liveStatus) return
     setPollError(null)
     setIsNotFound(false)
-    setStatus(prev => ({
-      ...prev,
-      ...liveStatus,
-      previewSeq: liveStatus.previewSeq,
-      starred: liveStatus.starred ?? prev.starred,
-      workflowId: liveStatus.workflowId ?? prev.workflowId,
-      vars: liveStatus.vars ?? prev.vars,
-      artifacts: liveStatus.artifacts && liveStatus.artifacts.length > 0 ? liveStatus.artifacts : prev.artifacts,
-    }))
-  }, [liveStatus])
+    setStatus(prev => mergeStatusMonotonic(prev, liveStatus, initialRun?.starred ?? prev.starred))
+  }, [liveStatus, initialRun?.starred])
 
   useEffect(() => {
     if (sseConnected) {
@@ -97,7 +82,7 @@ export function GenerationRunCard({
         consecutiveErrors = 0
         setPollError(null)
         setIsNotFound(false)
-        setStatus(prev => ({ ...prev, ...next }))
+        setStatus(prev => mergeStatusMonotonic(prev, next, initialRun?.starred ?? prev.starred))
         if (!RUN_POLL_STOP_STATES.has(next.state)) {
           const delay = nextPollDelayMs(0)
           if (delay !== null) timer = setTimeout(() => void poll(), delay)
@@ -142,7 +127,7 @@ export function GenerationRunCard({
       if (RUN_POLL_STOP_STATES.has(next.state)) {
         stopPollingRef.current?.()
       }
-      setStatus(prev => ({ ...prev, ...next }))
+      setStatus(prev => mergeStatusMonotonic(prev, next, initialRun?.starred ?? prev.starred))
     } catch (err) {
       setPollError(err instanceof Error ? err.message : '取消任务失败')
     } finally {
@@ -157,7 +142,7 @@ export function GenerationRunCard({
     try {
       const next = await api.recheckRun(promptId)
       setIsNotFound(false)
-      setStatus(prev => ({ ...prev, ...next }))
+      setStatus(prev => mergeStatusMonotonic(prev, next, initialRun?.starred ?? prev.starred))
       if (!RUN_POLL_STOP_STATES.has(next.state)) {
         setPollEpoch(v => v + 1)
       }
@@ -250,17 +235,33 @@ export function GenerationRunCard({
       <div className="p-3">
         {artifacts.length > 0 ? (
           <div className={`grid gap-2 ${artifacts.length === 1 ? 'grid-cols-1 max-w-md' : 'grid-cols-2'}`}>
-            {artifacts.map(art => (
+            {artifacts.map(art => {
+              const kind = inferMediaKind(art)
+              return (
               <div
                 key={art.path}
                 className="group relative overflow-hidden rounded-lg border border-white/[0.07] bg-black/40"
               >
-                <img
-                  src={api.mediaUrl(art.path)}
-                  alt={art.path}
-                  onClick={() => onOpenLightbox(art, status)}
-                  className="max-h-[420px] w-full cursor-zoom-in object-contain transition duration-200 group-hover:scale-[1.01]"
-                />
+                {kind === 'video' ? (
+                  <video
+                    src={api.mediaUrl(art.path)}
+                    controls
+                    muted
+                    playsInline
+                    className="max-h-[420px] w-full bg-black object-contain"
+                  />
+                ) : kind === 'audio' ? (
+                  <div className="flex flex-col items-center justify-center gap-2 p-6">
+                    <audio src={api.mediaUrl(art.path)} controls className="w-full" />
+                  </div>
+                ) : (
+                  <img
+                    src={api.mediaUrl(art.path)}
+                    alt={art.path}
+                    onClick={() => onOpenLightbox(art, status)}
+                    className="max-h-[420px] w-full cursor-zoom-in object-contain transition duration-200 group-hover:scale-[1.01]"
+                  />
+                )}
                 <div className="absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-black/80 via-black/40 to-transparent px-2.5 pb-2 pt-6 opacity-0 transition group-hover:opacity-100">
                   <span className="text-[10px] text-zinc-300">
                     {art.width && art.height ? `${art.width}×${art.height}` : ''}
@@ -323,7 +324,8 @@ export function GenerationRunCard({
                   </div>
                 </div>
               </div>
-            ))}
+              )
+            })}
           </div>
         ) : isNotFound ? (
           <div className="rounded-lg border border-rose-500/25 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-200">

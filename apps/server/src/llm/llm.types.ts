@@ -1,4 +1,12 @@
-import type { LlmProviderId, MessageDto, ModelInfo, RegionEditPart } from '@atelier/shared'
+import type {
+  AssetRefPart,
+  ImageRefPart,
+  LlmProviderId,
+  MaterialRefPart,
+  MessageDto,
+  ModelInfo,
+  RegionEditPart,
+} from '@atelier/shared'
 
 export interface LlmToolDef {
   name: string
@@ -59,6 +67,32 @@ export function formatNoticeText(text: string, opts?: { remainingRetries?: numbe
     return `[后台任务通知]\n${text}`
   }
   return `[后台任务通知]\n${text}\n[提示：以上为后台任务自动通知，仅汇报结果与下一步建议，严禁自行提交新任务]`
+}
+
+export function formatImageRefPrompt(part: ImageRefPart): string {
+  return `[用户参考图本地路径: ${part.path}${part.name ? ` (${part.name})` : ''}]`
+}
+
+export function formatAssetRefPrompt(part: AssetRefPart): string {
+  const dims = part.width && part.height ? ` | 尺寸=${part.width}x${part.height}` : ''
+  const wf = part.workflowId ? ` | 工作流=${part.workflowId}` : ''
+  const seed = part.seed ? ` | seed=${part.seed}` : ''
+  const summary = part.promptSummary ? ` | 摘要="${part.promptSummary}"` : ''
+  return (
+    `[引用资产 assetId=${part.assetId} | 文件=${part.name} | 路径=${part.path}${wf}${dims}${seed}${summary}]`
+    + `（如需完整正/负提示词与全部参数，请调用 atelier_inspect_asset(assetId="${part.assetId}")）`
+  )
+}
+
+export function formatMaterialRefPrompt(part: MaterialRefPart): string {
+  const role = part.role ? ` | 角色=${part.role}` : ''
+  const slot = part.slot ? ` | 槽位=${part.slot}` : ''
+  const kind = part.kind === 'collection' ? ' | 类型=组合卡' : ''
+  const summary = part.promptSummary ? ` | 摘要="${part.promptSummary}"` : ''
+  return (
+    `[引用素材 ref=${part.ref} | 名称="${part.name}"${kind}${role}${slot}${summary}]`
+    + `（如需完整提示词、设计要点、组合卡成员或将参考图落盘给图槽，请调用 atelier_inspect_material(ref="${part.ref}", kind="${part.kind}"${part.slot ? `, slot="${part.slot}"` : ''})）`
+  )
 }
 
 export function formatRegionEditPrompt(part: RegionEditPart): string {

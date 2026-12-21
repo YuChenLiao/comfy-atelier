@@ -27,6 +27,7 @@ import { SettingsService } from '../settings/settings.service.js'
 import { ConversationTurnLock } from '../agent/conversation-turn-lock.service.js'
 import { FollowupQueueService } from '../agent/followup-queue.service.js'
 import { AssetsService } from '../assets/assets.service.js'
+import { toGenerationRunDto } from '../workbench/run-persistence.js'
 import { WorkbenchService } from '../workbench/workbench.service.js'
 
 function toConversationDto(row: typeof conversations.$inferSelect): ConversationDto {
@@ -38,24 +39,6 @@ function toConversationDto(row: typeof conversations.$inferSelect): Conversation
     contextEpoch: row.contextEpoch,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
-  }
-}
-
-function toRunDto(row: typeof generationRuns.$inferSelect): GenerationRunDto {
-  return {
-    promptId: row.promptId,
-    conversationId: row.conversationId,
-    messageId: row.messageId,
-    toolCallId: row.toolCallId,
-    workflowId: row.workflowId,
-    workflowHash: row.workflowHash,
-    state: row.state,
-    vars: row.vars,
-    artifacts: row.artifacts,
-    starred: row.starred,
-    error: row.error ?? null,
-    submittedAt: row.submittedAt.toISOString(),
-    finishedAt: row.finishedAt ? row.finishedAt.toISOString() : null,
   }
 }
 
@@ -120,7 +103,7 @@ export class ConversationsController {
 
     const runsOps = this.workbench.runtime?.driver?.runs
     const runs: GenerationRunDto[] = runRows.map(row => {
-      const dto = toRunDto(row)
+      const dto = toGenerationRunDto(row)
       if (row.state === 'queued' || row.state === 'running') {
         const mem = runsOps?.get(row.promptId)
         const preview = runsOps?.preview?.(row.promptId)
@@ -195,6 +178,6 @@ export class ConversationsController {
       .where(eq(generationRuns.promptId, promptId))
       .returning()
     await this.assets?.syncFavoriteFromRun(promptId, nextStarred)
-    return toRunDto(row!)
+    return toGenerationRunDto(row!)
   }
 }

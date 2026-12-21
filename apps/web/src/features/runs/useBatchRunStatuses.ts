@@ -11,7 +11,7 @@ export function canApplyClientRunState(current: RunState, next: RunState): boole
   if (current === 'done') return false
   if (current === 'failed' || current === 'cancelled') return next === 'done'
   if (current === 'running' && next === 'queued') return false
-  if ((current === 'running' || current === 'queued') && next === 'unknown') return false
+  // current is 'queued', 'running' (non-queued next, incl. timeout/restart -> unknown), or 'unknown'
   return true
 }
 
@@ -45,7 +45,7 @@ export function mergeStatusMonotonic(
   }
 }
 
-function toRunStatus(run: GenerationRunDto): RunStatusDto {
+export function toRunStatus(run: GenerationRunDto): RunStatusDto {
   return {
     promptId: run.promptId,
     state: run.state,

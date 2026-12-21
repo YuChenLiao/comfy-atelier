@@ -19,7 +19,7 @@ import {
   extractNumericVar,
   normalizeGeminiBaseUrl,
   parseVlmJson,
-  readFileHeadBytes,
+  resolveAuthorizedRunArtifactImage,
 } from './vlm-critique-helpers.js'
 
 export interface CritiqueImageInput {
@@ -94,59 +94,34 @@ export class VlmCritiqueService {
 
     if (input.promptId?.trim()) {
       const pid = input.promptId.trim()
-      const idx = Math.max(0, Math.floor(input.artifactIndex ?? 0))
-      let allAssetsForPrompt: Awaited<ReturnType<AssetsService['listAllByPromptId']>> = []
-      if (this.assets) {
-        allAssetsForPrompt = typeof this.assets.listAllByPromptId === 'function'
-          ? await this.assets.listAllByPromptId(pid)
-          : await this.assets.listByPromptId(pid)
-        const picked = allAssetsForPrompt[idx] ?? allAssetsForPrompt[0]
-        if (picked) {
-          if (picked.trashedAt) throw new BadRequestException('引用的资产已移入回收站，拒绝审图')
-          if (picked.kind !== 'image') throw new BadRequestException('仅支持对图像资产进行视觉审图')
-          if (!this.workbench.isAuthorizedPath(picked.filePath)) {
-            throw new ForbiddenException('拒绝读取未授权路径内的图像')
-          }
-          return {
-            filePath: picked.filePath,
-            assetId: picked.id,
-            promptId: pid,
-            ...(picked.workflowId ? { workflowId: picked.workflowId } : {}),
-            expectedPrompt: input.expectedPrompt?.trim() || picked.positivePrompt || undefined,
-            expectedWidth: extractNumericVar(picked.vars ?? {}, ['width', 'w']),
-            expectedHeight: extractNumericVar(picked.vars ?? {}, ['height', 'h']),
-          }
-        }
+      const resolved = await resolveAuthorizedRunArtifactImage(
+        { workbench: this.workbench, assets: this.assets },
+        {
+          promptId: pid,
+          artifactIndex: input.artifactIndex ?? 0,
+          fallbackToFirstOnOob: true,
+          preferAssetsLookup: true,
+          requireFileExists: true,
+        },
+      )
+      if (!resolved.ok) {
+        if (resolved.status === 403) throw new ForbiddenException(resolved.message)
+        throw new BadRequestException(resolved.message)
       }
-      const runStatus = await this.workbench.getRunStatus(pid)
-      const artifact = runStatus?.artifacts?.[idx] ?? runStatus?.artifacts?.[0]
-      if (!artifact?.path) {
-        throw new BadRequestException(`任务 ${pid} 尚未产出可审图的图像产物`)
-      }
-      const matchedAsset = allAssetsForPrompt.find(a => a.filePath === artifact.path)
-      if (matchedAsset?.trashedAt) {
-        throw new BadRequestException('引用的资产已移入回收站，拒绝审图')
-      }
-      if (matchedAsset && matchedAsset.kind !== 'image') {
-        throw new BadRequestException('仅支持对图像资产进行视觉审图')
-      }
-      if (!this.workbench.isAuthorizedPath(artifact.path) || !fs.existsSync(artifact.path)) {
-        throw new ForbiddenException('拒绝读取未授权或不存在的任务产物路径')
-      }
-      const head = readFileHeadBytes(artifact.path, 64)
-      if (!head || !detectImageType(head)) {
-        throw new BadRequestException('该任务产物不是受支持的图像文件')
-      }
-      const vars = (runStatus?.vars ?? {}) as Record<string, unknown>
-      const promptFromVars = typeof vars.prompt === 'string'
-        ? vars.prompt
-        : typeof vars.positive === 'string'
-          ? vars.positive
-          : undefined
+      const vars = (resolved.vars ?? {}) as Record<string, unknown>
+      const promptFromVars = resolved.positivePrompt
+        || (typeof vars.prompt === 'string'
+          ? vars.prompt
+          : typeof vars.positive === 'string'
+            ? vars.positive
+            : typeof vars.positive_prompt === 'string'
+              ? vars.positive_prompt
+              : undefined)
       return {
-        filePath: artifact.path,
+        filePath: resolved.filePath,
+        ...(resolved.assetId ? { assetId: resolved.assetId } : {}),
         promptId: pid,
-        ...(runStatus?.workflowId ? { workflowId: runStatus.workflowId } : {}),
+        ...(resolved.workflowId ? { workflowId: resolved.workflowId } : {}),
         expectedPrompt: input.expectedPrompt?.trim() || promptFromVars,
         expectedWidth: extractNumericVar(vars, ['width', 'w']),
         expectedHeight: extractNumericVar(vars, ['height', 'h']),

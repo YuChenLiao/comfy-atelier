@@ -1,4 +1,4 @@
-import type { ReactiveFollowupMode, WorkbenchStatusDto } from './models.js'
+import type { ReactiveFollowupMode, WorkbenchCapabilitiesDto } from './models.js'
 
 export type CloudProviderId = 'comfy-cloud' | 'runninghub' | 'custom-comfy'
 
@@ -35,7 +35,7 @@ export interface CloudProfileDto {
 export interface CloudProfilesStateDto {
   activeProfileId: string | null
   mode: 'local' | 'cloud' | 'remote'
-  capabilities: WorkbenchStatusDto['capabilities']
+  capabilities: WorkbenchCapabilitiesDto
   activeCloud: ActiveCloudSummaryDto | null
   profiles: CloudProfileDto[]
 }

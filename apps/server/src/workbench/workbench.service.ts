@@ -50,9 +50,10 @@ import { DRIZZLE } from '../database/database.module.js'
 import type { AtelierDb } from '../database/database.module.js'
 import { generationRuns } from '../database/schema.js'
 import { SettingsService } from '../settings/settings.service.js'
+import { isWithinRoot, readJsonObjectSafe } from './fs-utils.js'
 import { createLiveWorkbenchDriver } from './live-driver.js'
 import type { LiveWorkbenchDriverController } from './live-driver.js'
-import { canApplyRunState } from './run-state.js'
+import { canApplyRunState, normalizeRunArtifacts } from './run-state.js'
 import { readRunToggles } from './run-toggles.js'
 
 export interface RegisteredUpload {
@@ -61,23 +62,6 @@ export interface RegisteredUpload {
   name: string
   mime: string
   size: number
-}
-
-function isWithinRoot(root: string, target: string): boolean {
-  const relative = path.relative(root, target)
-  return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
-}
-
-function readConfigJson(filePath: string): Record<string, unknown> {
-  try {
-    if (!fs.existsSync(filePath)) return {}
-    const parsed: unknown = JSON.parse(fs.readFileSync(filePath, 'utf8'))
-    return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : {}
-  } catch {
-    return {}
-  }
 }
 
 function toCloudProviderId(raw: string | undefined): CloudProviderId | undefined {
@@ -120,7 +104,7 @@ export class WorkbenchService implements OnModuleDestroy {
     }
 
     const configPath = path.join(this.resolvedPluginDir, 'config.json')
-    this.baseSettings = resolveSettings(readConfigJson(configPath), process.env)
+    this.baseSettings = resolveSettings(readJsonObjectSafe(configPath), process.env)
 
     let bootedFallback = false
     let booted: StandaloneRuntime
@@ -453,12 +437,7 @@ export class WorkbenchService implements OnModuleDestroy {
       memState && (!row || canApplyRunState(row.state, memState))
         ? memState
         : (row?.state ?? 'unknown')
-    const memArtifacts: RunArtifact[] = (mem?.artifacts ?? []).map(a => ({
-      path: a.path,
-      ...(a.bytes !== undefined ? { bytes: a.bytes } : {}),
-      ...(a.width !== undefined ? { width: a.width } : {}),
-      ...(a.height !== undefined ? { height: a.height } : {}),
-    }))
+    const memArtifacts: RunArtifact[] = normalizeRunArtifacts(mem?.artifacts)
     const artifacts: RunArtifact[] = memArtifacts.length > 0 ? memArtifacts : (row?.artifacts ?? [])
 
     return {

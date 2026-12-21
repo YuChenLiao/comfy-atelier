@@ -1,8 +1,7 @@
-import { eq } from 'drizzle-orm'
 import type { ToolSpec } from 'agent-comfyui-workbench-core'
-import type { AtelierSseEvent, GenerationRunDto, MessagePart, RunState } from '@atelier/shared'
+import type { AtelierSseEvent, MessagePart } from '@atelier/shared'
 import type { AtelierDb } from '../database/database.module.js'
-import { generationRuns } from '../database/schema.js'
+import { upsertAndRegisterRun } from '../workbench/run-persistence.js'
 import { extractSubmittedRuns } from '../workbench/run-state.js'
 import type { RunSyncService } from '../workbench/run-sync.service.js'
 import type { WorkbenchService } from '../workbench/workbench.service.js'
@@ -128,54 +127,24 @@ export async function executeToolBatchStep(deps: StepToolExecutionDeps): Promise
 
     if (submittedRuns.length > 0) {
       for (const item of submittedRuns) {
-        const pid = item.promptId
-        const memState = workbench.runtime?.driver?.runs?.get(pid)?.state as RunState | undefined
-        const initialState: RunState = memState ?? (item.artifacts.length > 0 ? 'done' : 'queued')
-        const inserted = await db
-          .insert(generationRuns)
-          .values({
-            promptId: pid,
+        await upsertAndRegisterRun(
+          {
+            db,
+            workbench,
+            emit,
+            onRunRegistered: runSync ? (pid, cid) => runSync.onRunRegistered(pid, cid) : undefined,
+          },
+          {
+            promptId: item.promptId,
             conversationId,
             messageId: assistantId,
             toolCallId: call.callId,
             workflowId: item.workflowId,
             workflowHash: item.workflowHash,
-            state: initialState,
             vars: item.vars,
             artifacts: item.artifacts,
-            finishedAt: initialState === 'done' ? new Date() : null,
-          })
-          .onConflictDoNothing({ target: generationRuns.promptId })
-          .returning()
-
-        let runRow = inserted[0]
-        if (!runRow) {
-          const existing = await db
-            .select()
-            .from(generationRuns)
-            .where(eq(generationRuns.promptId, pid))
-          runRow = existing[0]
-        }
-
-        if (runRow) {
-          const runDto: GenerationRunDto = {
-            promptId: runRow.promptId,
-            conversationId: runRow.conversationId,
-            messageId: runRow.messageId,
-            toolCallId: runRow.toolCallId,
-            workflowId: runRow.workflowId,
-            workflowHash: runRow.workflowHash,
-            state: runRow.state,
-            vars: runRow.vars,
-            artifacts: runRow.artifacts,
-            starred: runRow.starred,
-            error: runRow.error ?? null,
-            submittedAt: runRow.submittedAt.toISOString(),
-            finishedAt: runRow.finishedAt ? runRow.finishedAt.toISOString() : null,
-          }
-          emit({ type: 'run_registered', run: runDto })
-          await runSync?.onRunRegistered(pid, conversationId)
-        }
+          },
+        )
       }
     }
 

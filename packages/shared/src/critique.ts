@@ -19,6 +19,8 @@ export interface ProgrammaticImageFlag {
   message: string
 }
 
+import type { LlmProviderId } from './models.js'
+
 export interface ProgrammaticImageMetrics {
   width: number
   height: number
@@ -72,7 +74,7 @@ export interface ImageCritiqueResult {
   programmatic: ProgrammaticCritiqueReport
   vlm?: VlmCritiqueReport
   shortCircuited: boolean
-  vlmProvider?: 'deepseek' | 'gemini'
+  vlmProvider?: LlmProviderId
   vlmModel?: string
   degradedReason?: string
   tookMs: number

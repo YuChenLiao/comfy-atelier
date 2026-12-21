@@ -1,15 +1,118 @@
 import fs from 'node:fs'
 import type {
+  AssetItemDto,
   ProgrammaticCritiqueReport,
+  RunStatusDto,
   VlmCritiqueDefect,
   VlmCritiqueReport,
   VlmCritiqueTweak,
 } from '@atelier/shared'
+import { normalizeCustomGeminiBaseUrl } from '../llm/llm-target.js'
+import { detectImageType } from '../workbench/image-upload.js'
 
-export function normalizeGeminiBaseUrl(raw?: string): string | undefined {
-  const trimmed = raw?.trim().replace(/\/+$/, '')
-  if (!trimmed || trimmed === 'https://generativelanguage.googleapis.com') return undefined
-  return trimmed.replace(/\/(v1beta|v1)$/i, '')
+export { normalizeCustomGeminiBaseUrl as normalizeGeminiBaseUrl }
+
+export interface AuthorizedRunArtifactResult {
+  ok: true
+  filePath: string
+  assetId?: string
+  workflowId?: string
+  positivePrompt?: string
+  vars?: Record<string, unknown>
+}
+
+export interface AuthorizedRunArtifactError {
+  ok: false
+  status: 400 | 403
+  message: string
+}
+
+/**
+ * Single source of truth for resolving an authorized image artifact from a
+ * `promptId` + `artifactIndex`, enforcing trash rejection, image kind check,
+ * root path authorization, and magic-byte verification.
+ */
+export async function resolveAuthorizedRunArtifactImage(
+  deps: {
+    workbench: {
+      getRunStatus: (promptId: string) => Promise<RunStatusDto | null>
+      isAuthorizedPath: (filePath: string) => boolean
+    }
+    assets?: {
+      listAllByPromptId?: (promptId: string) => Promise<AssetItemDto[]>
+      listByPromptId: (promptId: string) => Promise<AssetItemDto[]>
+    }
+  },
+  input: {
+    promptId: string
+    artifactIndex?: number
+    fallbackToFirstOnOob?: boolean
+    preferAssetsLookup?: boolean
+    requireFileExists?: boolean
+  },
+): Promise<AuthorizedRunArtifactResult | AuthorizedRunArtifactError> {
+  const pid = input.promptId.trim()
+  const idx = input.artifactIndex ?? 0
+  let allForPrompt: AssetItemDto[] = []
+  if (deps.assets) {
+    allForPrompt = typeof deps.assets.listAllByPromptId === 'function'
+      ? await deps.assets.listAllByPromptId(pid)
+      : await deps.assets.listByPromptId(pid)
+    if (input.preferAssetsLookup) {
+      const safeIdx = Math.max(0, Math.floor(idx))
+      const picked = allForPrompt[safeIdx] ?? (input.fallbackToFirstOnOob ? allForPrompt[0] : undefined)
+      if (picked) {
+        if (picked.trashedAt) return { ok: false, status: 400, message: '引用的资产已移入回收站，拒绝读取' }
+        if (picked.kind !== 'image') return { ok: false, status: 400, message: '仅支持图像类型的资产产物' }
+        if (!deps.workbench.isAuthorizedPath(picked.filePath)) {
+          return { ok: false, status: 403, message: '拒绝读取未授权路径内的图像' }
+        }
+        return {
+          ok: true,
+          filePath: picked.filePath,
+          assetId: picked.id,
+          ...(picked.workflowId ? { workflowId: picked.workflowId } : {}),
+          ...(picked.positivePrompt ? { positivePrompt: picked.positivePrompt } : {}),
+          ...(picked.vars ? { vars: picked.vars } : {}),
+        }
+      }
+    }
+  }
+
+  const runStatus = await deps.workbench.getRunStatus(pid)
+  const artifacts = runStatus?.artifacts ?? []
+  const artifact = input.fallbackToFirstOnOob
+    ? (artifacts[Math.max(0, Math.floor(idx))] ?? artifacts[0])
+    : (idx >= 0 && idx < artifacts.length ? artifacts[idx] : undefined)
+  if (!artifact?.path) {
+    return { ok: false, status: 400, message: `任务 ${pid} 的第 ${idx + 1} 张产物不存在或已越界。` }
+  }
+
+  const matched = allForPrompt.find(a => a.filePath === artifact.path)
+  if (matched?.trashedAt) {
+    return { ok: false, status: 400, message: '该产物已移入回收站，拒绝读取。' }
+  }
+  if (matched && matched.kind !== 'image') {
+    return { ok: false, status: 400, message: '仅支持图像类型的任务产物。' }
+  }
+  if (!deps.workbench.isAuthorizedPath(artifact.path) || (input.requireFileExists && !fs.existsSync(artifact.path))) {
+    return { ok: false, status: 403, message: '产物路径未通过授权校验或文件不存在。' }
+  }
+  if (!matched || input.requireFileExists) {
+    const head = readFileHeadBytes(artifact.path, 64)
+    if (!head || !detectImageType(head)) {
+      return { ok: false, status: 400, message: '该任务产物不是受支持的图像文件。' }
+    }
+  }
+
+  return {
+    ok: true,
+    filePath: artifact.path,
+    ...(matched ? { assetId: matched.id } : {}),
+    ...(runStatus?.workflowId ? { workflowId: runStatus.workflowId } : {}),
+    ...(matched?.positivePrompt ? { positivePrompt: matched.positivePrompt } : {}),
+    ...(runStatus?.vars ? { vars: runStatus.vars } : {}),
+  }
 }
 
 export function extractNumericVar(vars: Record<string, unknown>, keys: string[]): number | undefined {

@@ -23,7 +23,7 @@ import type {
   MaterialInspectResult,
   MaterialRefPart,
 } from '@atelier/shared'
-import { parseMaterialTarget, resolveInside, writeMaterializedUpload } from './material-helpers.js'
+import { MAX_GEMINI_INLINE_BYTES, parseMaterialTarget, resolveInside, writeMaterializedUpload } from './material-helpers.js'
 
 function buildHaystack(entry: MaterialEntry): string {
   return [
@@ -269,8 +269,6 @@ export async function executeInspectMaterial(
   return base
 }
 
-const MAX_GEMINI_INLINE_BYTES = 4 * 1024 * 1024
-
 export function resolvePersonalEntryInlineImage(
   personalDir: string,
   entries: ReadonlyArray<MaterialEntry>,
@@ -284,12 +282,9 @@ export function resolvePersonalEntryInlineImage(
   const media = (slot ? entry.media.find(m => m.slot === slot) : undefined) ?? entry.media[0]
   if (!media || media.crop) return undefined
   try {
-    const candidate = resolveInside(personalDir, media.full)
-    const baseReal = fs.realpathSync.native(personalDir)
-    const real = fs.realpathSync.native(candidate)
-    if (real !== baseReal && !real.startsWith(`${baseReal}${path.sep}`)) return undefined
+    const real = resolveInside(personalDir, media.full)
     const stat = fs.statSync(real)
-    if (stat.size <= 0 || stat.size > MAX_GEMINI_INLINE_BYTES) return undefined
+    if (!stat.isFile() || stat.size <= 0 || stat.size > MAX_GEMINI_INLINE_BYTES) return undefined
     const buf = fs.readFileSync(real)
     const mimeType = mediaTypeOf(buf)
     return mimeType ? { mimeType, data: buf.toString('base64') } : undefined

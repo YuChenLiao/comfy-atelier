@@ -3,7 +3,7 @@ import type { DiscoverModelsInput, DiscoverModelsResult, LlmProviderId, ModelInf
 import { SettingsService } from '../settings/settings.service.js'
 import { DeepSeekAdapter } from './deepseek.adapter.js'
 import { GeminiAdapter } from './gemini.adapter.js'
-import { normalizeBaseUrl } from './llm-target.js'
+import { assertCredentialUrlBinding, normalizeBaseUrl } from './llm-target.js'
 import type { LlmAdapter, LlmStreamChunk, LlmTurnInput } from './llm.types.js'
 
 @Injectable()
@@ -43,11 +43,16 @@ export class LlmRouterService {
     }
 
     const draftKey = input.apiKey?.trim() ?? ''
-    // A stored credential is bound to the endpoint it was saved for. When a
-    // caller supplies another URL, only a key explicitly supplied in this
-    // request may be sent there.
-    if (draftKey === '' && baseUrl !== canonicalSavedUrl) {
-      return { ok: false, models: [], error: '更换 Base URL 时必须重新输入 API Key。' }
+    try {
+      assertCredentialUrlBinding({
+        hasSavedKey: savedKey !== '' || draftKey === '',
+        savedUrl: canonicalSavedUrl,
+        nextUrl: baseUrl,
+        providedKey: draftKey,
+        errorMessage: '更换 Base URL 时必须重新输入 API Key。',
+      })
+    } catch (err) {
+      return { ok: false, models: [], error: err instanceof Error ? err.message : String(err) }
     }
     const apiKey = draftKey || savedKey
     if (apiKey === '') return { ok: false, models: [], error: '请先填写 API Key' }

@@ -1,13 +1,13 @@
 import type { NextFunction, Request, Response } from 'express'
 import type { NestExpressApplication } from '@nestjs/platform-express'
+import { isLoopbackHostname } from './llm/llm-target.js'
 
 const DEFAULT_ALLOWED_ORIGINS = ['http://127.0.0.1:5173', 'http://localhost:5173']
-const LOOPBACK_HOSTNAMES = new Set(['127.0.0.1', 'localhost', '[::1]', '::1'])
 
 function isLoopbackHost(hostHeader: string | undefined): boolean {
   if (!hostHeader) return false
   try {
-    return LOOPBACK_HOSTNAMES.has(new URL(`http://${hostHeader}`).hostname)
+    return isLoopbackHostname(new URL(`http://${hostHeader}`).hostname)
   } catch {
     return false
   }

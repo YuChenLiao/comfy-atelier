@@ -13,10 +13,9 @@ import {
   executeInterruptRunningRuns,
   executeRecheckRun,
   executeRerunFromRun,
-  normalizeArtifacts,
 } from './run-actions.js'
 import type { MemRunLike, RunActionDeps } from './run-actions.js'
-import { canApplyRunState, TERMINAL_RUN_STATES } from './run-state.js'
+import { canApplyRunState, normalizeRunArtifacts, TERMINAL_RUN_STATES } from './run-state.js'
 import { WorkbenchService } from './workbench.service.js'
 
 export { CANCELLED_BY_USER_ERROR }
@@ -175,7 +174,7 @@ export class RunSyncService implements OnModuleInit, OnApplicationBootstrap, OnM
 
   private buildLiveStatus(promptId: string, mem: MemRunLike): RunStatusDto {
     const preview = this.workbench.runtime.driver.runs.preview?.(promptId)
-    const artifacts = normalizeArtifacts(mem.artifacts)
+    const artifacts = normalizeRunArtifacts(mem.artifacts)
     return {
       promptId,
       state: mem.state as RunState,
@@ -304,7 +303,7 @@ export class RunSyncService implements OnModuleInit, OnApplicationBootstrap, OnM
     const nextState = mem.state as RunState
     if (!canApplyRunState(row.state, nextState)) return false
 
-    const memArtifacts = normalizeArtifacts(mem.artifacts)
+    const memArtifacts = normalizeRunArtifacts(mem.artifacts)
     const nextArtifacts = memArtifacts.length > 0 ? memArtifacts : (row.artifacts ?? [])
     const recoveredToActive = nextState === 'running' || nextState === 'queued'
     const nextError = recoveredToActive

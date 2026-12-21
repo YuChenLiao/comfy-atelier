@@ -1,11 +1,12 @@
 import { BadRequestException, Logger } from '@nestjs/common'
 import { eq, inArray } from 'drizzle-orm'
 import { markInterrupted, stopWatcher } from 'agent-comfyui-workbench-core'
-import type { GenerationRunDto, RunArtifact, RunState, RunStatusDto } from '@atelier/shared'
+import type { GenerationRunDto, RunState, RunStatusDto } from '@atelier/shared'
 import type { AtelierDb } from '../database/database.module.js'
 import { generationRuns } from '../database/schema.js'
 import type { ConversationEventBus } from '../events/conversation-event-bus.service.js'
-import { canApplyRunState, TERMINAL_RUN_STATES } from './run-state.js'
+import { submitDeterministicRerun } from './run-persistence.js'
+import { canApplyRunState, normalizeRunArtifacts, TERMINAL_RUN_STATES } from './run-state.js'
 import type { WorkbenchService } from './workbench.service.js'
 
 export const CANCELLED_BY_USER_ERROR = {
@@ -22,25 +23,6 @@ export interface MemRunLike {
   error?: { code?: string; message?: string; kind?: string }
   finishedAt?: number
   stale?: boolean
-}
-
-export function normalizeArtifacts(raw: unknown): RunArtifact[] {
-  if (!Array.isArray(raw)) return []
-  const out: RunArtifact[] = []
-  for (const item of raw) {
-    if (typeof item === 'string' && item.trim() !== '') {
-      out.push({ path: item.trim() })
-    } else if (item && typeof item === 'object' && typeof (item as { path?: unknown }).path === 'string') {
-      const rec = item as { path: string; bytes?: unknown; width?: unknown; height?: unknown }
-      out.push({
-        path: rec.path,
-        ...(typeof rec.bytes === 'number' ? { bytes: rec.bytes } : {}),
-        ...(typeof rec.width === 'number' ? { width: rec.width } : {}),
-        ...(typeof rec.height === 'number' ? { height: rec.height } : {}),
-      })
-    }
-  }
-  return out
 }
 
 export interface RunActionDeps {
@@ -101,7 +83,7 @@ export async function executeRecheckRun(
     const memAfter = deps.workbench.runtime.driver.runs.get(promptId) as MemRunLike | undefined
     if (latestRow && !memAfter) {
       const bag = toolResult as Record<string, unknown>
-      const artifacts = normalizeArtifacts(bag.artifacts)
+      const artifacts = normalizeRunArtifacts(bag.artifacts)
       let derivedState: RunState | undefined
       let derivedError: { code?: string; message?: string; kind?: string } | null | undefined
       let derivedFinishedAt: number | undefined
@@ -333,127 +315,26 @@ export async function executeRerunFromRun(
     fromPath = requested
   }
 
-  const allTools = deps.workbench.getTools()
-  const rerunTool = allTools.find(t => t.name === 'comfyui_rerun')
-  const runTool = allTools.find(t => t.name === 'comfyui_run')
-  const callId = `rerun-${promptId}-${Date.now()}`
-  deps.registerCallConversation(callId, sourceRow.conversationId)
-
-  let toolResult: unknown
-  try {
-    // 0-token deterministic rerun intentionally omits deliverNotice so it never wakes LLM.
-    if (fromPath && rerunTool) {
-      toolResult = await rerunTool.execute(
-        { from: fromPath, seed: 'random', wait: false },
-        {
-          callId,
-          sessionId: sourceRow.conversationId,
-          outputDir: deps.workbench.outputDir,
-        },
-      )
-    }
-
-    const isRerunOk = Boolean(
-      toolResult
-      && typeof toolResult === 'object'
-      && (toolResult as { ok?: unknown }).ok !== false
-      && typeof (toolResult as { promptId?: unknown }).promptId === 'string',
-    )
-
-    if (!isRerunOk && runTool && sourceRow.workflowId) {
-      const nextVars: Record<string, unknown> = { ...(sourceRow.vars ?? {}) }
-      const randomSeed = Math.floor(Math.random() * 2_147_483_647)
-      if ('seed' in nextVars) nextVars.seed = randomSeed
-      if ('noise_seed' in nextVars) nextVars.noise_seed = randomSeed
-      toolResult = await runTool.execute(
-        { workflow: { id: sourceRow.workflowId }, vars: nextVars, wait: false },
-        {
-          callId,
-          sessionId: sourceRow.conversationId,
-          outputDir: deps.workbench.outputDir,
-        },
-      )
-    }
-  } finally {
-    deps.unregisterCallConversation(callId)
-  }
-
-  const bag = toolResult && typeof toolResult === 'object' ? (toolResult as Record<string, unknown>) : {}
-  const newPromptId = typeof bag.promptId === 'string' ? bag.promptId.trim() : ''
-  if (!newPromptId || bag.ok === false) {
-    const reason = typeof bag.error === 'string'
-      ? bag.error
-      : typeof bag.message === 'string'
-        ? bag.message
-        : '确定性重跑提交失败'
-    throw new BadRequestException(reason)
-  }
-
-  const nextWorkflowId = typeof bag.workflowId === 'string' && bag.workflowId !== ''
-    ? bag.workflowId
-    : sourceRow.workflowId
-  const nextWorkflowHash = typeof bag.workflowHash === 'string'
-    ? bag.workflowHash
-    : sourceRow.workflowHash
-  const nextVars = (bag.effective && typeof bag.effective === 'object' && !Array.isArray(bag.effective))
-    ? (bag.effective as Record<string, unknown>)
-    : (bag.effectiveVars && typeof bag.effectiveVars === 'object' && !Array.isArray(bag.effectiveVars))
-      ? (bag.effectiveVars as Record<string, unknown>)
-      : sourceRow.vars
-  const nextArtifacts = normalizeArtifacts(bag.artifacts)
-  const memState = deps.workbench.runtime.driver.runs.get(newPromptId)?.state as RunState | undefined
-  const initialState: RunState = memState ?? (nextArtifacts.length > 0 ? 'done' : 'queued')
-
-  const inserted = await deps.db
-    .insert(generationRuns)
-    .values({
-      promptId: newPromptId,
+  return submitDeterministicRerun(
+    {
+      db: deps.db,
+      workbench: deps.workbench,
+      emit: deps.eventBus
+        ? ev => deps.eventBus!.publish(sourceRow.conversationId, ev)
+        : undefined,
+      registerCallConversation: deps.registerCallConversation,
+      unregisterCallConversation: deps.unregisterCallConversation,
+      onRunRegistered: deps.onRunRegistered,
+    },
+    {
       conversationId: sourceRow.conversationId,
-      messageId: null,
+      fromPath,
+      fallbackWorkflowId: sourceRow.workflowId,
+      fallbackWorkflowHash: sourceRow.workflowHash,
+      fallbackVars: sourceRow.vars,
       toolCallId: `rerun:${promptId}`,
-      workflowId: nextWorkflowId,
-      workflowHash: nextWorkflowHash,
-      state: initialState,
-      vars: nextVars,
-      artifacts: nextArtifacts,
-      finishedAt: initialState === 'done' ? new Date() : null,
-    })
-    .onConflictDoNothing({ target: generationRuns.promptId })
-    .returning()
-
-  let runRow = inserted[0]
-  if (!runRow) {
-    const existing = await deps.db
-      .select()
-      .from(generationRuns)
-      .where(eq(generationRuns.promptId, newPromptId))
-    runRow = existing[0]
-  }
-  if (!runRow) {
-    throw new BadRequestException('重跑记录写入失败')
-  }
-
-  const dto: GenerationRunDto = {
-    promptId: runRow.promptId,
-    conversationId: runRow.conversationId,
-    messageId: runRow.messageId,
-    toolCallId: runRow.toolCallId,
-    workflowId: runRow.workflowId,
-    workflowHash: runRow.workflowHash,
-    state: runRow.state,
-    vars: runRow.vars,
-    artifacts: runRow.artifacts,
-    starred: runRow.starred,
-    error: runRow.error ?? null,
-    submittedAt: runRow.submittedAt.toISOString(),
-    finishedAt: runRow.finishedAt ? runRow.finishedAt.toISOString() : null,
-  }
-
-  deps.eventBus?.publish(sourceRow.conversationId, {
-    type: 'run_registered',
-    run: dto,
-  })
-  await deps.onRunRegistered(newPromptId, sourceRow.conversationId)
-
-  return dto
+      callId: `rerun-${promptId}-${Date.now()}`,
+      errorFallbackMessage: '确定性重跑提交失败',
+    },
+  )
 }

@@ -1,4 +1,5 @@
 import type { CloudProviderId } from './compute.js'
+import type { RunProgress, WorkbenchCapabilitiesDto } from './models.js'
 
 export interface WorkflowCloudBindingDto {
   provider: 'runninghub'
@@ -150,19 +151,13 @@ export interface ServiceActiveRunDto {
   workflowId: string
   state: string
   queuePosition?: number
-  progress?: { value: number; max: number; node?: string }
+  progress?: RunProgress
 }
 
 export interface ServiceStatsDto {
   ok: boolean
   mode: 'local' | 'cloud' | 'remote'
-  capabilities: {
-    graphEdit: boolean
-    localService: boolean
-    wsPreview: boolean
-    workflowBundle: boolean
-    objectInfo: boolean
-  }
+  capabilities: WorkbenchCapabilitiesDto
   activeCloudName?: string
   activeCloudProvider?: CloudProviderId
   activeCloudProfileId?: string | null

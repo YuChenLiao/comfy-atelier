@@ -1,17 +1,11 @@
 import { GoogleGenAI } from '@google/genai'
 import type { EmbeddingModelState } from '@atelier/shared'
+import { normalizeCustomGeminiBaseUrl } from '../../llm/llm-target.js'
 import {
   CANONICAL_EMBEDDING_DIM,
   normalizeVectorTo768,
 } from './embedding.types.js'
 import type { EmbeddingProvider, EmbeddingProviderStatus } from './embedding.types.js'
-
-function normalizeGeminiBaseUrl(raw?: string): string | undefined {
-  const trimmed = raw?.trim().replace(/\/+$/, '')
-  if (!trimmed) return undefined
-  if (trimmed === 'https://generativelanguage.googleapis.com') return undefined
-  return trimmed.replace(/\/(v1beta|v1)$/i, '')
-}
 
 export class GeminiEmbedder implements EmbeddingProvider {
   readonly kind = 'gemini' as const
@@ -27,7 +21,7 @@ export class GeminiEmbedder implements EmbeddingProvider {
     private readonly modelId: string = 'gemini-embedding-001',
     baseUrl?: string,
   ) {
-    const customBase = normalizeGeminiBaseUrl(baseUrl)
+    const customBase = normalizeCustomGeminiBaseUrl(baseUrl)
     this.ai = new GoogleGenAI({
       apiKey,
       ...(customBase ? { httpOptions: { baseUrl: customBase } } : {}),

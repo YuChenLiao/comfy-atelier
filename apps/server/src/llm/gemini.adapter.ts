@@ -4,8 +4,36 @@ import path from 'node:path'
 import { GoogleGenAI } from '@google/genai'
 import type { Content, Part } from '@google/genai'
 import type { MessageDto, ModelInfo } from '@atelier/shared'
-import { formatNoticeText, formatRegionEditPrompt } from './llm.types.js'
+import { MAX_GEMINI_INLINE_BYTES } from '../materials/material-helpers.js'
+import { normalizeCustomGeminiBaseUrl } from './llm-target.js'
+import {
+  formatAssetRefPrompt,
+  formatImageRefPrompt,
+  formatMaterialRefPrompt,
+  formatNoticeText,
+  formatRegionEditPrompt,
+} from './llm.types.js'
 import type { LlmAdapter, LlmStreamChunk, LlmTurnInput } from './llm.types.js'
+
+function readFallbackInlineImage(filePath: string, explicitMime?: string): { mimeType: string; data: string } | null {
+  try {
+    if (!fs.existsSync(filePath)) return null
+    const stat = fs.statSync(filePath)
+    if (stat.size <= 0 || stat.size > MAX_GEMINI_INLINE_BYTES) return null
+    let mimeType = explicitMime
+    if (!mimeType) {
+      const ext = path.extname(filePath).toLowerCase()
+      mimeType = ext === '.jpg' || ext === '.jpeg'
+        ? 'image/jpeg'
+        : ext === '.webp'
+          ? 'image/webp'
+          : 'image/png'
+    }
+    return { mimeType, data: fs.readFileSync(filePath).toString('base64') }
+  } catch {
+    return null
+  }
+}
 
 export function buildGeminiContents(
   history: MessageDto[],
@@ -35,73 +63,31 @@ export function buildGeminiContents(
         } else if (p.type === 'notice') {
           parts.push({ text: formatNoticeText(p.text) })
         } else if (p.type === 'asset_ref') {
-          const dims = p.width && p.height ? ` | 尺寸=${p.width}x${p.height}` : ''
-          const wf = p.workflowId ? ` | 工作流=${p.workflowId}` : ''
-          const seed = p.seed ? ` | seed=${p.seed}` : ''
-          const summary = p.promptSummary ? ` | 摘要="${p.promptSummary}"` : ''
-          parts.push({
-            text:
-              `[引用资产 assetId=${p.assetId} | 文件=${p.name} | 路径=${p.path}${wf}${dims}${seed}${summary}]`
-              + `（如需完整正/负提示词与全部参数，请调用 atelier_inspect_asset(assetId="${p.assetId}")）`,
-          })
+          parts.push({ text: formatAssetRefPrompt(p) })
           if (!skipInline && p.kind === 'image') {
             const preScaled = inlineImageMap?.get(p.path)
             if (preScaled) {
               parts.push({ inlineData: { mimeType: preScaled.mimeType, data: preScaled.data } })
             } else if (inlineImageMap === undefined) {
-              try {
-                if (fs.existsSync(p.path)) {
-                  const stat = fs.statSync(p.path)
-                  if (stat.size > 0 && stat.size <= 4 * 1024 * 1024) {
-                    parts.push({
-                      inlineData: {
-                        mimeType: p.mime || 'image/png',
-                        data: fs.readFileSync(p.path).toString('base64'),
-                      },
-                    })
-                  }
-                }
-              } catch {
-                // 读图失败仍保留文本引用摘要
-              }
+              const fallback = readFallbackInlineImage(p.path, p.mime || 'image/png')
+              if (fallback) parts.push({ inlineData: fallback })
             }
           }
         } else if (p.type === 'material_ref') {
-          const role = p.role ? ` | 角色=${p.role}` : ''
-          const slot = p.slot ? ` | 槽位=${p.slot}` : ''
-          const kind = p.kind === 'collection' ? ' | 类型=组合卡' : ''
-          const summary = p.promptSummary ? ` | 摘要="${p.promptSummary}"` : ''
-          parts.push({
-            text:
-              `[引用素材 ref=${p.ref} | 名称="${p.name}"${kind}${role}${slot}${summary}]`
-              + `（如需完整提示词、设计要点、组合卡成员或将参考图落盘给图槽，请调用 atelier_inspect_material(ref="${p.ref}", kind="${p.kind}"${p.slot ? `, slot="${p.slot}"` : ''})）`,
-          })
+          parts.push({ text: formatMaterialRefPrompt(p) })
           const inline = !skipInline ? resolvedMaterialImages?.get(`${p.ref}#${p.slot ?? ''}`) : undefined
           if (inline) {
             parts.push({ inlineData: { mimeType: inline.mimeType, data: inline.data } })
           }
         } else if (p.type === 'image') {
-          parts.push({ text: `[用户参考图本地路径: ${p.path}${p.name ? ` (${p.name})` : ''}]` })
+          parts.push({ text: formatImageRefPrompt(p) })
           if (!skipInline) {
             const preScaled = inlineImageMap?.get(p.path)
             if (preScaled) {
               parts.push({ inlineData: { mimeType: preScaled.mimeType, data: preScaled.data } })
             } else if (inlineImageMap === undefined && (!p.mime || p.mime.startsWith('image/'))) {
-              try {
-                if (fs.existsSync(p.path)) {
-                  const stat = fs.statSync(p.path)
-                  if (stat.size > 0 && stat.size <= 4 * 1024 * 1024) {
-                    parts.push({
-                      inlineData: {
-                        mimeType: p.mime || 'image/png',
-                        data: fs.readFileSync(p.path).toString('base64'),
-                      },
-                    })
-                  }
-                }
-              } catch {
-                // 读图失败仍保留文本路径
-              }
+              const fallback = readFallbackInlineImage(p.path, p.mime || 'image/png')
+              if (fallback) parts.push({ inlineData: fallback })
             }
           }
         } else if (p.type === 'region_edit') {
@@ -111,27 +97,8 @@ export function buildGeminiContents(
             if (preScaled) {
               parts.push({ inlineData: { mimeType: preScaled.mimeType, data: preScaled.data } })
             } else if (inlineImageMap === undefined) {
-              try {
-                if (fs.existsSync(p.annotatedPath)) {
-                  const stat = fs.statSync(p.annotatedPath)
-                  if (stat.size > 0 && stat.size <= 4 * 1024 * 1024) {
-                    const ext = path.extname(p.annotatedPath).toLowerCase()
-                    const mimeType = ext === '.jpg' || ext === '.jpeg'
-                      ? 'image/jpeg'
-                      : ext === '.webp'
-                        ? 'image/webp'
-                        : 'image/png'
-                    parts.push({
-                      inlineData: {
-                        mimeType,
-                        data: fs.readFileSync(p.annotatedPath).toString('base64'),
-                      },
-                    })
-                  }
-                }
-              } catch {
-                // 读图失败仍保留结构化坐标文本
-              }
+              const fallback = readFallbackInlineImage(p.annotatedPath)
+              if (fallback) parts.push({ inlineData: fallback })
             }
           }
         }
@@ -188,19 +155,13 @@ export function buildGeminiContents(
   return contents
 }
 
-function normalizeGeminiBaseUrl(raw?: string): string | undefined {
-  const clean = raw?.trim().replace(/\/+$/, '')
-  if (!clean || clean === 'https://generativelanguage.googleapis.com') return undefined
-  return clean
-}
-
 export class GeminiAdapter implements LlmAdapter {
   readonly id = 'gemini' as const
 
   async discoverModels(apiKey: string, baseUrl?: string): Promise<{ ok: boolean; models: ModelInfo[]; error?: string }> {
     const cleanKey = apiKey.trim()
     if (!cleanKey) return { ok: false, models: [], error: '请先填写 API Key' }
-    const customBase = normalizeGeminiBaseUrl(baseUrl)
+    const customBase = normalizeCustomGeminiBaseUrl(baseUrl)
     try {
       const ai = new GoogleGenAI({
         apiKey: cleanKey,
@@ -242,7 +203,7 @@ export class GeminiAdapter implements LlmAdapter {
 
   async *streamTurn(input: LlmTurnInput): AsyncGenerator<LlmStreamChunk> {
     if (!input.apiKey) throw new Error('尚未配置 Gemini API Key，请点击左下角设置图标填写。')
-    const customBase = normalizeGeminiBaseUrl(input.baseUrl)
+    const customBase = normalizeCustomGeminiBaseUrl(input.baseUrl)
     const ai = new GoogleGenAI({
       apiKey: input.apiKey,
       ...(customBase ? { httpOptions: { baseUrl: customBase } } : {}),

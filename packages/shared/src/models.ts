@@ -113,6 +113,14 @@ export interface RunStatusDto {
   vars?: Record<string, unknown>
 }
 
+export interface WorkbenchCapabilitiesDto {
+  graphEdit: boolean
+  localService: boolean
+  wsPreview: boolean
+  workflowBundle: boolean
+  objectInfo: boolean
+}
+
 export interface WorkbenchStatusDto {
   ok: boolean
   mode: 'local' | 'cloud' | 'remote'
@@ -125,13 +133,7 @@ export interface WorkbenchStatusDto {
   workflowCount: number
   enabledWorkflowCount: number
   activeRuns: number
-  capabilities: {
-    graphEdit: boolean
-    localService: boolean
-    wsPreview: boolean
-    workflowBundle: boolean
-    objectInfo: boolean
-  }
+  capabilities: WorkbenchCapabilitiesDto
 }
 
 export type AssetKind = 'image' | 'video' | 'audio'

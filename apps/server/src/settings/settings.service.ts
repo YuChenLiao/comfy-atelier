@@ -14,7 +14,7 @@ import type {
 import { DB_META, DRIZZLE } from '../database/database.module.js'
 import type { AtelierDb, DatabaseMeta } from '../database/database.module.js'
 import { appSettings } from '../database/schema.js'
-import { normalizeBaseUrl } from '../llm/llm-target.js'
+import { assertCredentialUrlBinding, normalizeBaseUrl, resolvePairedCredential } from '../llm/llm-target.js'
 
 export interface ResolvedEmbeddingSettings {
   provider: EmbeddingProviderKind
@@ -127,16 +127,12 @@ export class SettingsService implements OnModuleInit {
     const dbDsUrl = str('deepseekBaseUrl') || envDsUrl
     const dbGmUrl = str('geminiBaseUrl') || envGmUrl
 
-    // A saved DB credential is paired with the DB Base URL written in the same
-    // update. An environment credential belongs only to the environment
-    // endpoint, never to a previously saved DB URL that could have been
-    // planted while no key existed.
-    const useDbDs = dbDsKey !== ''
-    const useDbGm = dbGmKey !== ''
-    const deepseekApiKey = useDbDs ? dbDsKey : envDsKey
-    const geminiApiKey = useDbGm ? dbGmKey : envGmKey
-    const deepseekBaseUrl = useDbDs ? dbDsUrl : envDsKey !== '' ? envDsUrl : dbDsUrl
-    const geminiBaseUrl = useDbGm ? dbGmUrl : envGmKey !== '' ? envGmUrl : dbGmUrl
+    const dsPaired = resolvePairedCredential({ dbKey: dbDsKey, dbUrl: dbDsUrl, envKey: envDsKey, envUrl: envDsUrl })
+    const gmPaired = resolvePairedCredential({ dbKey: dbGmKey, dbUrl: dbGmUrl, envKey: envGmKey, envUrl: envGmUrl })
+    const deepseekApiKey = dsPaired.apiKey
+    const deepseekBaseUrl = dsPaired.baseUrl
+    const geminiApiKey = gmPaired.apiKey
+    const geminiBaseUrl = gmPaired.baseUrl
 
     const rawProvider = str('defaultProvider') || process.env.DEFAULT_PROVIDER?.trim() || ''
     const defaultProvider: LlmProviderId = rawProvider === 'gemini'
@@ -195,10 +191,9 @@ export class SettingsService implements OnModuleInit {
     const dbEmbKey = str('embedding_api_key')
     const dbEmbUrl = str('embedding_base_url')
 
-    // P0 URL+Key paired binding: env key NEVER pairs with a DB-stored custom URL.
-    const useDbEmb = dbEmbKey !== ''
-    const apiKey = useDbEmb ? dbEmbKey : envEmbKey
-    const baseUrl = useDbEmb ? dbEmbUrl : envEmbKey !== '' ? envEmbUrl : dbEmbUrl
+    const embPaired = resolvePairedCredential({ dbKey: dbEmbKey, dbUrl: dbEmbUrl, envKey: envEmbKey, envUrl: envEmbUrl })
+    const apiKey = embPaired.apiKey
+    const baseUrl = embPaired.baseUrl
 
     return {
       provider,
@@ -308,8 +303,16 @@ export class SettingsService implements OnModuleInit {
       } catch {
         currentNormalized = ''
       }
-      if (currentNormalized !== normalized && check.currentKey !== '' && !hasNewKey) {
-        throw new BadRequestException(`${check.label} 更换 Base URL 时必须同时填写新的 API Key`)
+      try {
+        assertCredentialUrlBinding({
+          hasSavedKey: check.currentKey !== '',
+          savedUrl: currentNormalized,
+          nextUrl: normalized,
+          providedKey: input[check.keyKey],
+          errorMessage: `${check.label} 更换 Base URL 时必须同时填写新的 API Key`,
+        })
+      } catch (err) {
+        throw new BadRequestException(err instanceof Error ? err.message : String(err))
       }
     }
 
@@ -388,8 +391,17 @@ export class SettingsService implements OnModuleInit {
       } catch {
         currentNormalized = ''
       }
-      if (currentNormalized !== normalizedUrl && current.apiKey !== '' && !hasNewKey && !clearingKey) {
-        throw new BadRequestException('Embedding 更换 Base URL 时必须同时填写新的 API Key')
+      try {
+        assertCredentialUrlBinding({
+          hasSavedKey: current.apiKey !== '',
+          savedUrl: currentNormalized,
+          nextUrl: normalizedUrl,
+          providedKey: typeof emb.apiKey === 'string' ? emb.apiKey : undefined,
+          allowEmptyKey: clearingKey,
+          errorMessage: 'Embedding 更换 Base URL 时必须同时填写新的 API Key',
+        })
+      } catch (err) {
+        throw new BadRequestException(err instanceof Error ? err.message : String(err))
       }
     }
 

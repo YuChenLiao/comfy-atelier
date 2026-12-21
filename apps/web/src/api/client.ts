@@ -28,35 +28,11 @@ import type {
 } from '@atelier/shared'
 
 import { computeApi } from './compute.js'
+import { ApiError, requestJson } from './http.js'
 import { ragApi } from './rag.js'
 import { workflowApi, WorkflowExistsError } from './workflows.js'
 
-export { WorkflowExistsError }
-
-export class ApiError extends Error {
-  readonly status: number
-
-  constructor(status: number, message: string) {
-    super(message)
-    this.name = 'ApiError'
-    this.status = status
-  }
-}
-
-async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, {
-    ...init,
-    headers: {
-      ...(init?.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
-      ...(init?.headers ?? {}),
-    },
-  })
-  if (!res.ok) {
-    const text = await res.text().catch(() => '')
-    throw new ApiError(res.status, text || `HTTP ${res.status}`)
-  }
-  return (await res.json()) as T
-}
+export { ApiError, WorkflowExistsError }
 
 export const api = {
   getSettings: () => requestJson<PublicSettings>('/api/settings'),

@@ -10,6 +10,7 @@ import type {
   WorkflowUpdateInput,
   WorkflowUpdateResult,
 } from '@atelier/shared'
+import { ApiError, requestJson } from './http.js'
 
 export class WorkflowExistsError extends Error {
   readonly workflowId: string
@@ -21,97 +22,85 @@ export class WorkflowExistsError extends Error {
   }
 }
 
-async function parseJsonOrThrow<T>(res: Response): Promise<T> {
-  const data = (await res.json().catch(() => null)) as Record<string, unknown> | null
-  if (res.status === 409 && data?.error === 'already-exists') {
-    throw new WorkflowExistsError(
-      String(data.workflowId ?? ''),
-      typeof data.message === 'string' ? data.message : '同名工作流已存在',
-    )
+async function requestWorkflowJson<T>(url: string, init?: RequestInit): Promise<T> {
+  try {
+    return await requestJson<T>(url, init)
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 409 && err.data?.error === 'already-exists') {
+      throw new WorkflowExistsError(
+        String(err.data.workflowId ?? ''),
+        typeof err.data.message === 'string' ? err.data.message : '同名工作流已存在',
+      )
+    }
+    throw err
   }
-  if (!res.ok) {
-    const rawMsg = data?.message
-    const message = Array.isArray(rawMsg)
-      ? rawMsg.join('; ')
-      : typeof rawMsg === 'string'
-        ? rawMsg
-        : `请求失败 (${res.status})`
-    throw new Error(message)
-  }
-  return data as unknown as T
 }
 
 export const workflowApi = {
-  getServiceStats: async (): Promise<ServiceStatsDto> =>
-    parseJsonOrThrow<ServiceStatsDto>(await fetch('/api/workbench/service-stats')),
-  startLocalService: async () =>
-    parseJsonOrThrow<{ ok: boolean; started: boolean; message?: string; service: { state: string } }>(
-      await fetch('/api/workbench/service/start', { method: 'POST' }),
+  getServiceStats: (): Promise<ServiceStatsDto> =>
+    requestWorkflowJson<ServiceStatsDto>('/api/workbench/service-stats'),
+  startLocalService: () =>
+    requestWorkflowJson<{ ok: boolean; started: boolean; message?: string; service: { state: string } }>(
+      '/api/workbench/service/start',
+      { method: 'POST' },
     ),
-  stopLocalService: async () =>
-    parseJsonOrThrow<{ ok: boolean; stopped: boolean; message?: string; service: { state: string } }>(
-      await fetch('/api/workbench/service/stop', { method: 'POST' }),
+  stopLocalService: () =>
+    requestWorkflowJson<{ ok: boolean; stopped: boolean; message?: string; service: { state: string } }>(
+      '/api/workbench/service/stop',
+      { method: 'POST' },
     ),
-  freeServiceMemory: async () =>
-    parseJsonOrThrow<{ ok: boolean; message?: string }>(
-      await fetch('/api/workbench/service/free', { method: 'POST' }),
+  freeServiceMemory: () =>
+    requestWorkflowJson<{ ok: boolean; message?: string }>('/api/workbench/service/free', { method: 'POST' }),
+  interruptServiceRuns: () =>
+    requestWorkflowJson<{ ok: boolean; cancelledCount: number; message?: string }>(
+      '/api/workbench/service/interrupt',
+      { method: 'POST' },
     ),
-  interruptServiceRuns: async () =>
-    parseJsonOrThrow<{ ok: boolean; cancelledCount: number; message?: string }>(
-      await fetch('/api/workbench/service/interrupt', { method: 'POST' }),
+  discoverLocalService: () =>
+    requestWorkflowJson<{ ok: boolean; recommendedBaseUrl?: string; installDir?: string }>(
+      '/api/workbench/service/discover',
+      { method: 'POST' },
     ),
-  discoverLocalService: async () =>
-    parseJsonOrThrow<{ ok: boolean; recommendedBaseUrl?: string; installDir?: string }>(
-      await fetch('/api/workbench/service/discover', { method: 'POST' }),
-    ),
-  fetchDoctorReport: async (refresh = true): Promise<DoctorReportDto> =>
-    parseJsonOrThrow<DoctorReportDto>(await fetch(`/api/workbench/doctor?refresh=${refresh ? '1' : '0'}`)),
+  fetchDoctorReport: (refresh = true): Promise<DoctorReportDto> =>
+    requestWorkflowJson<DoctorReportDto>(`/api/workbench/doctor?refresh=${refresh ? '1' : '0'}`),
 
-  listWorkflows: async (refresh = false): Promise<WorkflowListResponse> =>
-    parseJsonOrThrow<WorkflowListResponse>(await fetch(`/api/workflows${refresh ? '?refresh=1' : ''}`)),
-  getWorkflowDetail: async (id: string, refresh = false): Promise<WorkflowSurfaceDto> =>
-    parseJsonOrThrow<WorkflowSurfaceDto>(
-      await fetch(`/api/workflows/${encodeURIComponent(id)}${refresh ? '?refresh=1' : ''}`),
+  listWorkflows: (refresh = false): Promise<WorkflowListResponse> =>
+    requestWorkflowJson<WorkflowListResponse>(`/api/workflows${refresh ? '?refresh=1' : ''}`),
+  getWorkflowDetail: (id: string, refresh = false): Promise<WorkflowSurfaceDto> =>
+    requestWorkflowJson<WorkflowSurfaceDto>(
+      `/api/workflows/${encodeURIComponent(id)}${refresh ? '?refresh=1' : ''}`,
     ),
-  updateWorkflow: async (id: string, body: WorkflowUpdateInput): Promise<WorkflowUpdateResult> =>
-    parseJsonOrThrow<WorkflowUpdateResult>(
-      await fetch(`/api/workflows/${encodeURIComponent(id)}`, {
-        method: 'PATCH',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(body),
-      }),
-    ),
-  deleteWorkflow: async (id: string): Promise<{ ok: true; workflowId: string }> =>
-    parseJsonOrThrow<{ ok: true; workflowId: string }>(
-      await fetch(`/api/workflows/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-    ),
-  auditWorkflows: async (refresh = true): Promise<WorkflowAuditDto> =>
-    parseJsonOrThrow<WorkflowAuditDto>(await fetch(`/api/workflows/audit?refresh=${refresh ? '1' : '0'}`)),
-  bootstrapWorkflows: async (kinds?: string[]): Promise<WorkflowBootstrapResultDto> => {
+  updateWorkflow: (id: string, body: WorkflowUpdateInput): Promise<WorkflowUpdateResult> =>
+    requestWorkflowJson<WorkflowUpdateResult>(`/api/workflows/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  deleteWorkflow: (id: string): Promise<{ ok: true; workflowId: string }> =>
+    requestWorkflowJson<{ ok: true; workflowId: string }>(`/api/workflows/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  auditWorkflows: (refresh = true): Promise<WorkflowAuditDto> =>
+    requestWorkflowJson<WorkflowAuditDto>(`/api/workflows/audit?refresh=${refresh ? '1' : '0'}`),
+  bootstrapWorkflows: (kinds?: string[]): Promise<WorkflowBootstrapResultDto> => {
     const qs = kinds && kinds.length > 0 ? `?kinds=${encodeURIComponent(kinds.join(','))}` : ''
-    return parseJsonOrThrow<WorkflowBootstrapResultDto>(
-      await fetch(`/api/workflows/bootstrap${qs}`, { method: 'POST' }),
-    )
+    return requestWorkflowJson<WorkflowBootstrapResultDto>(`/api/workflows/bootstrap${qs}`, { method: 'POST' })
   },
   exportWorkflowBundleUrl: (id: string): string =>
     `/api/workflows/${encodeURIComponent(id)}/export-bundle`,
 
-  importWorkflowJson: async (opts: {
+  importWorkflowJson: (opts: {
     name?: string
     jsonText: string
     overwrite?: boolean
   }): Promise<WorkflowImportResultDto> => {
-    // Send pasted JSON as a Blob in FormData so multi-MB graphs bypass Express's 100KB JSON limit.
     const form = new FormData()
     const fileName = `${(opts.name?.trim() || 'workflow').replace(/[\\/]/g, '_')}.json`
     form.append('file', new Blob([opts.jsonText], { type: 'application/json' }), fileName)
     if (opts.name?.trim()) form.append('name', opts.name.trim())
     if (opts.overwrite) form.append('overwrite', '1')
-    return parseJsonOrThrow<WorkflowImportResultDto>(
-      await fetch('/api/workflows/import', { method: 'POST', body: form }),
-    )
+    return requestWorkflowJson<WorkflowImportResultDto>('/api/workflows/import', { method: 'POST', body: form })
   },
-  importWorkflowFile: async (
+  importWorkflowFile: (
     file: File,
     opts?: { name?: string; overwrite?: boolean },
   ): Promise<WorkflowImportResultDto> => {
@@ -119,19 +108,15 @@ export const workflowApi = {
     form.append('file', file)
     if (opts?.name?.trim()) form.append('name', opts.name.trim())
     if (opts?.overwrite) form.append('overwrite', '1')
-    return parseJsonOrThrow<WorkflowImportResultDto>(
-      await fetch('/api/workflows/import', { method: 'POST', body: form }),
-    )
+    return requestWorkflowJson<WorkflowImportResultDto>('/api/workflows/import', { method: 'POST', body: form })
   },
-  previewWorkflowBundle: async (file: File): Promise<WorkflowBundlePreviewDto> => {
+  previewWorkflowBundle: (file: File): Promise<WorkflowBundlePreviewDto> => {
     const form = new FormData()
     form.append('file', file)
     form.append('preview', '1')
-    return parseJsonOrThrow<WorkflowBundlePreviewDto>(
-      await fetch('/api/workflows/import-bundle', { method: 'POST', body: form }),
-    )
+    return requestWorkflowJson<WorkflowBundlePreviewDto>('/api/workflows/import-bundle', { method: 'POST', body: form })
   },
-  importWorkflowBundle: async (
+  importWorkflowBundle: (
     file: File,
     opts?: { workflowId?: string; overwrite?: boolean; modelMap?: Record<string, string> },
   ): Promise<WorkflowImportResultDto> => {
@@ -142,8 +127,6 @@ export const workflowApi = {
     if (opts?.modelMap && Object.keys(opts.modelMap).length > 0) {
       form.append('modelMap', JSON.stringify(opts.modelMap))
     }
-    return parseJsonOrThrow<WorkflowImportResultDto>(
-      await fetch('/api/workflows/import-bundle', { method: 'POST', body: form }),
-    )
+    return requestWorkflowJson<WorkflowImportResultDto>('/api/workflows/import-bundle', { method: 'POST', body: form })
   },
 }

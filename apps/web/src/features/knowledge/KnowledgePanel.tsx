@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
-  ArrowUpRight,
   BookOpen,
   Loader2,
   Maximize2,
@@ -10,7 +9,6 @@ import {
   X,
 } from 'lucide-react'
 import type {
-  RagSearchHit,
   RagSearchMode,
   RagSearchResponse,
   RagSourceType,
@@ -19,6 +17,7 @@ import type {
 } from '@atelier/shared'
 import { api } from '../../api/client.js'
 import { KnowledgeIndexCard } from './KnowledgeIndexCard.js'
+import { RAG_MODE_SHORT_LABELS, RagHitCard } from './RagHitCard.js'
 
 interface KnowledgePanelProps {
   active: boolean
@@ -38,44 +37,6 @@ const SOURCE_FILTER_OPTIONS: Array<{ id: '' | RagSourceType; label: string }> = 
   { id: 'material_collection', label: '组合卡' },
   { id: 'asset_recipe', label: '配方' },
 ]
-
-const SOURCE_BADGES: Record<RagSourceType, string> = {
-  workflow: '工作流',
-  material_entry: '素材',
-  material_collection: '组合卡',
-  asset_recipe: '成图配方',
-}
-
-const MODE_BADGES: Record<RagSearchMode, string> = {
-  hybrid: '混合',
-  vector: '向量',
-  lexical: '词法',
-}
-
-function getHitAction(hit: RagSearchHit): { label: string; kind: 'workflow' | 'asset' | 'entry' | 'collection'; target: string } | null {
-  if (hit.sourceType === 'workflow') {
-    const wfId = typeof hit.metadata.workflowId === 'string' && hit.metadata.workflowId
-      ? hit.metadata.workflowId
-      : hit.sourceId
-    return { label: '填入对话', kind: 'workflow', target: wfId }
-  }
-  if (hit.sourceType === 'asset_recipe') {
-    const assetId = typeof hit.metadata.assetId === 'string' && hit.metadata.assetId
-      ? hit.metadata.assetId
-      : hit.sourceId
-    return { label: '查看成图', kind: 'asset', target: assetId }
-  }
-  if (hit.sourceType === 'material_entry') {
-    const ref = typeof hit.metadata.ref === 'string' && hit.metadata.ref ? hit.metadata.ref : hit.sourceId
-    return { label: '查看素材', kind: 'entry', target: ref }
-  }
-  if (hit.sourceType === 'material_collection') {
-    const rawRef = typeof hit.metadata.ref === 'string' && hit.metadata.ref ? hit.metadata.ref : hit.sourceId
-    const ref = rawRef.startsWith('collection:') ? rawRef.slice('collection:'.length) : rawRef
-    return { label: '查看合集', kind: 'collection', target: ref }
-  }
-  return null
-}
 
 export function KnowledgePanel({
   active,
@@ -238,14 +199,6 @@ export function KnowledgePanel({
     setSearchError('')
   }
 
-  const triggerHitAction = (hit: RagSearchHit): void => {
-    const action = getHitAction(hit)
-    if (!action) return
-    if (action.kind === 'workflow') onUseWorkflow(action.target)
-    else if (action.kind === 'asset') onOpenAssetById(action.target)
-    else onOpenMaterialByRef(action.target, action.kind)
-  }
-
   return (
     <div className="flex h-full flex-col">
       <div className="flex shrink-0 items-center justify-between border-b border-[var(--at-border)] px-3.5 py-2.5">
@@ -372,7 +325,7 @@ export function KnowledgePanel({
             <div className="space-y-2 pt-1">
               <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-[var(--at-ink-muted)]">
                 <span>
-                  命中 <strong className="text-[var(--at-ink)]">{result.hits.length}</strong> 条 · {MODE_BADGES[result.modeUsed]} · {result.tookMs}ms
+                  命中 <strong className="text-[var(--at-ink)]">{result.hits.length}</strong> 条 · {RAG_MODE_SHORT_LABELS[result.modeUsed]} · {result.tookMs}ms
                 </span>
                 {result.degradedReason && (
                   <span className="text-amber-700 dark:text-amber-300">{result.degradedReason}</span>
@@ -385,49 +338,16 @@ export function KnowledgePanel({
                 </div>
               ) : (
                 <div className={expanded ? 'grid grid-cols-2 gap-2' : 'space-y-2'}>
-                  {result.hits.map(hit => {
-                    const action = getHitAction(hit)
-                    return (
-                      <div
-                        key={hit.id}
-                        className="rounded-lg border border-[var(--at-border)] bg-[var(--at-elevated)] p-2.5 transition hover:border-[var(--at-accent-border)]"
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-1 text-[10px]">
-                              <span className="rounded bg-[var(--at-accent-soft)] px-1.5 py-0.5 font-medium text-[var(--at-accent)]">
-                                {SOURCE_BADGES[hit.sourceType]}
-                              </span>
-                              {hit.pack && (
-                                <span className="rounded bg-[var(--at-surface)] px-1.5 py-0.5 text-[var(--at-ink-muted)]">
-                                  {hit.pack === 'personal' ? '个人' : hit.pack}
-                                </span>
-                              )}
-                              <span className="rounded bg-[var(--at-surface)] px-1.5 py-0.5 text-[var(--at-ink-muted)]">
-                                {MODE_BADGES[hit.matchedBy]}
-                              </span>
-                            </div>
-                            <div className="mt-1 truncate font-medium text-[var(--at-ink)]" title={hit.title}>
-                              {hit.title}
-                            </div>
-                          </div>
-                          {action && (
-                            <button
-                              type="button"
-                              onClick={() => triggerHitAction(hit)}
-                              className="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-[var(--at-border-strong)] bg-[var(--at-surface)] px-2 py-1 text-[10px] font-medium text-[var(--at-accent)] transition hover:border-[var(--at-accent)]"
-                            >
-                              {action.label}
-                              <ArrowUpRight className="h-3 w-3" />
-                            </button>
-                          )}
-                        </div>
-                        <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-[var(--at-ink-secondary)]">
-                          {hit.snippet}
-                        </p>
-                      </div>
-                    )
-                  })}
+                  {result.hits.map(hit => (
+                    <RagHitCard
+                      key={hit.id}
+                      hit={hit}
+                      variant="panel"
+                      onUseWorkflow={onUseWorkflow}
+                      onOpenAssetById={onOpenAssetById}
+                      onOpenMaterialByRef={onOpenMaterialByRef}
+                    />
+                  ))}
                 </div>
               )}
             </div>

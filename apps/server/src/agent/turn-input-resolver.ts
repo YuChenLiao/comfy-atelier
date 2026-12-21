@@ -11,7 +11,7 @@ import type {
 } from '@atelier/shared'
 import type { AssetsService } from '../assets/assets.service.js'
 import type { MaterialsService } from '../materials/materials.service.js'
-import { readFileHeadBytes } from '../vision/vlm-critique-helpers.js'
+import { readFileHeadBytes, resolveAuthorizedRunArtifactImage } from '../vision/vlm-critique-helpers.js'
 import { detectImageType } from '../workbench/image-upload.js'
 import type { WorkbenchService } from '../workbench/workbench.service.js'
 
@@ -152,39 +152,15 @@ export async function resolveTurnInputParts(
           return { ok: false, code: 'invalid_region_edit', message: err instanceof Error ? err.message : '引用的底图资产无效' }
         }
       } else if (edit.basePromptId) {
-        const runStatus = await deps.workbench.getRunStatus(edit.basePromptId)
-        const idx = edit.baseArtifactIndex ?? 0
-        if (!runStatus?.artifacts || idx < 0 || idx >= runStatus.artifacts.length) {
-          return { ok: false, code: 'invalid_region_edit', message: `任务 ${edit.basePromptId} 的第 ${idx + 1} 张产物不存在或已越界。` }
+        const resolved = await resolveAuthorizedRunArtifactImage(
+          { workbench: deps.workbench, assets: deps.assets },
+          { promptId: edit.basePromptId, artifactIndex: edit.baseArtifactIndex ?? 0, fallbackToFirstOnOob: false },
+        )
+        if (!resolved.ok) {
+          return { ok: false, code: 'invalid_region_edit', message: resolved.message }
         }
-        const artifact = runStatus.artifacts[idx]!
-        let matchedActiveImageAsset = false
-        if (deps.assets) {
-          const allForPrompt = typeof deps.assets.listAllByPromptId === 'function'
-            ? await deps.assets.listAllByPromptId(edit.basePromptId)
-            : await deps.assets.listByPromptId(edit.basePromptId)
-          const matched = allForPrompt.find(a => a.filePath === artifact.path)
-          if (matched?.trashedAt) {
-            return { ok: false, code: 'invalid_region_edit', message: '该产物已移入回收站，无法作为局部重绘底图。' }
-          }
-          if (matched && matched.kind !== 'image') {
-            return { ok: false, code: 'invalid_region_edit', message: '仅支持对图像产物进行局部重绘。' }
-          }
-          if (matched) {
-            assetId = matched.id
-            matchedActiveImageAsset = true
-          }
-        }
-        if (!deps.workbench.isAuthorizedPath(artifact.path)) {
-          return { ok: false, code: 'invalid_region_edit', message: '底图路径未通过授权校验。' }
-        }
-        if (!matchedActiveImageAsset) {
-          const head = readFileHeadBytes(artifact.path, 64)
-          if (!head || !detectImageType(head)) {
-            return { ok: false, code: 'invalid_region_edit', message: '该任务产物不是受支持的图像文件。' }
-          }
-        }
-        basePath = artifact.path
+        basePath = resolved.filePath
+        if (resolved.assetId) assetId = resolved.assetId
         promptId = edit.basePromptId
       } else if (edit.baseUploadId) {
         const baseUpload = deps.workbench.resolveUpload(edit.baseUploadId)

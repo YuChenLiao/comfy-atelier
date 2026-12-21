@@ -10,6 +10,7 @@ import {
 } from 'agent-comfyui-workbench-core/materials'
 import type { MaterialCollection, MaterialEntry, MaterialRole } from 'agent-comfyui-workbench-core/materials'
 import type { materialCollections, materialEntries } from '../database/schema.js'
+import { isWithinRoot, resolveRealPathWithinRoot, writeFileAtomic } from '../workbench/fs-utils.js'
 
 export const SAFE_ID_RE = /^[a-zA-Z0-9_-]{1,64}$/
 export const SAFE_SLOT_RE = /^[a-zA-Z0-9_-]{1,40}$/
@@ -78,9 +79,16 @@ export function resolveInside(rootDir: string, relativePath: string): string {
   if (normalized.startsWith('/') || /^[A-Za-z]:/.test(normalized) || normalized.includes('..')) {
     throw new BadRequestException(`非法路径：${relativePath}`)
   }
+  if (fs.existsSync(rootDir)) {
+    const real = resolveRealPathWithinRoot(rootDir, normalized, { allowMissingLeaf: true })
+    if (!real) {
+      throw new BadRequestException(`路径越界：${relativePath}`)
+    }
+    return real
+  }
   const base = path.resolve(rootDir)
   const full = path.resolve(base, normalized)
-  if (full !== base && !full.startsWith(`${base}${path.sep}`)) {
+  if (!isWithinRoot(base, full)) {
     throw new BadRequestException(`路径越界：${relativePath}`)
   }
   return full
@@ -236,9 +244,7 @@ export function writeMaterializedUpload(
   fs.mkdirSync(targetDir, { recursive: true })
   const fileName = `${sanitizeSegment(packId)}_${sanitizeSegment(entryId)}_${sanitizeSegment(slot)}.${ext}`
   const targetPath = resolveInside(targetDir, fileName)
-  const tmpPath = `${targetPath}.${crypto.randomBytes(4).toString('hex')}.tmp`
-  fs.writeFileSync(tmpPath, buffer)
-  fs.renameSync(tmpPath, targetPath)
+  writeFileAtomic(targetPath, buffer)
   pruneMaterializedDir(targetDir)
   return { filePath: targetPath, mediaType }
 }

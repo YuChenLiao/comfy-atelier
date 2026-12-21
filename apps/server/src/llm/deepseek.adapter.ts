@@ -1,6 +1,12 @@
 import crypto from 'node:crypto'
 import type { MessageDto, ModelInfo } from '@atelier/shared'
-import { formatNoticeText, formatRegionEditPrompt } from './llm.types.js'
+import {
+  formatAssetRefPrompt,
+  formatImageRefPrompt,
+  formatMaterialRefPrompt,
+  formatNoticeText,
+  formatRegionEditPrompt,
+} from './llm.types.js'
 import type { LlmAdapter, LlmStreamChunk, LlmTurnInput } from './llm.types.js'
 
 export type OpenAiContentPart =
@@ -71,7 +77,7 @@ export function buildDeepSeekMessages(
         if (p.type === 'text') texts.push(p.text)
         else if (p.type === 'notice') texts.push(formatNoticeText(p.text))
         else if (p.type === 'image') {
-          imgRefs.push(`[用户参考图本地路径: ${p.path}${p.name ? ` (${p.name})` : ''}]`)
+          imgRefs.push(formatImageRefPrompt(p))
           if (!skipInline) {
             const img = inlineImageMap?.get(p.path)
             if (img) {
@@ -79,14 +85,7 @@ export function buildDeepSeekMessages(
             }
           }
         } else if (p.type === 'asset_ref') {
-          const dims = p.width && p.height ? ` | 尺寸=${p.width}x${p.height}` : ''
-          const wf = p.workflowId ? ` | 工作流=${p.workflowId}` : ''
-          const seed = p.seed ? ` | seed=${p.seed}` : ''
-          const summary = p.promptSummary ? ` | 摘要="${p.promptSummary}"` : ''
-          imgRefs.push(
-            `[引用资产 assetId=${p.assetId} | 文件=${p.name} | 路径=${p.path}${wf}${dims}${seed}${summary}]`
-            + `（如需完整正/负提示词与全部参数，请调用 atelier_inspect_asset(assetId="${p.assetId}")）`,
-          )
+          imgRefs.push(formatAssetRefPrompt(p))
           if (!skipInline && p.kind === 'image') {
             const img = inlineImageMap?.get(p.path)
             if (img) {
@@ -94,14 +93,7 @@ export function buildDeepSeekMessages(
             }
           }
         } else if (p.type === 'material_ref') {
-          const role = p.role ? ` | 角色=${p.role}` : ''
-          const slot = p.slot ? ` | 槽位=${p.slot}` : ''
-          const kind = p.kind === 'collection' ? ' | 类型=组合卡' : ''
-          const summary = p.promptSummary ? ` | 摘要="${p.promptSummary}"` : ''
-          imgRefs.push(
-            `[引用素材 ref=${p.ref} | 名称="${p.name}"${kind}${role}${slot}${summary}]`
-            + `（如需完整提示词、设计要点、组合卡成员或将参考图落盘给图槽，请调用 atelier_inspect_material(ref="${p.ref}", kind="${p.kind}"${p.slot ? `, slot="${p.slot}"` : ''})）`,
-          )
+          imgRefs.push(formatMaterialRefPrompt(p))
           if (!skipInline && resolvedMaterialImages) {
             const matKey = `${p.ref}#${p.slot ?? ''}`
             const img = resolvedMaterialImages.get(matKey)

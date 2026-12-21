@@ -1,18 +1,6 @@
-import crypto from 'node:crypto'
-import fs from 'node:fs'
-import path from 'node:path'
-import { ensureDir, readToggles } from 'agent-comfyui-workbench-core/foundation'
+import { readToggles } from 'agent-comfyui-workbench-core/foundation'
 import type { CloudProfilesFile, TogglePatch, Toggles } from 'agent-comfyui-workbench-core/foundation'
-
-function readRawJsonObject(filePath: string): Record<string, unknown> {
-  try {
-    const parsed: unknown = JSON.parse(fs.readFileSync(filePath, 'utf8'))
-    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
-    return { ...(parsed as Record<string, unknown>) }
-  } catch {
-    return {}
-  }
-}
+import { readJsonObjectSafe, writeFileAtomic } from './fs-utils.js'
 
 export function readRunToggles(filePath: string): Toggles {
   return readToggles(filePath)
@@ -24,7 +12,7 @@ export function readRunToggles(filePath: string): Toggles {
  * always targets `~/.dsh-comfyui-workbench/settings.json`).
  */
 export function writeRunToggles(filePath: string, patch: TogglePatch): Toggles {
-  const raw = readRawJsonObject(filePath)
+  const raw = readJsonObjectSafe(filePath)
   if (patch.progressStream === null) delete raw.progressStream
   else if (typeof patch.progressStream === 'boolean') raw.progressStream = patch.progressStream
 
@@ -36,28 +24,14 @@ export function writeRunToggles(filePath: string, patch: TogglePatch): Toggles {
     raw.notifyMode = patch.notifyMode
   }
 
-  ensureDir(path.dirname(filePath))
-  const tmpPath = `${filePath}.tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}`
-  fs.writeFileSync(tmpPath, `${JSON.stringify(raw, null, 2)}\n`, 'utf8')
-  fs.renameSync(tmpPath, filePath)
+  writeFileAtomic(filePath, `${JSON.stringify(raw, null, 2)}\n`)
   return readToggles(filePath)
 }
 
 /**
  * Atomically persists `cloud-profiles.json` with a collision-free random tmp
- * suffix and 0600 permissions on POSIX.
+ * suffix, cleanup on error, and 0600 permissions on POSIX.
  */
 export function writeCloudProfilesAtomic(file: CloudProfilesFile, filePath: string): void {
-  ensureDir(path.dirname(filePath))
-  const tmpPath = `${filePath}.tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}`
-  const body = `${JSON.stringify(file, null, 2)}\n`
-  fs.writeFileSync(tmpPath, body, { encoding: 'utf8', mode: 0o600 })
-  fs.renameSync(tmpPath, filePath)
-  if (process.platform !== 'win32') {
-    try {
-      fs.chmodSync(filePath, 0o600)
-    } catch {
-      // ignore chmod errors on unsupported filesystems
-    }
-  }
+  writeFileAtomic(filePath, `${JSON.stringify(file, null, 2)}\n`, { mode: 0o600 })
 }
