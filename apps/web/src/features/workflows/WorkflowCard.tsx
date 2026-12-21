@@ -13,6 +13,7 @@ import type {
   WorkflowUpdateInput,
 } from '@atelier/shared'
 import { api } from '../../api/client.js'
+import { WorkflowCloudSection } from './WorkflowCloudSection.js'
 
 const SKILL_SKELETON = [
   '## 适用场景',
@@ -32,6 +33,7 @@ interface WorkflowCardProps {
   open: boolean
   detail?: WorkflowSurfaceDto
   workflowBundleCap?: boolean
+  runninghubMode?: boolean
   onToggleOpen: () => void
   onEnabled: (next: boolean) => void
   onSave: (body: WorkflowUpdateInput) => void
@@ -47,6 +49,7 @@ export function WorkflowCard({
   open,
   detail,
   workflowBundleCap = true,
+  runninghubMode = false,
   onToggleOpen,
   onEnabled,
   onSave,
@@ -57,20 +60,33 @@ export function WorkflowCard({
   const [titleDraft, setTitleDraft] = useState(item.title)
   const [noteDraft, setNoteDraft] = useState(item.description)
   const [skillDraft, setSkillDraft] = useState(detail?.skill ?? '')
+  const [rhWebappDraft, setRhWebappDraft] = useState(item.cloud?.webappId ?? '')
+  const [rhWorkflowDraft, setRhWorkflowDraft] = useState(item.cloud?.workflowId ?? '')
   const [skillOpen, setSkillOpen] = useState(false)
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
 
-  const syncedMetaRef = useRef({ title: item.title, description: item.description })
+  const syncedMetaRef = useRef({
+    title: item.title,
+    description: item.description,
+    webappId: item.cloud?.webappId ?? '',
+    workflowId: item.cloud?.workflowId ?? '',
+  })
   useEffect(() => {
+    const nextWebapp = item.cloud?.webappId ?? ''
+    const nextWorkflow = item.cloud?.workflowId ?? ''
     if (
       syncedMetaRef.current.title === item.title
       && syncedMetaRef.current.description === item.description
+      && syncedMetaRef.current.webappId === nextWebapp
+      && syncedMetaRef.current.workflowId === nextWorkflow
     ) return
-    syncedMetaRef.current = { title: item.title, description: item.description }
+    syncedMetaRef.current = { title: item.title, description: item.description, webappId: nextWebapp, workflowId: nextWorkflow }
     setTitleDraft(item.title)
     setNoteDraft(item.description)
-  }, [item.title, item.description])
+    setRhWebappDraft(nextWebapp)
+    setRhWorkflowDraft(nextWorkflow)
+  }, [item.title, item.description, item.cloud?.webappId, item.cloud?.workflowId])
 
   const syncedSkillRef = useRef<string | undefined>(detail?.skill)
   useEffect(() => {
@@ -81,18 +97,35 @@ export function WorkflowCard({
   }, [detail])
 
   const skillDirty = detail !== undefined && skillDraft !== detail.skill
-  const dirty = titleDraft !== item.title || noteDraft !== item.description || skillDirty
+  const rhDirty = rhWebappDraft.trim() !== (item.cloud?.webappId ?? '')
+    || rhWorkflowDraft.trim() !== (item.cloud?.workflowId ?? '')
+  const dirty = titleDraft !== item.title || noteDraft !== item.description || skillDirty || rhDirty
 
-  const buildSaveBody = (): WorkflowUpdateInput => ({
-    title: titleDraft.trim(),
-    description: noteDraft.trim(),
-    ...(skillDirty
-      ? {
-          skill: skillDraft,
-          ...(detail?.skillHash ? { expectSkillHash: detail.skillHash } : {}),
-        }
-      : {}),
-  })
+  const buildSaveBody = (): WorkflowUpdateInput => {
+    const webappId = rhWebappDraft.trim()
+    const workflowId = rhWorkflowDraft.trim()
+    return {
+      title: titleDraft.trim(),
+      description: noteDraft.trim(),
+      ...(skillDirty
+        ? {
+            skill: skillDraft,
+            ...(detail?.skillHash ? { expectSkillHash: detail.skillHash } : {}),
+          }
+        : {}),
+      ...(rhDirty
+        ? {
+            cloud: webappId === '' && workflowId === ''
+              ? null
+              : {
+                  provider: 'runninghub' as const,
+                  ...(webappId !== '' ? { webappId } : {}),
+                  ...(workflowId !== '' ? { workflowId } : {}),
+                },
+          }
+        : {}),
+    }
+  }
 
   const deadNodes = audit?.dead.find(r => r.workflowId === item.workflowId)?.missingNodes ?? []
   const degradedModels = audit?.degraded.find(r => r.workflowId === item.workflowId)?.missingModels ?? []
@@ -303,6 +336,16 @@ export function WorkflowCard({
                 </div>
               )}
             </div>
+          )}
+
+          {(runninghubMode || Boolean(item.cloud)) && (
+            <WorkflowCloudSection
+              webappId={rhWebappDraft}
+              workflowId={rhWorkflowDraft}
+              disabled={saving}
+              onWebappIdChange={setRhWebappDraft}
+              onWorkflowIdChange={setRhWorkflowDraft}
+            />
           )}
 
           {item.modelHint && (

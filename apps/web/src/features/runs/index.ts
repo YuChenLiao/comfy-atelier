@@ -1,5 +1,7 @@
 export { GenerationRunCard } from './GenerationRunCard.js'
 export { ArtifactLightbox } from './ArtifactLightbox.js'
+export { LightboxModalHost } from './LightboxModalHost.js'
+export type { LightboxState } from './LightboxModalHost.js'
 export { BatchGridCard } from './BatchGridCard.js'
 export type { BatchAddToChatOutcome } from './BatchGridCard.js'
 export { BatchCompareModal } from './BatchCompareModal.js'

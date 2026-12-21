@@ -1,3 +1,4 @@
+import type { CloudProviderId } from './compute.js'
 import type { EmbeddingPublicSettings, UpdateEmbeddingSettingsRequest } from './rag.js'
 
 export type LlmProviderId = 'deepseek' | 'gemini'
@@ -118,6 +119,8 @@ export interface WorkbenchStatusDto {
   serviceState: string
   baseUrl: string
   activeCloudName?: string
+  activeCloudProvider?: CloudProviderId
+  activeCloudProfileId?: string | null
   serviceManaged?: boolean
   workflowCount: number
   enabledWorkflowCount: number

@@ -7,12 +7,12 @@ import type {
   MaterialHitDto,
   MaterialRefPart,
   RunArtifact,
-  RunStatusDto,
 } from '@atelier/shared'
 import { api } from './api/client.js'
 import { AssetsPanel } from './features/assets/index.js'
 import { ChatTimeline, Composer, useChatSession } from './features/chat/index.js'
 import type { ComposerHandle } from './features/chat/index.js'
+import { ComputePanel } from './features/compute/index.js'
 import { KnowledgePanel } from './features/knowledge/index.js'
 import { RightPanelSlot, Sidebar, TopStatusBar } from './features/layout/index.js'
 import type { AtelierTheme, RightPanelTab } from './features/layout/index.js'
@@ -24,8 +24,8 @@ import {
   PersonalMaterialModal,
 } from './features/materials/index.js'
 import type { MaterialRefSelection } from './features/materials/index.js'
-import { ArtifactLightbox, mergeStatusMonotonic, resolveRunArtifactsToAssets } from './features/runs/index.js'
-import type { BatchAddToChatOutcome, BatchLightboxItem, RegionEditDraft } from './features/runs/index.js'
+import { LightboxModalHost, resolveRunArtifactsToAssets } from './features/runs/index.js'
+import type { BatchAddToChatOutcome, LightboxState, RegionEditDraft } from './features/runs/index.js'
 import { SettingsModal } from './features/settings/index.js'
 import type { SettingsModalTab } from './features/settings/index.js'
 import { WorkflowsPanel } from './features/workflows/index.js'
@@ -33,10 +33,6 @@ import { WorkflowsPanel } from './features/workflows/index.js'
 function readStorage(key: string): string | null {
   try { return localStorage.getItem(key) } catch { return null }
 }
-
-type LightboxState =
-  | { kind: 'run'; items: BatchLightboxItem[]; index: number }
-  | { kind: 'asset'; asset: AssetItemDto }
 
 export function App() {
   const session = useChatSession()
@@ -50,6 +46,7 @@ export function App() {
   const [materialsRefreshVersion, setMaterialsRefreshVersion] = useState(0)
   const [workflowsRefreshVersion, setWorkflowsRefreshVersion] = useState(0)
   const [ragRefreshVersion, setRagRefreshVersion] = useState(0)
+  const [computeRefreshVersion, setComputeRefreshVersion] = useState(0)
   const [saveAssetTarget, setSaveAssetTarget] = useState<AssetItemDto | null>(null)
   const [materialDetail, setMaterialDetail] = useState<{
     entry?: MaterialHitDto
@@ -190,6 +187,21 @@ export function App() {
     handleOpenAssetById(refPart.assetId)
   }
 
+  const handleOpenComputePanel = (): void => {
+    setGalleryExpanded(false)
+    setRightPanelOpen(true)
+    setRightPanelTab('compute')
+  }
+
+  const handleComputeChanged = (): void => {
+    void session.refreshWorkbench()
+    setWorkflowsRefreshVersion(v => v + 1)
+    setComputeRefreshVersion(v => v + 1)
+  }
+
+  const runninghubMode = session.workbench?.activeCloudProvider === 'runninghub'
+    || session.workbench?.capabilities.objectInfo === false
+
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-[var(--at-canvas)] text-[var(--at-ink)]">
       <Sidebar
@@ -251,6 +263,8 @@ export function App() {
           }}
           onRefreshWorkbench={session.refreshWorkbench}
           onWorkflowsBootstrapped={() => setWorkflowsRefreshVersion(v => v + 1)}
+          onOpenComputePanel={handleOpenComputePanel}
+          onComputeChanged={handleComputeChanged}
         />
 
         {session.errorBanner && (
@@ -342,6 +356,7 @@ export function App() {
               expanded={galleryExpanded}
               refreshVersion={workflowsRefreshVersion}
               workflowBundleCap={session.workbench?.capabilities.workflowBundle !== false}
+              runninghubMode={runninghubMode}
               onToggleExpand={() => setGalleryExpanded(v => !v)}
               onUseInChat={handleUseWorkflowInChat}
               onWorkflowsChanged={session.refreshWorkbench}
@@ -362,6 +377,17 @@ export function App() {
               onOpenMaterialByRef={handleOpenMaterialByRef}
             />
           )}
+          computeSlot={(
+            <ComputePanel
+              expanded={galleryExpanded}
+              refreshVersion={computeRefreshVersion}
+              onToggleExpand={() => setGalleryExpanded(v => !v)}
+              onComputeChanged={handleComputeChanged}
+              onRunConfigSettingsSync={patch => {
+                session.setSettings(prev => (prev ? { ...prev, ...patch } : prev))
+              }}
+            />
+          )}
         />
       )}
 
@@ -375,65 +401,27 @@ export function App() {
             session.setProvider(next.defaultProvider)
             session.setModel(next.defaultModel)
             setRagRefreshVersion(v => v + 1)
+            setComputeRefreshVersion(v => v + 1)
             void session.refreshModels()
           }}
         />
       )}
 
-      {lightbox && (() => {
-        if (lightbox.kind === 'asset') {
-          return (
-            <ArtifactLightbox
-              asset={lightbox.asset}
-              disabled={session.isBusy}
-              onClose={() => setLightbox(null)}
-              onAssetFavoriteToggle={asset => void handleAssetFavoriteToggle(asset)}
-              onAssetRerun={session.rerunAsset}
-              onAddAssetToChat={handleAddAssetToChat}
-              onApplyRegionEdit={handleApplyRegionEdit}
-            />
-          )
-        }
-        const activeItem = lightbox.items[lightbox.index] ?? lightbox.items[0]
-        if (!activeItem) return null
-        const dbRun = session.runsByPromptId.get(activeItem.promptId)
-        const liveRun = session.liveStatusByPromptId.get(activeItem.promptId)
-        const authoritativeStar = dbRun?.starred ?? activeItem.fallbackRun.starred
-        let resolvedRun: RunStatusDto = activeItem.fallbackRun
-        if (dbRun) {
-          resolvedRun = mergeStatusMonotonic(resolvedRun, {
-            promptId: dbRun.promptId,
-            state: dbRun.state,
-            workflowId: dbRun.workflowId,
-            vars: dbRun.vars,
-            artifacts: dbRun.artifacts,
-            starred: dbRun.starred,
-            error: dbRun.error ?? undefined,
-          }, authoritativeStar)
-        }
-        if (liveRun) {
-          resolvedRun = mergeStatusMonotonic(resolvedRun, liveRun, authoritativeStar)
-        }
-        const foundIdx = (resolvedRun.artifacts ?? []).findIndex(a => a.path === activeItem.artifact.path)
-        return (
-          <ArtifactLightbox
-            artifact={activeItem.artifact}
-            artifactIndex={foundIdx >= 0 ? foundIdx : undefined}
-            run={resolvedRun}
-            disabled={session.isBusy}
-            batchNav={lightbox.items.length > 1 ? {
-              index: lightbox.index,
-              total: lightbox.items.length,
-              onNavigate: nextIndex => setLightbox(prev => (prev?.kind === 'run' ? { ...prev, index: nextIndex } : prev)),
-            } : undefined}
-            onClose={() => setLightbox(null)}
-            onStarToggle={(pid, s) => void handleStarToggle(pid, s)}
-            onRerun={session.rerunRun}
-            onAddRunArtifactToChat={handleAddRunArtifactToChat}
-            onApplyRegionEdit={handleApplyRegionEdit}
-          />
-        )
-      })()}
+      <LightboxModalHost
+        lightbox={lightbox}
+        runsByPromptId={session.runsByPromptId}
+        liveStatusByPromptId={session.liveStatusByPromptId}
+        disabled={session.isBusy}
+        onClose={() => setLightbox(null)}
+        onNavigateRun={nextIndex => setLightbox(prev => (prev?.kind === 'run' ? { ...prev, index: nextIndex } : prev))}
+        onStarToggle={(pid, s) => void handleStarToggle(pid, s)}
+        onRerunRun={session.rerunRun}
+        onAddRunArtifactToChat={handleAddRunArtifactToChat}
+        onAssetFavoriteToggle={asset => void handleAssetFavoriteToggle(asset)}
+        onAssetRerun={session.rerunAsset}
+        onAddAssetToChat={handleAddAssetToChat}
+        onApplyRegionEdit={handleApplyRegionEdit}
+      />
       {saveAssetTarget && (
         <PersonalMaterialModal
           initial={{ mode: 'create', fromAsset: saveAssetTarget }}

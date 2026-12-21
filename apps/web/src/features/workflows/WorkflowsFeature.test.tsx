@@ -154,6 +154,51 @@ describe('Workflows grouping, WorkflowCard, and TopStatusBar popover', () => {
     fireEvent.click(screen.getByRole('button', { name: '环境自检' }))
     await waitFor(() => expect(screen.getByText('服务连通')).toBeInTheDocument())
   })
+
+  it('edits RunningHub cloud binding on WorkflowCard when runninghubMode is active', () => {
+    const onSave = vi.fn()
+    render(
+      <WorkflowCard
+        item={{
+          workflowId: 'wf-rh',
+          title: 'RH 模板',
+          description: '测试',
+          undescribed: false,
+          hasSkill: false,
+          model: '',
+          modelKind: '',
+          otherModels: [],
+          inputKinds: ['string'],
+          inputCount: 1,
+          imageSlots: [],
+          audioSlots: [],
+          basicCount: 1,
+          outputs: [{ kind: 'image', count: 1 }],
+          nodes: 4,
+          workflowHash: 'h1',
+          enabled: true,
+          presets: [],
+        }}
+        saving={false}
+        audit={null}
+        open
+        runninghubMode
+        onToggleOpen={() => {}}
+        onEnabled={() => {}}
+        onSave={onSave}
+        onRemovePreset={() => {}}
+        onUseInChat={() => {}}
+        onRemove={() => {}}
+      />,
+    )
+
+    fireEvent.change(screen.getByLabelText('RunningHub WebApp ID'), { target: { value: 'app-777' } })
+    fireEvent.change(screen.getByLabelText('RunningHub Workflow ID'), { target: { value: 'wf-888' } })
+    fireEvent.click(screen.getByRole('button', { name: /保存/ }))
+    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({
+      cloud: { provider: 'runninghub', webappId: 'app-777', workflowId: 'wf-888' },
+    }))
+  })
 })
 
 function assertGroupsOrder(groups: ReturnType<typeof groupWorkflows>) {

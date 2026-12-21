@@ -1,3 +1,11 @@
+import type { CloudProviderId } from './compute.js'
+
+export interface WorkflowCloudBindingDto {
+  provider: 'runninghub'
+  webappId?: string
+  workflowId?: string
+}
+
 export interface WorkflowSlotDto {
   name: string
   type: string
@@ -36,6 +44,7 @@ export interface WorkflowListItemDto {
   presets: string[]
   missingModels?: string[]
   modelHint?: string
+  cloud?: WorkflowCloudBindingDto
 }
 
 export interface WorkflowSurfaceDto {
@@ -55,6 +64,7 @@ export interface WorkflowSurfaceDto {
   skillHash: string
   missingModels?: string[]
   modelHint?: string
+  cloud?: WorkflowCloudBindingDto
 }
 
 export interface WorkflowListResponse {
@@ -69,6 +79,7 @@ export interface WorkflowUpdateInput {
   removePreset?: string
   skill?: string
   expectSkillHash?: string
+  cloud?: WorkflowCloudBindingDto | null
 }
 
 export interface WorkflowUpdateResult {
@@ -81,6 +92,7 @@ export interface WorkflowUpdateResult {
   skill: string
   skillHash: string
   skillSummary?: string
+  cloud?: WorkflowCloudBindingDto
 }
 
 export interface WorkflowAuditDto {
@@ -152,6 +164,8 @@ export interface ServiceStatsDto {
     objectInfo: boolean
   }
   activeCloudName?: string
+  activeCloudProvider?: CloudProviderId
+  activeCloudProfileId?: string | null
   service: {
     state: string
     managed?: boolean

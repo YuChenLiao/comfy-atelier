@@ -124,3 +124,23 @@ export function groupsToExpandForAudit(
     .filter(group => group.items.some(item => audited.has(item.workflowId)))
     .map(group => group.key)
 }
+
+export const WORKFLOW_FILTERS: Array<{ value: WorkflowFilter; label: string }> = [
+  { value: 'all', label: '全部' },
+  { value: 'enabled', label: '已启用' },
+  { value: 'image', label: '吃图' },
+  { value: 'warning', label: '有告警' },
+  { value: 'disabled', label: '已停用' },
+]
+
+export function prefKeyOf(group: WorkflowGroup): string {
+  return group.tail ? 'atelier-wf-group-tail' : `atelier-wf-group-${group.key}`
+}
+
+export function readBoolPref(key: string): boolean {
+  try { return localStorage.getItem(key) === '1' } catch { return false }
+}
+
+export function writeBoolPref(key: string, val: boolean): void {
+  try { localStorage.setItem(key, val ? '1' : '0') } catch { /* ignore */ }
+}

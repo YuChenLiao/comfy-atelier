@@ -1,5 +1,6 @@
 export { Sidebar } from './Sidebar.js'
 export { TopStatusBar } from './TopStatusBar.js'
 export type { AtelierTheme } from './TopStatusBar.js'
+export { ServiceStatusPopover } from './ServiceStatusPopover.js'
 export { RightPanelSlot } from './RightPanelSlot.js'
 export type { RightPanelTab } from './RightPanelSlot.js'

@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Activity, Cpu, Play, Square, Stethoscope, Trash2, Zap } from 'lucide-react'
-import type { ServiceStatsDto } from '@atelier/shared'
+import { Activity, Check, Cloud, Cpu, Play, SlidersHorizontal, Square, Stethoscope, Trash2, Zap } from 'lucide-react'
+import type { CloudProfilesStateDto, ServiceStatsDto } from '@atelier/shared'
 import { api } from '../../api/client.js'
 
 interface ServiceStatusPopoverProps {
   onRunDoctor: () => void
   onRefreshWorkbench?: () => void
+  onOpenComputePanel?: () => void
+  onComputeChanged?: () => void
 }
 
 function stateLabel(state: string | undefined, isCloud: boolean): string {
@@ -15,8 +17,15 @@ function stateLabel(state: string | undefined, isCloud: boolean): string {
   return '未连接'
 }
 
-export function ServiceStatusPopover({ onRunDoctor, onRefreshWorkbench }: ServiceStatusPopoverProps) {
+export function ServiceStatusPopover({
+  onRunDoctor,
+  onRefreshWorkbench,
+  onOpenComputePanel,
+  onComputeChanged,
+}: ServiceStatusPopoverProps) {
   const [stats, setStats] = useState<ServiceStatsDto | null>(null)
+  const [cloudState, setCloudState] = useState<CloudProfilesStateDto | null>(null)
+  const [switchingId, setSwitchingId] = useState<string | null>(null)
   const [busy, setBusy] = useState<'' | 'start' | 'stop' | 'free' | 'interrupt'>('')
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
@@ -29,6 +38,20 @@ export function ServiceStatusPopover({ onRunDoctor, onRefreshWorkbench }: Servic
       // keep previous snapshot on transient failure
     }
   }, [])
+
+  const pullCloud = useCallback(async () => {
+    if (typeof api.getCloudProfiles !== 'function') return
+    try {
+      const next = await api.getCloudProfiles()
+      setCloudState(next)
+    } catch {
+      // tolerate environments/tests where cloud profiles endpoint is unavailable
+    }
+  }, [])
+
+  useEffect(() => {
+    void pullCloud()
+  }, [pullCloud])
 
   useEffect(() => {
     let alive = true
@@ -86,6 +109,24 @@ export function ServiceStatusPopover({ onRunDoctor, onRefreshWorkbench }: Servic
     }
   }
 
+  const switchCompute = async (profileId: string | null, label: string): Promise<void> => {
+    setSwitchingId(profileId ?? '__local__')
+    setNotice('')
+    setError('')
+    try {
+      const next = await api.activateCloudProfile(profileId)
+      setCloudState(next)
+      setNotice(next.mode === 'local' ? '已切换至本机 ComfyUI' : `已切换至 ${label}`)
+      await pull()
+      onComputeChanged?.()
+      onRefreshWorkbench?.()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setSwitchingId(null)
+    }
+  }
+
   const isCloud = stats?.mode === 'cloud'
   const localService = stats?.capabilities.localService ?? !isCloud
   const svcState = stats?.service.state
@@ -127,6 +168,64 @@ export function ServiceStatusPopover({ onRunDoctor, onRefreshWorkbench }: Servic
       {stats?.service.detail && !online && (
         <div className="mt-2 rounded-lg bg-[var(--at-elevated)] px-2.5 py-1.5 text-[11px] text-[var(--at-ink-secondary)]">
           {stats.service.detail}
+        </div>
+      )}
+
+      {/* 快速切换算力 */}
+      {cloudState && (
+        <div className="mt-3 border-t border-[var(--at-border)] pt-2.5">
+          <div className="mb-1.5 flex items-center justify-between text-[11px] text-[var(--at-ink-secondary)]">
+            <span className="font-medium">快速切换算力</span>
+            <span className="text-[10px] text-[var(--at-ink-muted)]">免重启</span>
+          </div>
+          <div className="max-h-32 space-y-1 overflow-y-auto">
+            <button
+              type="button"
+              disabled={switchingId !== null || (!isCloud && cloudState.mode === 'local')}
+              onClick={() => void switchCompute(null, '本机 ComfyUI')}
+              className={`flex w-full items-center justify-between gap-2 rounded-lg border px-2 py-1 text-left text-[11px] transition disabled:cursor-default ${
+                cloudState.mode === 'local'
+                  ? 'border-[var(--at-accent-border)] bg-[var(--at-accent-soft)] text-[var(--at-accent)]'
+                  : 'border-[var(--at-border)] bg-[var(--at-elevated)] text-[var(--at-ink)] hover:border-[var(--at-accent-border)]'
+              }`}
+            >
+              <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
+                <Cpu className="h-3 w-3 shrink-0" />
+                <span className="truncate">本机 ComfyUI</span>
+              </span>
+              {cloudState.mode === 'local' ? (
+                <Check className="h-3 w-3 shrink-0" />
+              ) : switchingId === '__local__' ? (
+                <span className="shrink-0 text-[10px]">切换中…</span>
+              ) : null}
+            </button>
+            {cloudState.profiles.map(item => {
+              const active = cloudState.mode === 'cloud' && cloudState.activeProfileId === item.id
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  disabled={switchingId !== null || active}
+                  onClick={() => void switchCompute(item.id, item.name)}
+                  className={`flex w-full items-center justify-between gap-2 rounded-lg border px-2 py-1 text-left text-[11px] transition disabled:cursor-default ${
+                    active
+                      ? 'border-[var(--at-accent-border)] bg-[var(--at-accent-soft)] text-[var(--at-accent)]'
+                      : 'border-[var(--at-border)] bg-[var(--at-elevated)] text-[var(--at-ink)] hover:border-[var(--at-accent-border)]'
+                  }`}
+                >
+                  <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
+                    <Cloud className="h-3 w-3 shrink-0" />
+                    <span className="truncate">{item.name}</span>
+                  </span>
+                  {active ? (
+                    <Check className="h-3 w-3 shrink-0" />
+                  ) : switchingId === item.id ? (
+                    <span className="shrink-0 text-[10px]">切换中…</span>
+                  ) : null}
+                </button>
+              )
+            })}
+          </div>
         </div>
       )}
 
@@ -234,6 +333,16 @@ export function ServiceStatusPopover({ onRunDoctor, onRefreshWorkbench }: Servic
           <Stethoscope className="h-3 w-3" />
           环境自检
         </button>
+        {onOpenComputePanel && (
+          <button
+            type="button"
+            onClick={onOpenComputePanel}
+            className="inline-flex items-center gap-1 rounded-lg border border-[var(--at-border-strong)] bg-[var(--at-elevated)] px-2.5 py-1 text-[11px] text-[var(--at-ink)] hover:border-[var(--at-accent-border)] hover:text-[var(--at-accent)]"
+          >
+            <SlidersHorizontal className="h-3 w-3" />
+            打开运行配置
+          </button>
+        )}
         {canStop && (
           <button
             type="button"

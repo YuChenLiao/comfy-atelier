@@ -16,6 +16,8 @@ interface TopStatusBarProps {
   onToggleRightPanel: () => void
   onRefreshWorkbench?: () => void
   onWorkflowsBootstrapped?: () => void
+  onOpenComputePanel?: () => void
+  onComputeChanged?: () => void
 }
 
 export function TopStatusBar({
@@ -26,6 +28,8 @@ export function TopStatusBar({
   onToggleRightPanel,
   onRefreshWorkbench,
   onWorkflowsBootstrapped,
+  onOpenComputePanel,
+  onComputeChanged,
 }: TopStatusBarProps) {
   const [popoverOpen, setPopoverOpen] = useState(false)
   const [doctor, setDoctor] = useState<DoctorModalState | null>(null)
@@ -65,8 +69,13 @@ export function TopStatusBar({
     }
   }
 
-  const handleDoctorAction = async (kind: Exclude<DoctorActionKind, 'open-settings'>): Promise<void> => {
+  const handleDoctorAction = async (kind: DoctorActionKind): Promise<void> => {
     try {
+      if (kind === 'open-settings') {
+        setDoctor(null)
+        onOpenComputePanel?.()
+        return
+      }
       if (kind === 'bootstrap') {
         await api.bootstrapWorkflows()
         onWorkflowsBootstrapped?.()
@@ -124,6 +133,13 @@ export function TopStatusBar({
             <ServiceStatusPopover
               onRunDoctor={() => void runDoctor()}
               onRefreshWorkbench={onRefreshWorkbench}
+              onOpenComputePanel={onOpenComputePanel
+                ? () => {
+                    setPopoverOpen(false)
+                    onOpenComputePanel()
+                  }
+                : undefined}
+              onComputeChanged={onComputeChanged}
             />
           )}
         </div>

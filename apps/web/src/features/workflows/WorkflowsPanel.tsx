@@ -19,9 +19,13 @@ import {
   groupsToExpandForAudit,
   groupWorkflows,
   isFiltering,
+  prefKeyOf,
+  readBoolPref,
   resolveExpanded,
+  WORKFLOW_FILTERS,
+  writeBoolPref,
 } from './grouping.js'
-import type { WorkflowFilter, WorkflowGroup } from './grouping.js'
+import type { WorkflowFilter } from './grouping.js'
 import { WorkflowCard } from './WorkflowCard.js'
 import { WorkflowImportModal } from './WorkflowImportModal.js'
 import type { DroppedWorkflowDraft } from './WorkflowImportModal.js'
@@ -30,35 +34,19 @@ interface WorkflowsPanelProps {
   expanded: boolean
   refreshVersion?: number
   workflowBundleCap?: boolean
+  runninghubMode?: boolean
   onToggleExpand: () => void
   onUseInChat: (workflowId: string) => void
   onWorkflowsChanged?: () => void
 }
 
-const FILTERS: Array<{ value: WorkflowFilter; label: string }> = [
-  { value: 'all', label: '全部' },
-  { value: 'enabled', label: '已启用' },
-  { value: 'image', label: '吃图' },
-  { value: 'warning', label: '有告警' },
-  { value: 'disabled', label: '已停用' },
-]
-
-function prefKeyOf(group: WorkflowGroup): string {
-  return group.tail ? 'atelier-wf-group-tail' : `atelier-wf-group-${group.key}`
-}
-
-function readBoolPref(key: string): boolean {
-  try { return localStorage.getItem(key) === '1' } catch { return false }
-}
-
-function writeBoolPref(key: string, val: boolean): void {
-  try { localStorage.setItem(key, val ? '1' : '0') } catch { /* ignore */ }
-}
+const FILTERS = WORKFLOW_FILTERS
 
 export function WorkflowsPanel({
   expanded,
   refreshVersion = 0,
   workflowBundleCap = true,
+  runninghubMode = false,
   onToggleExpand,
   onUseInChat,
   onWorkflowsChanged,
@@ -101,8 +89,9 @@ export function WorkflowsPanel({
   }, [])
 
   useEffect(() => {
+    setAudit(null)
     void load(false)
-  }, [load, refreshVersion])
+  }, [load, refreshVersion, runninghubMode])
 
   useEffect(() => {
     if (items.length === 0) return
@@ -128,23 +117,28 @@ export function WorkflowsPanel({
     setSaving(prev => ({ ...prev, [id]: true }))
     try {
       const next = await api.updateWorkflow(id, body)
-      setItems(prev => prev.map(it => (it.workflowId === id ? { ...it, ...next } : it)))
+      setItems(prev => prev.map(it => {
+        if (it.workflowId !== id) return it
+        const merged: WorkflowListItemDto = { ...it, ...next }
+        if (next.cloud === undefined) delete merged.cloud
+        return merged
+      }))
       setDetails(prev => {
         const cur = prev[id]
         if (!cur) return prev
-        return {
-          ...prev,
-          [id]: {
-            ...cur,
-            enabled: next.enabled,
-            title: next.title,
-            description: next.description,
-            presets: next.presets,
-            hasSkill: next.hasSkill,
-            skill: next.skill,
-            skillHash: next.skillHash,
-          },
+        const merged: WorkflowSurfaceDto = {
+          ...cur,
+          enabled: next.enabled,
+          title: next.title,
+          description: next.description,
+          presets: next.presets,
+          hasSkill: next.hasSkill,
+          skill: next.skill,
+          skillHash: next.skillHash,
+          ...(next.cloud ? { cloud: next.cloud } : {}),
         }
+        if (next.cloud === undefined) delete merged.cloud
+        return { ...prev, [id]: merged }
       })
       showToast('已保存')
       setError('')
@@ -453,6 +447,7 @@ export function WorkflowsPanel({
                           open={openCard === item.workflowId}
                           detail={details[item.workflowId]}
                           workflowBundleCap={workflowBundleCap}
+                          runninghubMode={runninghubMode}
                           onToggleOpen={() => {
                             const next = openCard === item.workflowId ? '' : item.workflowId
                             setOpenCard(next)

@@ -29,6 +29,7 @@ import type {
   WorkflowAuditDto,
   WorkflowBootstrapResultDto,
   WorkflowBundlePreviewDto,
+  WorkflowCloudBindingDto,
   WorkflowImportResultDto,
   WorkflowListItemDto,
   WorkflowListResponse,
@@ -46,11 +47,57 @@ function assertSafeId(id: string): string {
   return id
 }
 
+function extractRunningHubCloud(meta: unknown): WorkflowCloudBindingDto | undefined {
+  if (!meta || typeof meta !== 'object') return undefined
+  const cloud = (meta as { cloud?: unknown }).cloud
+  if (!cloud || typeof cloud !== 'object') return undefined
+  const bag = cloud as { provider?: unknown; webappId?: unknown; workflowId?: unknown }
+  if (bag.provider !== 'runninghub') return undefined
+  const webappId = typeof bag.webappId === 'string' ? bag.webappId.trim() : ''
+  const workflowId = typeof bag.workflowId === 'string' ? bag.workflowId.trim() : ''
+  if (!webappId && !workflowId) return undefined
+  return {
+    provider: 'runninghub',
+    ...(webappId ? { webappId } : {}),
+    ...(workflowId ? { workflowId } : {}),
+  }
+}
+
+function normalizeCloudInput(raw: unknown): WorkflowCloudBindingDto | null | undefined {
+  if (raw === undefined) return undefined
+  if (raw === null) return null
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new BadRequestException('cloud 映射必须是对象或 null')
+  }
+  const bag = raw as { provider?: unknown; webappId?: unknown; workflowId?: unknown }
+  if (bag.provider !== 'runninghub') {
+    throw new BadRequestException('当前仅支持 provider="runninghub" 的工作流云端映射')
+  }
+  if (bag.webappId !== undefined && typeof bag.webappId !== 'string') {
+    throw new BadRequestException('cloud.webappId 必须是字符串')
+  }
+  if (bag.workflowId !== undefined && typeof bag.workflowId !== 'string') {
+    throw new BadRequestException('cloud.workflowId 必须是字符串')
+  }
+  const webappId = (bag.webappId ?? '').trim()
+  const workflowId = (bag.workflowId ?? '').trim()
+  if (webappId.length > 128 || workflowId.length > 128) {
+    throw new BadRequestException('RunningHub ID 长度不能超过 128 个字符')
+  }
+  if (!webappId && !workflowId) return null
+  return {
+    provider: 'runninghub',
+    ...(webappId ? { webappId } : {}),
+    ...(workflowId ? { workflowId } : {}),
+  }
+}
+
 function toListItem(
   surface: WorkflowIOSurface,
   available: ReadonlySet<string> | null,
   presetsRaw?: unknown,
   skill?: Pick<WorkflowSkill, 'hash' | 'summary'>,
+  meta?: unknown,
 ): WorkflowListItemDto {
   const primary = surface.models.find(m => m.primary === true) ?? surface.models[0]
   const presets = Object.keys(normalizedPresets(presetsRaw))
@@ -59,6 +106,7 @@ function toListItem(
   const modelHint = missing.length > 0 && available
     ? `本机没有：${missing.join('、')}。可用替代：${suggestModels(available, primary?.kind ?? 'checkpoint').join('、') || '（无）'}`
     : undefined
+  const cloud = extractRunningHubCloud(meta)
 
   return {
     workflowId: surface.workflowId,
@@ -82,6 +130,7 @@ function toListItem(
     presets,
     ...(missing.length > 0 ? { missingModels: missing } : {}),
     ...(modelHint ? { modelHint } : {}),
+    ...(cloud ? { cloud } : {}),
   }
 }
 
@@ -127,7 +176,7 @@ export class WorkflowsService {
       ? entries.filter(e => e.surface.inputs.some(s => s.type.toLowerCase() === wantInput))
       : entries
     return {
-      workflows: filtered.map(e => toListItem(e.surface, available, e.meta?.presets, e.skill)),
+      workflows: filtered.map(e => toListItem(e.surface, available, e.meta?.presets, e.skill, e.meta)),
       ...(broken.length > 0 ? { broken } : {}),
     }
   }
@@ -147,6 +196,7 @@ export class WorkflowsService {
       ? `本机没有：${missing.join('、')}。可用替代：${suggestModels(available, primary?.kind ?? 'checkpoint').join('、') || '（无）'}`
       : undefined
 
+    const cloud = extractRunningHubCloud(entry.meta)
     return {
       workflowId: surface.workflowId,
       title: surface.title,
@@ -171,6 +221,7 @@ export class WorkflowsService {
       skillHash: entry.skill?.hash ?? '',
       ...(missing.length > 0 ? { missingModels: missing } : {}),
       ...(modelHint ? { modelHint } : {}),
+      ...(cloud ? { cloud } : {}),
     }
   }
 
@@ -216,13 +267,19 @@ export class WorkflowsService {
       }
     }
 
-    // Explicitly excludes `cloud` (managed separately in future Run & Cloud Config page).
+    const cloudPatch = normalizeCloudInput(input.cloud)
     const hasMetaPatch = typeof input.title === 'string'
       || typeof input.description === 'string'
       || typeof input.enabled === 'boolean'
       || presetsAfterDelete !== undefined
+      || cloudPatch !== undefined
     if (hasMetaPatch) {
-      const baseMeta = { ...(entry.meta ?? {}) }
+      const baseMeta: Record<string, unknown> = { ...(entry.meta ?? {}) }
+      if (cloudPatch === null) {
+        delete baseMeta.cloud
+      } else if (cloudPatch !== undefined) {
+        baseMeta.cloud = cloudPatch
+      }
       writeMeta(this.workflowsDir, id, {
         ...baseMeta,
         ...(typeof input.title === 'string' ? { title: input.title.trim() } : {}),
@@ -235,6 +292,7 @@ export class WorkflowsService {
     }
 
     const updated = readEntry(this.workflowsDir, id)
+    const updatedCloud = extractRunningHubCloud(updated?.meta)
     this.notifyExternalChange()
     return {
       workflowId: id,
@@ -246,6 +304,7 @@ export class WorkflowsService {
       skill: updated?.skill?.content ?? '',
       skillHash: updated?.skill?.hash ?? '',
       ...(updated?.skill?.summary ? { skillSummary: updated.skill.summary } : {}),
+      ...(updatedCloud ? { cloud: updatedCloud } : {}),
     }
   }
 

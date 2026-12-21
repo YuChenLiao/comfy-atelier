@@ -82,12 +82,16 @@ export async function getServiceStats(workbench: WorkbenchService): Promise<Serv
   }
 
   const recent = (driver.runs.list({ limit: 20 }) ?? []) as unknown[]
-  const activeCloudName = workbench.getActiveCloudName()
+  const activeCloudName = workbench.getActiveCloudName?.()
+  const activeCloudProvider = workbench.getActiveCloudProvider?.()
+  const activeCloudProfileId = workbench.getActiveCloudProfileId?.()
   return {
     ok: true,
     mode: driver.mode,
     capabilities: { ...driver.capabilities },
     ...(activeCloudName ? { activeCloudName } : {}),
+    ...(activeCloudProvider ? { activeCloudProvider } : {}),
+    ...(activeCloudProfileId !== undefined ? { activeCloudProfileId } : {}),
     service: {
       state: svc.state,
       ...(typeof svc.managed === 'boolean' ? { managed: svc.managed } : {}),

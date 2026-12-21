@@ -219,24 +219,31 @@ export async function executeInterruptRunningRuns(
   deps: RunActionDeps,
 ): Promise<{ ok: boolean; cancelledCount: number; message?: string }> {
   const runsOps = deps.workbench.runtime.driver.runs
-  const includeQueued = !deps.workbench.runtime.driver.capabilities.objectInfo
-  const targetStates: RunState[] = includeQueued ? ['running', 'queued'] : ['running']
-  const targetStateSet = new Set<string>(targetStates)
-
+  const allActiveStates: RunState[] = ['running', 'queued']
   const candidateIds = new Set<string>()
+  const isPerTask = (pid: string): boolean => (
+    typeof deps.workbench.isPerTaskPrompt === 'function'
+      ? deps.workbench.isPerTaskPrompt(pid)
+      : !deps.workbench.runtime.driver.capabilities.objectInfo
+  )
   const memList = (runsOps.list({ limit: 50 }) ?? []) as Array<{ promptId?: unknown; state?: unknown }>
   for (const item of memList) {
-    if (typeof item.promptId === 'string' && item.promptId && targetStateSet.has(String(item.state))) {
-      candidateIds.add(item.promptId)
+    const pid = typeof item.promptId === 'string' ? item.promptId : ''
+    if (!pid) continue
+    const st = String(item.state)
+    if (st === 'running' || (st === 'queued' && isPerTask(pid))) {
+      candidateIds.add(pid)
     }
   }
   const dbRows = await deps.db
     .select()
     .from(generationRuns)
-    .where(inArray(generationRuns.state, targetStates))
+    .where(inArray(generationRuns.state, allActiveStates))
   const rowByPromptId = new Map(dbRows.map(r => [r.promptId, r]))
   for (const row of dbRows) {
-    candidateIds.add(row.promptId)
+    if (row.state === 'running' || isPerTask(row.promptId)) {
+      candidateIds.add(row.promptId)
+    }
   }
 
   let sent = false
@@ -253,6 +260,13 @@ export async function executeInterruptRunningRuns(
       ok: false,
       cancelledCount: 0,
       message: errorMessage ?? '中断请求未发出：ComfyUI 未连接或拒绝',
+    }
+  }
+
+  for (const row of dbRows) {
+    const memAfter = runsOps.get?.(row.promptId) as MemRunLike | undefined
+    if (memAfter?.state === 'cancelled') {
+      candidateIds.add(row.promptId)
     }
   }
 

@@ -11,10 +11,10 @@ export interface DoctorModalState {
 interface DoctorModalProps {
   state: DoctorModalState
   onClose: () => void
-  onAction: (kind: Exclude<DoctorActionKind, 'open-settings'>) => void
+  onAction: (kind: DoctorActionKind) => void
 }
 
-const ACTIONABLE_KINDS = new Set<string>(['bootstrap', 'start-service', 'discover', 'copy-report'])
+const ACTIONABLE_KINDS = new Set<string>(['bootstrap', 'start-service', 'discover', 'copy-report', 'open-settings'])
 
 export function DoctorModal({ state, onClose, onAction }: DoctorModalProps) {
   return (
@@ -84,7 +84,7 @@ export function DoctorModal({ state, onClose, onAction }: DoctorModalProps) {
                     {item.action && ACTIONABLE_KINDS.has(item.action.kind) && (
                       <button
                         type="button"
-                        onClick={() => onAction(item.action!.kind as Exclude<DoctorActionKind, 'open-settings'>)}
+                        onClick={() => onAction(item.action!.kind)}
                         className="shrink-0 rounded-md border border-[var(--at-accent-border)] bg-[var(--at-accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--at-accent)] transition hover:opacity-85"
                       >
                         {item.action.label}
