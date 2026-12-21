@@ -17,9 +17,16 @@ export interface MaterialRefPayload {
   slot?: string
 }
 
+export interface AddAssetRefsResult {
+  added: number
+  skippedDuplicate: number
+  skippedLimit: number
+}
+
 export interface ComposerHandle {
   addFiles: (files: FileList | File[] | null) => Promise<void>
   addAssetRef: (asset: AssetItemDto) => void
+  addAssetRefs: (assets: AssetItemDto[]) => AddAssetRefsResult
   addMaterialRef: (mat: MaterialRefSelection) => void
   insertText: (snippet: string) => void
 }
@@ -57,6 +64,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const [text, setText] = useState('')
   const [attachments, setAttachments] = useState<AttachedMedia[]>([])
   const [assetRefs, setAssetRefs] = useState<AssetItemDto[]>([])
+  const assetRefsRef = useRef<AssetItemDto[]>(assetRefs)
+  assetRefsRef.current = assetRefs
   const [materialRefs, setMaterialRefs] = useState<MaterialRefSelection[]>([])
   const [uploading, setUploading] = useState(false)
   const [uploadError, setUploadError] = useState('')
@@ -88,18 +97,46 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     }
   }
 
+  const addAssetRefsBatch = (assets: AssetItemDto[]): AddAssetRefsResult => {
+    const current = assetRefsRef.current
+    const existingIds = new Set(current.map(item => item.id))
+    const nextList = [...current]
+    let added = 0
+    let skippedDuplicate = 0
+    let skippedLimit = 0
+
+    for (const asset of assets) {
+      if (existingIds.has(asset.id)) {
+        skippedDuplicate += 1
+        continue
+      }
+      if (nextList.length >= 8) {
+        skippedLimit += 1
+        continue
+      }
+      existingIds.add(asset.id)
+      nextList.push(asset)
+      added += 1
+    }
+
+    if (added > 0) {
+      assetRefsRef.current = nextList
+      setAssetRefs(nextList)
+      setUploadError(skippedLimit > 0 ? `单次最多引用 8 个资产，已跳过 ${skippedLimit} 个` : '')
+      requestAnimationFrame(() => textareaRef.current?.focus())
+    } else if (skippedLimit > 0) {
+      setUploadError('单次最多引用 8 个资产')
+    }
+
+    return { added, skippedDuplicate, skippedLimit }
+  }
+
   useImperativeHandle(ref, () => ({
     addFiles: handleFiles,
     addAssetRef: (asset: AssetItemDto) => {
-      setAssetRefs(prev => {
-        if (prev.some(item => item.id === asset.id)) return prev
-        if (prev.length >= 8) {
-          setUploadError('单次最多引用 8 个资产')
-          return prev
-        }
-        return [...prev, asset]
-      })
+      addAssetRefsBatch([asset])
     },
+    addAssetRefs: addAssetRefsBatch,
     addMaterialRef: (mat: MaterialRefSelection) => {
       const targetKey = materialRefKey(mat)
       setMaterialRefs(prev => {

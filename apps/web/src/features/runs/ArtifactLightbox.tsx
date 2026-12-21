@@ -1,7 +1,8 @@
-import { useMemo, useState } from 'react'
-import { Check, Copy, MessageSquarePlus, RefreshCw, Star, X } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import { Check, ChevronLeft, ChevronRight, Copy, MessageSquarePlus, RefreshCw, Star, X } from 'lucide-react'
 import type { AssetItemDto, RunArtifact, RunStatusDto } from '@atelier/shared'
 import { api } from '../../api/client.js'
+import { inferMediaKind } from './batch-grid.js'
 import { extractRunSummary } from './run-params.js'
 
 interface ArtifactLightboxProps {
@@ -9,9 +10,15 @@ interface ArtifactLightboxProps {
   run?: RunStatusDto
   asset?: AssetItemDto
   disabled?: boolean
+  batchNav?: {
+    index: number
+    total: number
+    onNavigate: (nextIndex: number) => void
+  }
   onClose: () => void
   onStarToggle?: (promptId: string, starred: boolean) => void
   onRerun?: (artifact: RunArtifact, promptId: string) => void
+  onAddRunArtifactToChat?: (promptId: string, artifact: RunArtifact) => void
   onAssetFavoriteToggle?: (asset: AssetItemDto) => void
   onAssetRerun?: (asset: AssetItemDto) => void
   onAddAssetToChat?: (asset: AssetItemDto) => void
@@ -22,17 +29,37 @@ export function ArtifactLightbox({
   run,
   asset,
   disabled,
+  batchNav,
   onClose,
   onStarToggle,
   onRerun,
+  onAddRunArtifactToChat,
   onAssetFavoriteToggle,
   onAssetRerun,
   onAddAssetToChat,
 }: ArtifactLightboxProps) {
   const [copiedPrompt, setCopiedPrompt] = useState(false)
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent): void => {
+      const tag = (e.target as HTMLElement | null)?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+      if (e.key === 'Escape') {
+        onClose()
+      } else if (batchNav && batchNav.total > 1 && e.key === 'ArrowLeft') {
+        e.preventDefault()
+        batchNav.onNavigate((batchNav.index - 1 + batchNav.total) % batchNav.total)
+      } else if (batchNav && batchNav.total > 1 && e.key === 'ArrowRight') {
+        e.preventDefault()
+        batchNav.onNavigate((batchNav.index + 1) % batchNav.total)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [onClose, batchNav])
+
   const filePath = asset?.filePath ?? artifact?.path ?? ''
-  const kind = asset?.kind ?? artifact?.kind ?? 'image'
+  const kind = asset?.kind ?? (artifact ? inferMediaKind(artifact) : 'image')
   const width = asset?.width ?? artifact?.width ?? null
   const height = asset?.height ?? artifact?.height ?? null
   const workflowId = asset?.workflowId || run?.workflowId || ''
@@ -62,7 +89,27 @@ export function ArtifactLightbox({
         onClick={e => e.stopPropagation()}
       >
         {/* 左侧媒体预览 */}
-        <div className="flex flex-1 items-center justify-center bg-neutral-100 p-4 dark:bg-[#090a0d]">
+        <div className="relative flex flex-1 items-center justify-center bg-neutral-100 p-4 dark:bg-[#090a0d]">
+          {batchNav && batchNav.total > 1 && (
+            <>
+              <button
+                type="button"
+                aria-label="上一张"
+                onClick={() => batchNav.onNavigate((batchNav.index - 1 + batchNav.total) % batchNav.total)}
+                className="absolute left-3 top-1/2 z-10 -translate-y-1/2 rounded-full bg-black/55 p-2 text-white backdrop-blur transition hover:bg-black/80"
+              >
+                <ChevronLeft className="h-5 w-5" />
+              </button>
+              <button
+                type="button"
+                aria-label="下一张"
+                onClick={() => batchNav.onNavigate((batchNav.index + 1) % batchNav.total)}
+                className="absolute right-3 top-1/2 z-10 -translate-y-1/2 rounded-full bg-black/55 p-2 text-white backdrop-blur transition hover:bg-black/80"
+              >
+                <ChevronRight className="h-5 w-5" />
+              </button>
+            </>
+          )}
           {kind === 'video' ? (
             <video
               src={api.mediaUrl(filePath)}
@@ -87,7 +134,14 @@ export function ArtifactLightbox({
         {/* 右侧参数抽屉 */}
         <div className="flex w-full shrink-0 flex-col border-t border-[var(--at-border)] p-4 md:w-80 md:border-l md:border-t-0">
           <div className="mb-3 flex items-center justify-between">
-            <h3 className="text-sm font-semibold text-[var(--at-ink)]">作品详情</h3>
+            <div className="flex items-center gap-2">
+              <h3 className="text-sm font-semibold text-[var(--at-ink)]">作品详情</h3>
+              {batchNav && batchNav.total > 1 && (
+                <span className="rounded-full border border-[var(--at-border)] bg-[var(--at-elevated)] px-2 py-0.5 font-mono text-[10px] text-[var(--at-ink-secondary)]">
+                  {batchNav.index + 1} / {batchNav.total}
+                </span>
+              )}
+            </div>
             <button
               type="button"
               onClick={onClose}
@@ -173,11 +227,12 @@ export function ArtifactLightbox({
           </div>
 
           <div className="mt-4 flex flex-wrap gap-2 border-t border-[var(--at-border)] pt-3">
-            {asset && onAddAssetToChat && (
+            {((asset && onAddAssetToChat) || (artifact && run && onAddRunArtifactToChat)) && (
               <button
                 type="button"
                 onClick={() => {
-                  onAddAssetToChat(asset)
+                  if (asset && onAddAssetToChat) onAddAssetToChat(asset)
+                  else if (artifact && run && onAddRunArtifactToChat) onAddRunArtifactToChat(run.promptId, artifact)
                   onClose()
                 }}
                 className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--at-accent-border)] bg-[var(--at-accent-soft)] px-3 py-2 text-xs font-medium text-[var(--at-accent)] transition hover:opacity-90"

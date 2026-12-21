@@ -24,7 +24,8 @@ import {
   PersonalMaterialModal,
 } from './features/materials/index.js'
 import type { MaterialRefSelection } from './features/materials/index.js'
-import { ArtifactLightbox } from './features/runs/index.js'
+import { ArtifactLightbox, resolveRunArtifactsToAssets } from './features/runs/index.js'
+import type { BatchAddToChatOutcome, BatchLightboxItem } from './features/runs/index.js'
 import { SettingsModal } from './features/settings/index.js'
 import type { SettingsModalTab } from './features/settings/index.js'
 import { WorkflowsPanel } from './features/workflows/index.js'
@@ -34,7 +35,7 @@ function readStorage(key: string): string | null {
 }
 
 type LightboxState =
-  | { kind: 'run'; artifact: RunArtifact; run: RunStatusDto }
+  | { kind: 'run'; items: BatchLightboxItem[]; index: number }
   | { kind: 'asset'; asset: AssetItemDto }
 
 export function App() {
@@ -69,9 +70,12 @@ export function App() {
   }, [rightPanelOpen])
 
   const handleStarToggle = async (promptId: string, starred: boolean): Promise<void> => {
-    const updated = await api.toggleStar(promptId, starred)
-    session.setRunsByPromptId(prev => new Map(prev).set(promptId, updated))
-    setLightbox(prev => (prev?.kind === 'run' && prev.run.promptId === promptId ? { ...prev, run: { ...prev.run, starred } } : prev))
+    try {
+      const updated = await api.toggleStar(promptId, starred)
+      session.setRunsByPromptId(prev => new Map(prev).set(promptId, updated))
+    } catch (err) {
+      session.setErrorBanner(`更新收藏状态失败：${err instanceof Error ? err.message : String(err)}`)
+    }
   }
 
   const handleAssetFavoriteToggle = async (asset: AssetItemDto): Promise<void> => {
@@ -114,20 +118,28 @@ export function App() {
     handleOpenMaterialByRef(refPart.ref, refPart.kind)
   }
 
-  const handleAddRunArtifactToChat = (promptId: string, artifact: RunArtifact): void => {
-    void (async () => {
-      try {
-        const res = await api.listAssetsByPromptId(promptId)
-        const matched = res.items.find(i => i.filePath === artifact.path) ?? res.items[0]
-        if (!matched) {
-          session.setErrorBanner('该产物尚未入库或已被移入回收站，暂时无法以资产引用加入对话')
-          return
-        }
-        composerRef.current?.addAssetRef(matched)
-      } catch (err) {
-        session.setErrorBanner(`引用资产失败：${err instanceof Error ? err.message : String(err)}`)
+  const handleAddRunArtifactsToChat = async (
+    items: Array<{ promptId: string; artifact: RunArtifact }>,
+  ): Promise<BatchAddToChatOutcome> => {
+    try {
+      const { assets, missingCount } = await resolveRunArtifactsToAssets(items)
+      if (assets.length === 0) {
+        session.setErrorBanner('选中产物尚未入库或已被移入回收站，暂时无法以资产引用加入对话')
+        return { added: 0, skippedLimit: 0, missingCount }
       }
-    })()
+      const res = composerRef.current?.addAssetRefs(assets) ?? { added: 0, skippedDuplicate: 0, skippedLimit: 0 }
+      if (missingCount > 0) {
+        session.setErrorBanner(`已加入 ${res.added} 张引用，另有 ${missingCount} 张尚未入库`)
+      }
+      return { added: res.added, skippedLimit: res.skippedLimit, missingCount }
+    } catch (err) {
+      session.setErrorBanner(`引用资产失败：${err instanceof Error ? err.message : String(err)}`)
+      return { added: 0, skippedLimit: 0, missingCount: items.length }
+    }
+  }
+
+  const handleAddRunArtifactToChat = (promptId: string, artifact: RunArtifact): void => {
+    void handleAddRunArtifactsToChat([{ promptId, artifact }])
   }
 
   const handleOpenAssetById = (assetId: string): void => {
@@ -244,13 +256,15 @@ export function App() {
           activeToolCalls={session.streams.activeToolCalls}
           isStreaming={session.streams.isStreaming}
           disabled={session.isBusy}
-          onOpenLightbox={(artifact, run) => setLightbox({ kind: 'run', artifact, run })}
+          onOpenLightbox={(artifact, run) => setLightbox({ kind: 'run', items: [{ promptId: run.promptId, artifact, fallbackRun: run }], index: 0 })}
+          onOpenBatchLightbox={(items, index) => setLightbox({ kind: 'run', items, index })}
           onOpenAssetRef={handleOpenAssetRef}
           onOpenAssetById={handleOpenAssetById}
           onOpenMaterialRef={handleOpenMaterialRef}
           onOpenMaterialByRef={handleOpenMaterialByRef}
           onUseWorkflow={handleUseWorkflowInChat}
           onAddRunArtifactToChat={handleAddRunArtifactToChat}
+          onAddBatchToChat={handleAddRunArtifactsToChat}
           onRerun={session.rerunRun}
           onStarToggle={(pid, s) => void handleStarToggle(pid, s)}
           onSuggestionClick={text => {
@@ -353,20 +367,45 @@ export function App() {
         />
       )}
 
-      {lightbox && (
-        <ArtifactLightbox
-          artifact={lightbox.kind === 'run' ? lightbox.artifact : undefined}
-          run={lightbox.kind === 'run' ? lightbox.run : undefined}
-          asset={lightbox.kind === 'asset' ? lightbox.asset : undefined}
-          disabled={session.isBusy}
-          onClose={() => setLightbox(null)}
-          onStarToggle={(pid, s) => void handleStarToggle(pid, s)}
-          onRerun={session.rerunRun}
-          onAssetFavoriteToggle={asset => void handleAssetFavoriteToggle(asset)}
-          onAssetRerun={session.rerunAsset}
-          onAddAssetToChat={handleAddAssetToChat}
-        />
-      )}
+      {lightbox && (() => {
+        if (lightbox.kind === 'asset') {
+          return (
+            <ArtifactLightbox
+              asset={lightbox.asset}
+              disabled={session.isBusy}
+              onClose={() => setLightbox(null)}
+              onAssetFavoriteToggle={asset => void handleAssetFavoriteToggle(asset)}
+              onAssetRerun={session.rerunAsset}
+              onAddAssetToChat={handleAddAssetToChat}
+            />
+          )
+        }
+        const activeItem = lightbox.items[lightbox.index] ?? lightbox.items[0]
+        if (!activeItem) return null
+        const dbRun = session.runsByPromptId.get(activeItem.promptId)
+        const liveRun = session.liveStatusByPromptId.get(activeItem.promptId)
+        const resolvedRun: RunStatusDto = {
+          ...activeItem.fallbackRun,
+          ...(dbRun ? { state: dbRun.state, workflowId: dbRun.workflowId, vars: dbRun.vars, artifacts: dbRun.artifacts, starred: dbRun.starred } : {}),
+          ...(liveRun ? { ...liveRun, starred: dbRun?.starred ?? activeItem.fallbackRun.starred } : {}),
+        }
+        return (
+          <ArtifactLightbox
+            artifact={activeItem.artifact}
+            run={resolvedRun}
+            disabled={session.isBusy}
+            batchNav={lightbox.items.length > 1 ? {
+              index: lightbox.index,
+              total: lightbox.items.length,
+              onNavigate: nextIndex => setLightbox(prev => (prev?.kind === 'run' ? { ...prev, index: nextIndex } : prev)),
+            } : undefined}
+            onClose={() => setLightbox(null)}
+            onStarToggle={(pid, s) => void handleStarToggle(pid, s)}
+            onRerun={session.rerunRun}
+            onAddRunArtifactToChat={handleAddRunArtifactToChat}
+          />
+        )
+      })()}
       {saveAssetTarget && (
         <PersonalMaterialModal
           initial={{ mode: 'create', fromAsset: saveAssetTarget }}

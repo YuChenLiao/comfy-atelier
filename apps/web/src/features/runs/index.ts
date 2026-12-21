@@ -1,3 +1,18 @@
 export { GenerationRunCard } from './GenerationRunCard.js'
 export { ArtifactLightbox } from './ArtifactLightbox.js'
+export { BatchGridCard } from './BatchGridCard.js'
+export type { BatchAddToChatOutcome } from './BatchGridCard.js'
+export { BatchCompareModal } from './BatchCompareModal.js'
+export { parseBatchToolResult, computeBatchVarDiffs, inferMediaKind } from './batch-grid.js'
+export type {
+  BatchArtifactTarget,
+  BatchDiffChip,
+  BatchLightboxItem,
+  BatchMatrixSpec,
+  BatchSlot,
+  BatchVarDiffResult,
+  ParsedBatchResult,
+} from './batch-grid.js'
+export { resolveRunArtifactsToAssets } from './resolve-batch-assets.js'
+export type { ResolvedBatchAssets } from './resolve-batch-assets.js'
 export { nextPollDelayMs, RUN_POLL_STOP_STATES, shouldAutoPollInitial } from './run-poll-policy.js'

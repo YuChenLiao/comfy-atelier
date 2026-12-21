@@ -72,6 +72,7 @@ export function useConversationEvents(opts: UseConversationEventsOptions): {
             cb.onRemoteTurnActive(activeId)
           }
           if (isReconnect) {
+            setLiveStatusByPromptId(new Map())
             cb.onReconnectSync(activeId)
           }
           return

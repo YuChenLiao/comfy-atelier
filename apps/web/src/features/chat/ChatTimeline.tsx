@@ -4,11 +4,9 @@ import { ChevronDown, ChevronRight, Film, Layers, Music, Sparkles, Wrench } from
 import type { AssetRefPart, GenerationRunDto, MaterialRefPart, MessageDto, RunArtifact, RunStatusDto } from '@atelier/shared'
 import { api } from '../../api/client.js'
 import { cropViewportStyle, MATERIAL_ROLE_LABELS, materialRefKey } from '../materials/index.js'
-import { GenerationRunCard } from '../runs/index.js'
-import { CritiqueResultCard, parseCritiqueToolResult } from './CritiqueResultCard.js'
-import type { ParsedCritiqueResult } from './CritiqueResultCard.js'
-import { parseRagToolResult, RagCitationsDrawer } from './RagCitationsDrawer.js'
-import type { ParsedRagCitationResult } from './RagCitationsDrawer.js'
+import { GenerationRunCard, parseBatchToolResult } from '../runs/index.js'
+import type { BatchAddToChatOutcome, BatchLightboxItem } from '../runs/index.js'
+import { ToolMessageBlock } from './ToolMessageBlock.js'
 
 function formatToolDisplayName(name: string): string {
   if (name === 'atelier_knowledge_search') return '知识库检索'
@@ -27,14 +25,16 @@ interface ChatTimelineProps {
   isStreaming: boolean
   disabled?: boolean
   onOpenLightbox: (artifact: RunArtifact, run: RunStatusDto) => void
+  onOpenBatchLightbox?: (items: BatchLightboxItem[], initialIndex: number) => void
   onOpenAssetRef?: (refPart: AssetRefPart) => void
   onOpenAssetById?: (assetId: string) => void
   onOpenMaterialRef?: (refPart: MaterialRefPart) => void
   onOpenMaterialByRef?: (ref: string, kind: 'entry' | 'collection') => void
   onUseWorkflow?: (workflowId: string) => void
   onAddRunArtifactToChat?: (promptId: string, artifact: RunArtifact) => void
+  onAddBatchToChat?: (items: Array<{ promptId: string; artifact: RunArtifact }>) => Promise<BatchAddToChatOutcome>
   onRerun: (artifact: RunArtifact, promptId: string) => void
-  onStarToggle: (promptId: string, starred: boolean) => void
+  onStarToggle: (promptId: string, starred: boolean) => void | Promise<void>
   onSuggestionClick: (text: string) => void
 }
 
@@ -70,12 +70,14 @@ export function ChatTimeline({
   isStreaming,
   disabled,
   onOpenLightbox,
+  onOpenBatchLightbox,
   onOpenAssetRef,
   onOpenAssetById,
   onOpenMaterialRef,
   onOpenMaterialByRef,
   onUseWorkflow,
   onAddRunArtifactToChat,
+  onAddBatchToChat,
   onRerun,
   onStarToggle,
   onSuggestionClick,
@@ -88,24 +90,34 @@ export function ChatTimeline({
 
   const renderedPromptIds = new Set<string>()
   const toolCallQueryById = new Map<string, string>()
+  const toolCallArgsById = new Map<string, Record<string, unknown>>()
   for (const msg of messages) {
     if (msg.role === 'assistant') {
       for (const part of msg.parts) {
-        if (part.type === 'tool_call' && part.name === 'atelier_knowledge_search') {
-          const q = typeof part.args.query === 'string' && part.args.query.trim()
-            ? part.args.query.trim()
-            : typeof part.args.imageAssetId === 'string' && part.args.imageAssetId.trim()
-              ? '以图检索'
-              : ''
-          if (q) toolCallQueryById.set(part.callId, q)
+        if (part.type === 'tool_call') {
+          toolCallArgsById.set(part.callId, part.args)
+          if (part.name === 'atelier_knowledge_search') {
+            const q = typeof part.args.query === 'string' && part.args.query.trim()
+              ? part.args.query.trim()
+              : typeof part.args.imageAssetId === 'string' && part.args.imageAssetId.trim()
+                ? '以图检索'
+                : ''
+            if (q) toolCallQueryById.set(part.callId, q)
+          }
         }
       }
       continue
     }
     if (msg.role !== 'tool') continue
     for (const part of msg.parts) {
-      if (part.type === 'tool_result' && part.promptIds) {
-        for (const pid of part.promptIds) renderedPromptIds.add(pid)
+      if (part.type === 'tool_result') {
+        if (part.promptIds) {
+          for (const pid of part.promptIds) renderedPromptIds.add(pid)
+        }
+        const parsedBatch = parseBatchToolResult(part, toolCallArgsById.get(part.callId))
+        if (parsedBatch) {
+          for (const pid of parsedBatch.consumedPromptIds) renderedPromptIds.add(pid)
+        }
       }
     }
   }
@@ -345,48 +357,26 @@ export function ChatTimeline({
           }
 
           if (msg.role === 'tool') {
-            const promptIds = msg.parts.flatMap(p => (p.type === 'tool_result' ? (p.promptIds ?? []) : []))
-            const ragResults: ParsedRagCitationResult[] = []
-            const critiqueResults: ParsedCritiqueResult[] = []
-            for (const p of msg.parts) {
-              if (p.type === 'tool_result') {
-                const parsedRag = parseRagToolResult(p)
-                if (parsedRag) ragResults.push(parsedRag)
-                const parsedCritique = parseCritiqueToolResult(p)
-                if (parsedCritique) critiqueResults.push(parsedCritique)
-              }
-            }
-            if (promptIds.length === 0 && ragResults.length === 0 && critiqueResults.length === 0) return null
             return (
-              <div key={msg.id} className="pl-10">
-                {ragResults.map(citation => (
-                  <RagCitationsDrawer
-                    key={citation.callId}
-                    citation={citation}
-                    query={toolCallQueryById.get(citation.callId)}
-                    onUseWorkflow={onUseWorkflow}
-                    onOpenAssetById={onOpenAssetById}
-                    onOpenMaterialByRef={onOpenMaterialByRef}
-                  />
-                ))}
-                {critiqueResults.map(critique => (
-                  <CritiqueResultCard key={critique.callId} critique={critique} />
-                ))}
-                {promptIds.map(pid => (
-                  <GenerationRunCard
-                    key={pid}
-                    promptId={pid}
-                    initialRun={runsByPromptId.get(pid)}
-                    liveStatus={liveStatusByPromptId?.get(pid)}
-                    sseConnected={sseConnected}
-                    disabled={disabled}
-                    onOpenLightbox={onOpenLightbox}
-                    onRerun={onRerun}
-                    onStarToggle={onStarToggle}
-                    onAddToChat={onAddRunArtifactToChat}
-                  />
-                ))}
-              </div>
+              <ToolMessageBlock
+                key={msg.id}
+                message={msg}
+                toolCallQueryById={toolCallQueryById}
+                toolCallArgsById={toolCallArgsById}
+                runsByPromptId={runsByPromptId}
+                liveStatusByPromptId={liveStatusByPromptId}
+                sseConnected={sseConnected}
+                disabled={disabled}
+                onOpenLightbox={onOpenLightbox}
+                onOpenBatchLightbox={onOpenBatchLightbox}
+                onRerun={onRerun}
+                onStarToggle={onStarToggle}
+                onAddRunArtifactToChat={onAddRunArtifactToChat}
+                onAddBatchToChat={onAddBatchToChat}
+                onUseWorkflow={onUseWorkflow}
+                onOpenAssetById={onOpenAssetById}
+                onOpenMaterialByRef={onOpenMaterialByRef}
+              />
             )
           }
 
