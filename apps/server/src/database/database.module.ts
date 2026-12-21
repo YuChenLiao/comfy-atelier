@@ -247,8 +247,8 @@ CREATE TABLE IF NOT EXISTS background_jobs (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_bg_jobs_queued_dedupe
   ON background_jobs (dedupe_key) WHERE dedupe_key IS NOT NULL AND status = 'queued';
-CREATE INDEX IF NOT EXISTS idx_bg_jobs_claim
-  ON background_jobs (status, run_after ASC, priority DESC, created_at ASC);
+CREATE INDEX IF NOT EXISTS idx_bg_jobs_claim_queued
+  ON background_jobs (priority DESC, created_at ASC, run_after ASC) WHERE status = 'queued';
 CREATE INDEX IF NOT EXISTS idx_bg_jobs_lease
   ON background_jobs (status, lease_expires_at) WHERE status = 'running';
 `

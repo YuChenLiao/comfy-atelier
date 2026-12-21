@@ -3,6 +3,7 @@ import type { OnApplicationBootstrap, OnModuleDestroy, OnModuleInit } from '@nes
 import { eq, inArray } from 'drizzle-orm'
 import type { RunRegistryEvent } from 'agent-comfyui-workbench-core'
 import type { GenerationRunDto, RunArtifact, RunState, RunStatusDto } from '@atelier/shared'
+import { raceWithTimeout } from '../async-utils.js'
 import { DRIZZLE } from '../database/database.module.js'
 import type { AtelierDb } from '../database/database.module.js'
 import { generationRuns } from '../database/schema.js'
@@ -154,10 +155,7 @@ export class RunSyncService implements OnModuleInit, OnApplicationBootstrap, OnM
     }
     this.throttleTimers.clear()
     if (this.pendingByPromptId.size > 0) {
-      await Promise.race([
-        Promise.allSettled([...this.pendingByPromptId.values()]),
-        new Promise(resolve => setTimeout(resolve, 3000)),
-      ])
+      await raceWithTimeout(Promise.allSettled([...this.pendingByPromptId.values()]), 2000)
     }
   }
 

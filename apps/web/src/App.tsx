@@ -222,6 +222,7 @@ export function App() {
             pendingProposals: session.memoryProposals.filter(p => p.status === 'pending').length,
             samplingPreset: session.settings?.samplingPreset ?? 'auto',
           }}
+          jobsVersion={session.jobsVersion}
           onOpenLlmSettings={() => {
             setSettingsTab('llm')
             setSettingsOpen(true)

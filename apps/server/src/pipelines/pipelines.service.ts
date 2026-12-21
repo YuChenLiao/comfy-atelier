@@ -4,6 +4,7 @@ import type { OnApplicationBootstrap, OnModuleDestroy, OnModuleInit } from '@nes
 import { and, desc, eq, inArray } from 'drizzle-orm'
 import type { AdvancePipelineInput, AssetItemDto, PipelinePickMode, PipelineRunDto, PipelineStatus, StartPipelineInput } from '@atelier/shared'
 import { AssetsService } from '../assets/assets.service.js'
+import { raceWithTimeout } from '../async-utils.js'
 import { DRIZZLE } from '../database/database.module.js'
 import type { AtelierDb } from '../database/database.module.js'
 import { conversations, pipelineRuns } from '../database/schema.js'
@@ -111,10 +112,7 @@ export class PipelinesService implements OnModuleInit, OnApplicationBootstrap, O
     this.agentRefineControllers.clear()
     this.deferredAgentRefines.clear()
     if (this.queues.size > 0) {
-      await Promise.race([
-        Promise.allSettled([...this.queues.values()]),
-        new Promise(resolve => setTimeout(resolve, 3000)),
-      ])
+      await raceWithTimeout(Promise.allSettled([...this.queues.values()]), 2000)
     }
   }
 

@@ -312,6 +312,8 @@ export class DeepSeekAdapter implements LlmAdapter {
 
     let useImages = allowMultimodal
     let useSampling = allowSampling
+    let droppedSampling = false
+    let droppedVision = false
     let attempt = buildBody(useImages, useSampling)
     let res = await doFetch(attempt.body)
     let lastErrText = ''
@@ -321,25 +323,26 @@ export class DeepSeekAdapter implements LlmAdapter {
       const isSamplingErr = attempt.hasSampling && /(temperature|top_p|top-p)/i.test(lastErrText)
       if (isSamplingErr) {
         useSampling = false
+        droppedSampling = true
         attempt = buildBody(useImages, false)
+        lastErrText = ''
         res = await doFetch(attempt.body)
-        if (res.ok) {
-          this.markSamplingUnsupported(cacheKey)
-          break
-        }
         continue
       }
       if (attempt.hasImageParts) {
         useImages = false
+        droppedVision = true
         attempt = buildBody(false, useSampling)
+        lastErrText = ''
         res = await doFetch(attempt.body)
-        if (res.ok) {
-          this.markVisionUnsupported(cacheKey)
-          break
-        }
         continue
       }
       break
+    }
+
+    if (res.ok) {
+      if (droppedSampling) this.markSamplingUnsupported(cacheKey)
+      if (droppedVision) this.markVisionUnsupported(cacheKey)
     }
 
     if (!res.ok || !res.body) {

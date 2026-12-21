@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Activity, ChevronDown, Cloud, Cpu, Moon, PanelRightClose, PanelRightOpen, Sun } from 'lucide-react'
-import type { BackgroundJobsCountsDto, DoctorActionKind, WorkbenchStatusDto } from '@atelier/shared'
+import type { BackgroundJobsCountsDto, BackgroundJobsListResponse, DoctorActionKind, WorkbenchStatusDto } from '@atelier/shared'
 import { api } from '../../api/client.js'
 import { useClickOutsideOrEscape } from '../../components/index.js'
 import { ModeHeaderBadge } from '../prompts/index.js'
@@ -29,6 +29,7 @@ interface TopStatusBarProps {
   } | null
   onExitModeCreator?: () => void
   overview?: SessionOverviewMetrics
+  jobsVersion?: number
   onOpenLlmSettings?: () => void
 }
 
@@ -45,6 +46,7 @@ export function TopStatusBar({
   activeModeBadge,
   onExitModeCreator,
   overview,
+  jobsVersion = 0,
   onOpenLlmSettings,
 }: TopStatusBarProps) {
   const [popoverOpen, setPopoverOpen] = useState(false)
@@ -53,20 +55,29 @@ export function TopStatusBar({
   const [doctor, setDoctor] = useState<DoctorModalState | null>(null)
   const pillRef = useRef<HTMLDivElement>(null)
   const overviewRef = useRef<HTMLDivElement>(null)
+  const overviewBtnRef = useRef<HTMLButtonElement>(null)
 
   const closePopover = useCallback(() => setPopoverOpen(false), [])
-  const closeOverview = useCallback(() => setOverviewOpen(false), [])
+  const closeOverview = useCallback(() => {
+    const hadFocusInside = Boolean(overviewRef.current?.contains(document.activeElement))
+    setOverviewOpen(false)
+    if (hadFocusInside) overviewBtnRef.current?.focus()
+  }, [])
   useClickOutsideOrEscape(pillRef, popoverOpen, closePopover)
   useClickOutsideOrEscape(overviewRef, overviewOpen, closeOverview)
 
+  const handleSummaryLoaded = useCallback((res: BackgroundJobsListResponse) => {
+    setJobCounts(res.counts)
+  }, [])
+
   useEffect(() => {
     if (typeof api.listJobs !== 'function') return
-    let cancelled = false
-    void api.listJobs(1).then(res => {
-      if (!cancelled) setJobCounts(res.counts)
+    const ac = new AbortController()
+    void api.listJobs(1, ac.signal).then(res => {
+      if (!ac.signal.aborted) setJobCounts(res.counts)
     }).catch(() => {})
-    return () => { cancelled = true }
-  }, [])
+    return () => { ac.abort() }
+  }, [jobsVersion])
 
   const runDoctor = async (): Promise<void> => {
     setPopoverOpen(false)
@@ -126,7 +137,10 @@ export function TopStatusBar({
           <button
             type="button"
             aria-expanded={popoverOpen}
-            onClick={() => setPopoverOpen(v => !v)}
+            onClick={() => {
+              setOverviewOpen(false)
+              setPopoverOpen(v => !v)
+            }}
             className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 transition hover:brightness-95 ${
               ready
                 ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
@@ -179,9 +193,14 @@ export function TopStatusBar({
                 const failedJobs = jobCounts?.failed ?? 0
                 return (
                   <button
+                    ref={overviewBtnRef}
                     type="button"
+                    aria-haspopup="dialog"
                     aria-expanded={overviewOpen}
-                    onClick={() => setOverviewOpen(v => !v)}
+                    onClick={() => {
+                      setPopoverOpen(false)
+                      setOverviewOpen(v => !v)
+                    }}
                     title="查看当前会话与后台任务概览"
                     className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs transition ${
                       overviewOpen
@@ -192,7 +211,7 @@ export function TopStatusBar({
                     <Activity className="h-3.5 w-3.5" />
                     <span>概览</span>
                     {activeCount > 0 && (
-                      <span className="rounded-full bg-[var(--at-accent)] px-1.5 py-0.2 font-mono text-[10px] font-semibold text-[var(--at-accent-fg)]">
+                      <span className="rounded-full bg-[var(--at-accent)] px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none text-[var(--at-accent-fg)]">
                         {activeCount}
                       </span>
                     )}
@@ -200,7 +219,9 @@ export function TopStatusBar({
                       <span
                         title={`${failedJobs} 个后台任务失败`}
                         className="h-2 w-2 rounded-full bg-rose-500"
-                      />
+                      >
+                        <span className="sr-only">{failedJobs} 个后台任务失败</span>
+                      </span>
                     )}
                   </button>
                 )
@@ -208,13 +229,14 @@ export function TopStatusBar({
               {overviewOpen && (
                 <ActivityOverviewPopover
                   overview={overview}
+                  jobsVersion={jobsVersion}
                   onOpenLlmSettings={onOpenLlmSettings
                     ? () => {
                         setOverviewOpen(false)
                         onOpenLlmSettings()
                       }
                     : undefined}
-                  onSummaryLoaded={res => setJobCounts(res.counts)}
+                  onSummaryLoaded={handleSummaryLoaded}
                 />
               )}
             </div>

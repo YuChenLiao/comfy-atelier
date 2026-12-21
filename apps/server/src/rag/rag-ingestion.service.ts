@@ -1,8 +1,9 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common'
-import type { BeforeApplicationShutdown, OnModuleDestroy, OnModuleInit } from '@nestjs/common'
+import type { OnModuleDestroy, OnModuleInit } from '@nestjs/common'
 import { inArray, sql } from 'drizzle-orm'
 import type { RagSyncProgress, RagSyncRequest, RagSyncScope } from '@atelier/shared'
 import { AssetsService } from '../assets/assets.service.js'
+import { raceWithTimeout } from '../async-utils.js'
 import { DB_META, DRIZZLE } from '../database/database.module.js'
 import type { AtelierDb, DatabaseMeta } from '../database/database.module.js'
 import { ragChunks } from '../database/schema.js'
@@ -42,7 +43,7 @@ function chunkArray<T>(items: readonly T[], size: number): T[][] {
 }
 
 @Injectable()
-export class RagIngestionService implements OnModuleInit, OnModuleDestroy, BeforeApplicationShutdown {
+export class RagIngestionService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(RagIngestionService.name)
   private destroyed = false
   private abortController: AbortController | null = null
@@ -142,7 +143,7 @@ export class RagIngestionService implements OnModuleInit, OnModuleDestroy, Befor
     }, DEBOUNCE_MS)
   }
 
-  onModuleDestroy(): void {
+  async onModuleDestroy(): Promise<void> {
     this.destroyed = true
     if (this.debounceTimer) {
       clearTimeout(this.debounceTimer)
@@ -151,15 +152,11 @@ export class RagIngestionService implements OnModuleInit, OnModuleDestroy, Befor
     for (const unsub of this.unsubscribers.splice(0)) {
       unsub()
     }
-  }
-
-  async beforeApplicationShutdown(): Promise<void> {
+    // Signal BackgroundJobsService first so any running rag_sync job is released without attempt penalty
+    this.jobs?.beginShutdown()
     this.cancel()
     if (this.inFlightPromise) {
-      await Promise.race([
-        this.inFlightPromise.catch(() => {}),
-        new Promise(resolve => setTimeout(resolve, 3000)),
-      ])
+      await raceWithTimeout(this.inFlightPromise.catch(() => {}), 2500)
     }
   }
 

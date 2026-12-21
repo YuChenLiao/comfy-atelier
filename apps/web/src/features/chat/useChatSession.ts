@@ -48,6 +48,7 @@ export function useChatSession(opts?: {
   const [runsByPromptId, setRunsByPromptId] = useState<Map<string, GenerationRunDto>>(new Map())
   const [pipelines, setPipelines] = useState<PipelineRunDto[]>([])
   const [memoryProposals, setMemoryProposals] = useState<MemoryProposalDto[]>([])
+  const [jobsVersion, setJobsVersion] = useState(0)
   const [workflows, setWorkflows] = useState<WorkflowListItemDto[]>([])
   const [latestAsset, setLatestAsset] = useState<AssetItemDto | null>(null)
 
@@ -208,10 +209,14 @@ export function useChatSession(opts?: {
         onMemoryAppliedRef.current?.(proposal)
       }
     },
+    onJobUpdated: () => setJobsVersion(v => v + 1),
     onConversationUpdated: (convId, title) => {
       if (title) setConversations(prev => prev.map(c => (c.id === convId ? { ...c, title } : c)))
     },
-    onReconnectSync: reloadConversationSnapshot,
+    onReconnectSync: convId => {
+      setJobsVersion(v => v + 1)
+      reloadConversationSnapshot(convId)
+    },
   })
 
   const createConversation = async (
@@ -459,6 +464,7 @@ export function useChatSession(opts?: {
     runsByPromptId, setRunsByPromptId,
     pipelines, pipelineCtx,
     memoryProposals, memoryCtx,
+    jobsVersion,
     latestAsset,
     provider, setProvider,
     model, setModel,

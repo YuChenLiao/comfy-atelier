@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Activity,
   AlertCircle,
@@ -86,69 +86,122 @@ function statusPill(status: BackgroundJobDto['status']) {
 
 interface ActivityOverviewPopoverProps {
   overview: SessionOverviewMetrics
+  jobsVersion?: number
   onOpenLlmSettings?: () => void
   onSummaryLoaded?: (summary: BackgroundJobsListResponse) => void
 }
 
 export function ActivityOverviewPopover({
   overview,
+  jobsVersion = 0,
   onOpenLlmSettings,
   onSummaryLoaded,
 }: ActivityOverviewPopoverProps) {
   const [data, setData] = useState<BackgroundJobsListResponse | null>(null)
   const [loading, setLoading] = useState(true)
-  const [actionBusyId, setActionBusyId] = useState<string | null>(null)
+  const [busyJobIds, setBusyJobIds] = useState<Set<string>>(() => new Set())
   const [error, setError] = useState('')
+
+  const mountedRef = useRef(true)
+  const reqSeqRef = useRef(0)
+  const abortRef = useRef<AbortController | null>(null)
+  const onSummaryLoadedRef = useRef(onSummaryLoaded)
+  onSummaryLoadedRef.current = onSummaryLoaded
 
   const refresh = useCallback(async (silent = false) => {
     if (typeof api.listJobs !== 'function') {
-      setLoading(false)
+      if (mountedRef.current) setLoading(false)
       return
     }
-    if (!silent) setLoading(true)
+    abortRef.current?.abort()
+    const ac = new AbortController()
+    abortRef.current = ac
+    const seq = ++reqSeqRef.current
+    if (!silent && mountedRef.current) setLoading(true)
     try {
-      const res = await api.listJobs(15)
+      const res = await api.listJobs(15, ac.signal)
+      if (!mountedRef.current || ac.signal.aborted || seq !== reqSeqRef.current) return
       setData(res)
       setError('')
-      onSummaryLoaded?.(res)
+      onSummaryLoadedRef.current?.(res)
     } catch (err) {
+      if (!mountedRef.current || ac.signal.aborted || seq !== reqSeqRef.current) return
       setError(err instanceof Error ? err.message : String(err))
     } finally {
-      if (!silent) setLoading(false)
+      if (mountedRef.current && seq === reqSeqRef.current && !silent) {
+        setLoading(false)
+      }
     }
-  }, [onSummaryLoaded])
+  }, [])
 
   useEffect(() => {
-    void refresh(false)
-    const timer = setInterval(() => {
-      if (document.visibilityState === 'visible') void refresh(true)
-    }, 4000)
-    return () => clearInterval(timer)
+    mountedRef.current = true
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const scheduleNext = (): void => {
+      if (!mountedRef.current) return
+      timer = setTimeout(() => {
+        if (!mountedRef.current) return
+        if (document.visibilityState === 'visible') {
+          void refresh(true).finally(scheduleNext)
+        } else {
+          scheduleNext()
+        }
+      }, 4000)
+    }
+    void refresh(false).finally(scheduleNext)
+
+    const onVisibility = (): void => {
+      if (document.visibilityState === 'visible' && mountedRef.current) {
+        void refresh(true)
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      mountedRef.current = false
+      if (timer !== undefined) clearTimeout(timer)
+      document.removeEventListener('visibilitychange', onVisibility)
+      abortRef.current?.abort()
+      abortRef.current = null
+    }
   }, [refresh])
 
+  useEffect(() => {
+    if (jobsVersion > 0) void refresh(true)
+  }, [jobsVersion, refresh])
+
+  const setJobBusy = (jobId: string, busy: boolean): void => {
+    if (!mountedRef.current) return
+    setBusyJobIds(prev => {
+      const next = new Set(prev)
+      if (busy) next.add(jobId)
+      else next.delete(jobId)
+      return next
+    })
+  }
+
   const handleRetry = async (jobId: string): Promise<void> => {
-    setActionBusyId(jobId)
-    setError('')
+    setJobBusy(jobId, true)
+    if (mountedRef.current) setError('')
     try {
       await api.retryJob(jobId)
       await refresh(true)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      if (mountedRef.current) setError(err instanceof Error ? err.message : String(err))
     } finally {
-      setActionBusyId(null)
+      setJobBusy(jobId, false)
     }
   }
 
   const handleCancel = async (jobId: string): Promise<void> => {
-    setActionBusyId(jobId)
-    setError('')
+    setJobBusy(jobId, true)
+    if (mountedRef.current) setError('')
     try {
       await api.cancelJob(jobId)
       await refresh(true)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      if (mountedRef.current) setError(err instanceof Error ? err.message : String(err))
     } finally {
-      setActionBusyId(null)
+      setJobBusy(jobId, false)
     }
   }
 
@@ -158,7 +211,7 @@ export function ActivityOverviewPopover({
     <div
       role="dialog"
       aria-label="运行概览与后台任务"
-      className="absolute right-0 top-full z-40 mt-2 w-80 rounded-xl border border-[var(--at-border-strong)] bg-[var(--at-surface)] p-3 text-xs text-[var(--at-ink)] shadow-xl"
+      className="absolute right-0 top-full z-40 mt-2 max-h-[calc(100vh-4.5rem)] w-80 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-xl border border-[var(--at-border-strong)] bg-[var(--at-surface)] p-3 text-xs text-[var(--at-ink)] shadow-xl"
     >
       <div className="mb-2 flex items-center justify-between">
         <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--at-ink)]">
@@ -239,12 +292,12 @@ export function ActivityOverviewPopover({
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
             加载后台队列…
           </div>
-        ) : !data || data.jobs.length === 0 ? (
+        ) : !error && data && data.jobs.length === 0 ? (
           <div className="py-3 text-center text-[11px] text-[var(--at-ink-muted)]">暂无后台任务记录</div>
-        ) : (
+        ) : data && data.jobs.length > 0 ? (
           <div className="max-h-56 space-y-1.5 overflow-y-auto pr-0.5">
             {data.jobs.map(job => {
-              const busy = actionBusyId === job.id
+              const busy = busyJobIds.has(job.id)
               return (
                 <div
                   key={job.id}
@@ -294,7 +347,7 @@ export function ActivityOverviewPopover({
               )
             })}
           </div>
-        )}
+        ) : null}
       </div>
     </div>
   )

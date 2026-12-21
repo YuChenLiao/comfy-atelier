@@ -21,12 +21,15 @@ async function bootstrap(): Promise<void> {
   applyHttpSecurity(app)
   app.enableShutdownHooks()
 
+  let watchdogArmed = false
   const armShutdownWatchdog = (sig: NodeJS.Signals): void => {
-    logger.log(`收到 ${sig} 信号，开始执行有序关机排空（最长等待 12s）…`)
+    if (watchdogArmed) return
+    watchdogArmed = true
+    logger.log(`收到 ${sig} 信号，开始执行有序关机排空（最长等待 15s）…`)
     const timer = setTimeout(() => {
-      logger.error(`关机排空超过 12s 未完成，强制退出进程`)
+      logger.error('关机排空超过 15s 未完成，强制退出进程')
       process.exit(1)
-    }, 12_000)
+    }, 15_000)
     timer.unref?.()
   }
   process.once('SIGINT', () => armShutdownWatchdog('SIGINT'))

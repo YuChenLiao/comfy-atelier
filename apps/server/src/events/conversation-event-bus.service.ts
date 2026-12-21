@@ -19,6 +19,7 @@ export class ConversationEventBus implements OnModuleDestroy {
   private readonly byConversation = new Map<string, Set<SubscriberEntry>>()
   private readonly allEntries = new Set<SubscriberEntry>()
   private heartbeatTimer: ReturnType<typeof setInterval> | undefined
+  private shuttingDown = false
 
   private ensureHeartbeat(): void {
     if (this.heartbeatTimer !== undefined) return
@@ -97,6 +98,16 @@ export class ConversationEventBus implements OnModuleDestroy {
   }
 
   subscribeSse(conversationId: string, res: Response): () => void {
+    if (this.shuttingDown) {
+      if (!res.writableEnded) {
+        try {
+          res.status(503).end()
+        } catch {
+          // ignore close errors on already-broken sockets
+        }
+      }
+      return () => {}
+    }
     let closed = false
     const close = (): void => {
       if (closed) return
@@ -174,6 +185,7 @@ export class ConversationEventBus implements OnModuleDestroy {
   }
 
   onModuleDestroy(): void {
+    this.shuttingDown = true
     if (this.heartbeatTimer !== undefined) {
       clearInterval(this.heartbeatTimer)
       this.heartbeatTimer = undefined

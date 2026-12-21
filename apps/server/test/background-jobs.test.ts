@@ -7,7 +7,7 @@ import { eq } from 'drizzle-orm'
 import type { AtelierSseEvent } from '@atelier/shared'
 import * as schema from '../src/database/schema.js'
 import type { AtelierDb } from '../src/database/database.module.js'
-import type { ConversationEventBus } from '../src/events/conversation-event-bus.service.js'
+import { ConversationEventBus } from '../src/events/conversation-event-bus.service.js'
 import { ConversationTurnLock } from '../src/agent/conversation-turn-lock.service.js'
 import { BackgroundJobsService } from '../src/jobs/background-jobs.service.js'
 
@@ -211,4 +211,108 @@ test('ConversationTurnLock.onModuleDestroy aborts active turns, waits for releas
   assert.equal(lock.activeCount(), 0)
   assert.equal(listenerFired, false)
   assert.equal(lock.tryAcquire('conv-2'), null)
+})
+
+test('M5-C P0 regressions: dedupe_key running->queued transitions cancel superseded job instead of 23505 deadlock (retry, lease recovery, shutdown) + SSE 503', async () => {
+  const { client, db, jobs } = await setupDb()
+  try {
+    // 1. Failing running job with queued successor of same dedupe_key -> marks running job cancelled, successor runs cleanly
+    let releaseFail!: () => void
+    const failGate = new Promise<void>(r => { releaseFail = r })
+    let ranSuccessor = false
+    jobs.registerHandler('dedupe_fail', async ({ job }) => {
+      if (job.payload.seq === 1) {
+        await failGate
+        throw new Error('transient failure on job 1')
+      }
+      ranSuccessor = true
+      return { ok: true }
+    })
+    const jA = await jobs.enqueue({ kind: 'dedupe_fail', dedupeKey: 'k-retry', payload: { seq: 1 }, maxAttempts: 3 })
+    const pA = jobs.drainOnce()
+    await new Promise(r => setTimeout(r, 25))
+    const jB = await jobs.enqueue({ kind: 'dedupe_fail', dedupeKey: 'k-retry', payload: { seq: 2 }, maxAttempts: 3 })
+    assert.notEqual(jB.id, jA.id)
+    releaseFail()
+    await pA
+
+    const [aAfter] = await db.select().from(schema.backgroundJobs).where(eq(schema.backgroundJobs.id, jA.id))
+    assert.equal(aAfter!.status, 'cancelled')
+    assert.equal(await jobs.drainOnce(), true)
+    assert.equal(ranSuccessor, true)
+
+    // 2. Lease recovery with queued successor + exhausted dead-letter row -> NO 23505 abort
+    const [expSuperseded] = await db.insert(schema.backgroundJobs).values({
+      kind: 'rag_sync',
+      dedupeKey: 'k-lease',
+      status: 'running',
+      attempts: 1,
+      maxAttempts: 3,
+      lockedBy: 'dead-1',
+      lockedAt: new Date(Date.now() - 120_000),
+      leaseExpiresAt: new Date(Date.now() - 60_000),
+    }).returning()
+    const [queuedSucc] = await db.insert(schema.backgroundJobs).values({
+      kind: 'rag_sync',
+      dedupeKey: 'k-lease',
+      status: 'queued',
+      attempts: 0,
+      maxAttempts: 3,
+    }).returning()
+    const [expDead] = await db.insert(schema.backgroundJobs).values({
+      kind: 'rag_sync',
+      status: 'running',
+      attempts: 3,
+      maxAttempts: 3,
+      lockedBy: 'dead-2',
+      lockedAt: new Date(Date.now() - 120_000),
+      leaseExpiresAt: new Date(Date.now() - 60_000),
+    }).returning()
+
+    const recCount = await jobs.recoverExpiredLeases()
+    assert.equal(recCount, 2)
+    const [afterExpSup] = await db.select().from(schema.backgroundJobs).where(eq(schema.backgroundJobs.id, expSuperseded!.id))
+    const [afterExpDead] = await db.select().from(schema.backgroundJobs).where(eq(schema.backgroundJobs.id, expDead!.id))
+    assert.equal(afterExpSup!.status, 'cancelled')
+    assert.equal(afterExpDead!.status, 'failed')
+
+    // retryJob on cancelled expSuperseded hits 23505 (queuedSucc already queued) -> ConflictException
+    await assert.rejects(() => jobs.retryJob(expSuperseded!.id), ConflictException)
+    assert.equal(queuedSucc!.status, 'queued')
+
+    // 3. Shutdown release when running job has queued successor -> marks running job cancelled (no 23505), rejects new enqueue
+    jobs.registerHandler('dedupe_shutdown', async ({ signal }) => {
+      await new Promise<void>((_res, rej) => {
+        signal.addEventListener('abort', () => rej(new Error('shutdown')))
+      })
+    })
+    const js1 = await jobs.enqueue({ kind: 'dedupe_shutdown', dedupeKey: 'k-shut', payload: { seq: 1 } })
+    const pShut = jobs.drainOnce()
+    await new Promise(r => setTimeout(r, 25))
+    const js2 = await jobs.enqueue({ kind: 'dedupe_shutdown', dedupeKey: 'k-shut', payload: { seq: 2 } })
+    await jobs.onModuleDestroy()
+    await pShut
+    const [js1After] = await db.select().from(schema.backgroundJobs).where(eq(schema.backgroundJobs.id, js1.id))
+    const [js2After] = await db.select().from(schema.backgroundJobs).where(eq(schema.backgroundJobs.id, js2.id))
+    assert.equal(js1After!.status, 'cancelled')
+    assert.equal(js2After!.status, 'queued')
+    await assert.rejects(() => jobs.enqueue({ kind: 'dedupe_shutdown' }), ConflictException)
+
+    // 4. ConversationEventBus rejects SSE subscribe with 503 after onModuleDestroy
+    const bus = new ConversationEventBus()
+    bus.onModuleDestroy()
+    let statusCode = 0
+    let ended = false
+    const fakeRes = {
+      writableEnded: false,
+      status(code: number) { statusCode = code; return this },
+      end() { ended = true; this.writableEnded = true },
+    }
+    bus.subscribeSse('conv-1', fakeRes as never)
+    assert.equal(statusCode, 503)
+    assert.equal(ended, true)
+    assert.equal(bus.subscriberCount(), 0)
+  } finally {
+    await client.close()
+  }
 })

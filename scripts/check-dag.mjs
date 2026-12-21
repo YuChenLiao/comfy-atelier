@@ -45,7 +45,12 @@ function resolveRelativeTarget(fromFile, specifier) {
     path.join(stripped, 'index.tsx'),
   ]
   for (const cand of candidates) {
-    if (fs.existsSync(cand)) return toPosix(cand)
+    if (fs.existsSync(cand)) {
+      const canonical = typeof fs.realpathSync.native === 'function'
+        ? fs.realpathSync.native(cand)
+        : fs.realpathSync(cand)
+      return toPosix(canonical)
+    }
   }
   return null
 }
@@ -67,6 +72,12 @@ function collectImports(filePath) {
       && ts.isStringLiteral(node.arguments[0])
     ) {
       specifiers.add(node.arguments[0].text)
+    } else if (
+      ts.isImportTypeNode(node)
+      && ts.isLiteralTypeNode(node.argument)
+      && ts.isStringLiteral(node.argument.literal)
+    ) {
+      specifiers.add(node.argument.literal.text)
     }
     ts.forEachChild(node, visit)
   }

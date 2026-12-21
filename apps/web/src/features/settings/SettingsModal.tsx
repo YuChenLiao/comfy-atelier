@@ -51,6 +51,7 @@ export function SettingsModal({
   const [reactiveFollowup, setReactiveFollowup] = useState<ReactiveFollowupMode>(settings.reactiveFollowup)
   const [autoCritiqueRetry, setAutoCritiqueRetry] = useState<boolean>(Boolean(settings.autoCritiqueRetry))
   const [samplingPreset, setSamplingPreset] = useState<LlmSamplingPreset>(settings.samplingPreset ?? 'auto')
+  const [samplingDirty, setSamplingDirty] = useState(false)
   const [embeddingDraft, setEmbeddingDraft] = useState<EmbeddingDraft>(() => createEmbeddingDraft(settings.embedding))
   const [embeddingDirty, setEmbeddingDirty] = useState(false)
 
@@ -71,6 +72,12 @@ export function SettingsModal({
   const mountedRef = useRef(true)
   const discoverSeqRef = useRef(0)
   const discoverAbortRef = useRef<AbortController | null>(null)
+
+  useEffect(() => {
+    if (!samplingDirty) {
+      setSamplingPreset(settings.samplingPreset ?? 'auto')
+    }
+  }, [settings.samplingPreset, samplingDirty])
 
   useEffect(() => {
     mountedRef.current = true
@@ -171,12 +178,13 @@ export function SettingsModal({
         ...(keys.gemini.trim() ? { geminiApiKey: keys.gemini.trim() } : {}),
         ...(embeddingDirty ? { embedding: buildEmbeddingUpdatePayload(embeddingDraft, settings.embedding) } : {}),
       })
+      if (!mountedRef.current) return
       onSaved(updated)
       onClose()
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      if (mountedRef.current) setError(err instanceof Error ? err.message : String(err))
     } finally {
-      setSaving(false)
+      if (mountedRef.current) setSaving(false)
     }
   }
 
@@ -232,7 +240,10 @@ export function SettingsModal({
             onChangeModel={setDefaultModel}
             onChangeReactiveFollowup={setReactiveFollowup}
             onChangeAutoCritiqueRetry={setAutoCritiqueRetry}
-            onChangeSamplingPreset={setSamplingPreset}
+            onChangeSamplingPreset={next => {
+              setSamplingPreset(next)
+              setSamplingDirty(true)
+            }}
             onApplyPreset={preset => {
               setProvider(preset.provider)
               setUrls(prev => ({ ...prev, [preset.provider]: preset.baseUrl }))

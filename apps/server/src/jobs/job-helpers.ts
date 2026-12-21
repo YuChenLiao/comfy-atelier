@@ -1,3 +1,5 @@
+import { sql } from 'drizzle-orm'
+import type { SQL } from 'drizzle-orm'
 import type { BackgroundJobDto, BackgroundJobStatus } from '@atelier/shared'
 import type { backgroundJobs } from '../database/schema.js'
 
@@ -122,4 +124,102 @@ export function isPgUniqueViolation(err: unknown): boolean {
   if (!err || typeof err !== 'object') return false
   const e = err as { code?: unknown; cause?: { code?: unknown } }
   return e.code === '23505' || e.cause?.code === '23505'
+}
+
+export function buildReleaseOwnedJobsSql(workerId: string, now: Date, jobId?: string): SQL {
+  const idFilter = jobId ? sql`AND id = ${jobId}` : sql``
+  return sql`
+    WITH target AS (
+      SELECT id, dedupe_key,
+             ROW_NUMBER() OVER (PARTITION BY dedupe_key ORDER BY created_at DESC) AS rn
+      FROM background_jobs
+      WHERE status = 'running' AND locked_by = ${workerId} ${idFilter}
+    )
+    UPDATE background_jobs b
+    SET status = CASE
+          WHEN t.dedupe_key IS NOT NULL AND (
+            t.rn > 1 OR EXISTS (
+              SELECT 1 FROM background_jobs q
+              WHERE q.status = 'queued' AND q.dedupe_key = t.dedupe_key AND q.id <> t.id
+            )
+          ) THEN 'cancelled'
+          ELSE 'queued'
+        END,
+        attempts = CASE
+          WHEN t.dedupe_key IS NOT NULL AND (
+            t.rn > 1 OR EXISTS (
+              SELECT 1 FROM background_jobs q
+              WHERE q.status = 'queued' AND q.dedupe_key = t.dedupe_key AND q.id <> t.id
+            )
+          ) THEN b.attempts
+          ELSE GREATEST(0, b.attempts - 1)
+        END,
+        last_error = CASE
+          WHEN t.dedupe_key IS NOT NULL AND (
+            t.rn > 1 OR EXISTS (
+              SELECT 1 FROM background_jobs q
+              WHERE q.status = 'queued' AND q.dedupe_key = t.dedupe_key AND q.id <> t.id
+            )
+          ) THEN COALESCE(b.last_error, '已有更新的排队任务接替，关机时自动取消旧任务')
+          ELSE b.last_error
+        END,
+        locked_by = NULL,
+        locked_at = NULL,
+        lease_expires_at = NULL,
+        updated_at = ${now},
+        finished_at = CASE
+          WHEN t.dedupe_key IS NOT NULL AND (
+            t.rn > 1 OR EXISTS (
+              SELECT 1 FROM background_jobs q
+              WHERE q.status = 'queued' AND q.dedupe_key = t.dedupe_key AND q.id <> t.id
+            )
+          ) THEN ${now}::timestamptz
+          ELSE NULL::timestamptz
+        END
+    FROM target t
+    WHERE b.id = t.id
+  `
+}
+
+export function buildRecoverExpiredLeasesSql(now: Date): SQL {
+  return sql`
+    WITH expired AS (
+      SELECT id, dedupe_key, attempts, max_attempts,
+             ROW_NUMBER() OVER (PARTITION BY dedupe_key ORDER BY created_at DESC) AS rn
+      FROM background_jobs
+      WHERE status = 'running'
+        AND lease_expires_at IS NOT NULL
+        AND lease_expires_at < ${now}
+    )
+    UPDATE background_jobs b
+    SET status = CASE
+          WHEN e.attempts >= e.max_attempts THEN 'failed'
+          WHEN e.dedupe_key IS NOT NULL AND (
+            e.rn > 1 OR EXISTS (
+              SELECT 1 FROM background_jobs q
+              WHERE q.status = 'queued' AND q.dedupe_key = e.dedupe_key AND q.id <> e.id
+            )
+          ) THEN 'cancelled'
+          ELSE 'queued'
+        END,
+        last_error = COALESCE(b.last_error, '任务租约过期（上次进程异常中断）'),
+        run_after = ${now},
+        locked_by = NULL,
+        locked_at = NULL,
+        lease_expires_at = NULL,
+        updated_at = ${now},
+        finished_at = CASE
+          WHEN e.attempts >= e.max_attempts THEN ${now}::timestamptz
+          WHEN e.dedupe_key IS NOT NULL AND (
+            e.rn > 1 OR EXISTS (
+              SELECT 1 FROM background_jobs q
+              WHERE q.status = 'queued' AND q.dedupe_key = e.dedupe_key AND q.id <> e.id
+            )
+          ) THEN ${now}::timestamptz
+          ELSE NULL::timestamptz
+        END
+    FROM expired e
+    WHERE b.id = e.id
+    RETURNING b.*
+  `
 }

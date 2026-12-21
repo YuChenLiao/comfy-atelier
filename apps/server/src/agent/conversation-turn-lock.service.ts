@@ -103,7 +103,7 @@ export class ConversationTurnLock implements OnModuleDestroy {
   async onModuleDestroy(): Promise<void> {
     this.shuttingDown = true
     this.abortAll()
-    await this.waitForIdle(4000)
+    await this.waitForIdle(2500)
   }
 
   onRelease(listener: (conversationId: string) => void): () => void {

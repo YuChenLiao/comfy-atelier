@@ -9,18 +9,21 @@ import {
   Optional,
 } from '@nestjs/common'
 import type { OnApplicationBootstrap, OnModuleDestroy } from '@nestjs/common'
-import { and, desc, eq, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import type {
   BackgroundJobDto,
   BackgroundJobsCountsDto,
   BackgroundJobsListResponse,
 } from '@atelier/shared'
+import { raceWithTimeout } from '../async-utils.js'
 import { DRIZZLE } from '../database/database.module.js'
 import type { AtelierDb } from '../database/database.module.js'
 import { backgroundJobs } from '../database/schema.js'
 import { ConversationEventBus } from '../events/conversation-event-bus.service.js'
 import { assertUuid } from '../http-security.js'
 import {
+  buildRecoverExpiredLeasesSql,
+  buildReleaseOwnedJobsSql,
   computeBackoffMs,
   extractRows,
   isAutoWorkerEnabled,
@@ -36,7 +39,7 @@ const POLL_INTERVAL_MS = 2000
 const LEASE_DURATION_MS = 60_000
 const LEASE_RENEW_INTERVAL_MS = 15_000
 const LEASE_SWEEP_INTERVAL_MS = 30_000
-const SHUTDOWN_DRAIN_MS = 4000
+const SHUTDOWN_DRAIN_MS = 2500
 const MAX_CONCURRENCY = 2
 
 @Injectable()
@@ -95,43 +98,48 @@ export class BackgroundJobsService implements OnApplicationBootstrap, OnModuleDe
     const kind = input.kind.trim()
     if (!kind) throw new BadRequestException('kind 不能为空')
     const dedupeKey = input.dedupeKey?.trim() || null
-    const delayMs = Math.max(0, Math.floor(input.delayMs ?? 0))
+    const delayMs = Number.isFinite(input.delayMs) ? Math.max(0, Math.floor(input.delayMs!)) : 0
     const runAfter = new Date(Date.now() + delayMs)
-    const maxAttempts = Math.max(1, Math.min(10, Math.floor(input.maxAttempts ?? 3)))
-    const priority = Math.floor(input.priority ?? 0)
+    const maxAttempts = Number.isFinite(input.maxAttempts)
+      ? Math.max(1, Math.min(10, Math.floor(input.maxAttempts!)))
+      : 3
+    const priority = Number.isFinite(input.priority) ? Math.floor(input.priority!) : 0
     const payload = input.payload ?? {}
 
-    const inserted = await this.db
-      .insert(backgroundJobs)
-      .values({
-        kind,
-        dedupeKey,
-        status: 'queued',
-        payload,
-        priority,
-        attempts: 0,
-        maxAttempts,
-        runAfter,
-      })
-      .onConflictDoNothing()
-      .returning()
+    let dto: BackgroundJobDto | null = null
+    for (let attempt = 0; attempt < 2 && !dto; attempt += 1) {
+      const inserted = await this.db
+        .insert(backgroundJobs)
+        .values({
+          kind,
+          dedupeKey,
+          status: 'queued',
+          payload,
+          priority,
+          attempts: 0,
+          maxAttempts,
+          runAfter,
+        })
+        .onConflictDoNothing()
+        .returning()
 
-    let dto: BackgroundJobDto
-    if (inserted[0]) {
-      dto = this.publish(schemaRowToJobDto(inserted[0]))
-    } else if (dedupeKey) {
-      const [existing] = await this.db
-        .select()
-        .from(backgroundJobs)
-        .where(and(eq(backgroundJobs.dedupeKey, dedupeKey), eq(backgroundJobs.status, 'queued')))
-        .limit(1)
-      if (!existing) {
-        throw new ConflictException(`后台任务去重冲突：${dedupeKey}`)
+      if (inserted[0]) {
+        dto = this.publish(schemaRowToJobDto(inserted[0]))
+        break
       }
-      dto = schemaRowToJobDto(existing)
-    } else {
-      throw new ConflictException('后台任务入队失败')
+      if (dedupeKey) {
+        const [existing] = await this.db
+          .select()
+          .from(backgroundJobs)
+          .where(and(eq(backgroundJobs.dedupeKey, dedupeKey), eq(backgroundJobs.status, 'queued')))
+          .limit(1)
+        if (existing) {
+          dto = schemaRowToJobDto(existing)
+          break
+        }
+      }
     }
+    if (!dto) throw new ConflictException(`后台任务入队冲突：${dedupeKey ?? kind}`)
 
     if (this.pollTimer && delayMs === 0) {
       void this.kick()
@@ -279,68 +287,72 @@ export class BackgroundJobsService implements OnApplicationBootstrap, OnModuleDe
       const msg = (err instanceof Error ? err.message : String(err)).slice(0, 1000)
       const now = new Date()
       const canRetry = job.attempts < job.maxAttempts
-      const nextStatus = canRetry ? 'queued' : 'failed'
       const nextRunAfter = canRetry ? new Date(Date.now() + computeBackoffMs(job.attempts)) : new Date(job.runAfter)
-      const [updated] = await this.db
-        .update(backgroundJobs)
-        .set({
-          status: nextStatus,
-          lastError: msg,
-          runAfter: nextRunAfter,
-          lockedBy: null,
-          lockedAt: null,
-          leaseExpiresAt: null,
-          updatedAt: now,
-          ...(canRetry ? {} : { finishedAt: now }),
-        })
-        .where(
-          and(
-            eq(backgroundJobs.id, job.id),
-            eq(backgroundJobs.status, 'running'),
-            eq(backgroundJobs.lockedBy, this.workerId),
-          ),
-        )
-        .returning()
-      if (updated) this.publish(schemaRowToJobDto(updated))
+      let updatedDto: BackgroundJobDto | null = null
+      try {
+        const res = await this.db.execute(sql`
+          UPDATE background_jobs
+          SET status = CASE
+                WHEN ${!canRetry} THEN 'failed'
+                WHEN dedupe_key IS NOT NULL AND EXISTS (
+                  SELECT 1 FROM background_jobs q
+                  WHERE q.status = 'queued' AND q.dedupe_key = background_jobs.dedupe_key AND q.id <> background_jobs.id
+                ) THEN 'cancelled'
+                ELSE 'queued'
+              END,
+              last_error = ${msg},
+              run_after = ${nextRunAfter},
+              locked_by = NULL,
+              locked_at = NULL,
+              lease_expires_at = NULL,
+              updated_at = ${now},
+              finished_at = CASE
+                WHEN ${!canRetry} THEN ${now}::timestamptz
+                WHEN dedupe_key IS NOT NULL AND EXISTS (
+                  SELECT 1 FROM background_jobs q
+                  WHERE q.status = 'queued' AND q.dedupe_key = background_jobs.dedupe_key AND q.id <> background_jobs.id
+                ) THEN ${now}::timestamptz
+                ELSE NULL::timestamptz
+              END
+          WHERE id = ${job.id} AND status = 'running' AND locked_by = ${this.workerId}
+          RETURNING *
+        `)
+        const rows = extractRows(res)
+        if (rows[0]) updatedDto = rawRowToJobDto(rows[0])
+      } catch (updateErr) {
+        if (!isPgUniqueViolation(updateErr)) throw updateErr
+        const [superseded] = await this.db
+          .update(backgroundJobs)
+          .set({
+            status: 'cancelled',
+            lastError: msg,
+            lockedBy: null,
+            lockedAt: null,
+            leaseExpiresAt: null,
+            updatedAt: now,
+            finishedAt: now,
+          })
+          .where(and(eq(backgroundJobs.id, job.id), eq(backgroundJobs.status, 'running'), eq(backgroundJobs.lockedBy, this.workerId)))
+          .returning()
+        if (superseded) updatedDto = schemaRowToJobDto(superseded)
+      }
+      if (updatedDto) this.publish(updatedDto)
     } finally {
       clearInterval(heartbeatTimer)
       this.activeControllers.delete(job.id)
     }
   }
 
+  private async releaseRunningOwnedByWorker(jobId?: string): Promise<void> {
+    await this.db.execute(buildReleaseOwnedJobsSql(this.workerId, new Date(), jobId)).catch(() => {})
+  }
+
   private async releaseJobOnShutdown(jobId: string): Promise<void> {
-    const now = new Date()
-    await this.db.execute(sql`
-      UPDATE background_jobs
-      SET status = 'queued',
-          attempts = GREATEST(0, attempts - 1),
-          locked_by = NULL,
-          locked_at = NULL,
-          lease_expires_at = NULL,
-          updated_at = ${now}
-      WHERE id = ${jobId}
-        AND status = 'running'
-        AND locked_by = ${this.workerId}
-    `).catch(() => {})
+    await this.releaseRunningOwnedByWorker(jobId)
   }
 
   async recoverExpiredLeases(): Promise<number> {
-    const now = new Date()
-    const requeued = await this.db.execute(sql`
-      UPDATE background_jobs
-      SET status = CASE WHEN attempts < max_attempts THEN 'queued' ELSE 'failed' END,
-          last_error = COALESCE(last_error, '任务租约过期（上次进程异常中断）'),
-          run_after = ${now},
-          locked_by = NULL,
-          locked_at = NULL,
-          lease_expires_at = NULL,
-          updated_at = ${now},
-          finished_at = CASE WHEN attempts < max_attempts THEN NULL::timestamptz ELSE ${now}::timestamptz END
-      WHERE status = 'running'
-        AND lease_expires_at IS NOT NULL
-        AND lease_expires_at < ${now}
-      RETURNING *
-    `)
+    const requeued = await this.db.execute(buildRecoverExpiredLeasesSql(new Date()))
     const rows = extractRows(requeued)
     for (const r of rows) this.publish(rawRowToJobDto(r))
     return rows.length
@@ -432,7 +444,7 @@ export class BackgroundJobsService implements OnApplicationBootstrap, OnModuleDe
         updatedAt: now,
         finishedAt: now,
       })
-      .where(and(eq(backgroundJobs.id, id), eq(backgroundJobs.status, row.status)))
+      .where(and(eq(backgroundJobs.id, id), inArray(backgroundJobs.status, ['queued', 'running'])))
       .returning()
 
     const localAc = this.activeControllers.get(id)
@@ -442,7 +454,8 @@ export class BackgroundJobsService implements OnApplicationBootstrap, OnModuleDe
     return updated ? this.publish(schemaRowToJobDto(updated)) : schemaRowToJobDto(row)
   }
 
-  async onModuleDestroy(): Promise<void> {
+  /** Idempotently signal shutdown before dependent modules cancel in-flight jobs. */
+  beginShutdown(): void {
     this.shuttingDown = true
     if (this.pollTimer) {
       clearInterval(this.pollTimer)
@@ -455,24 +468,13 @@ export class BackgroundJobsService implements OnApplicationBootstrap, OnModuleDe
     for (const ac of this.activeControllers.values()) {
       if (!ac.signal.aborted) ac.abort()
     }
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    this.beginShutdown()
     if (this.activePromises.size > 0) {
-      await Promise.race([
-        Promise.allSettled([...this.activePromises]),
-        new Promise(resolve => setTimeout(resolve, SHUTDOWN_DRAIN_MS)),
-      ])
+      await raceWithTimeout(Promise.allSettled([...this.activePromises]), SHUTDOWN_DRAIN_MS)
     }
-    // Safety net: release any running jobs still owned by this worker without attempt penalty
-    const now = new Date()
-    await this.db.execute(sql`
-      UPDATE background_jobs
-      SET status = 'queued',
-          attempts = GREATEST(0, attempts - 1),
-          locked_by = NULL,
-          locked_at = NULL,
-          lease_expires_at = NULL,
-          updated_at = ${now}
-      WHERE status = 'running'
-        AND locked_by = ${this.workerId}
-    `).catch(() => {})
+    await this.releaseRunningOwnedByWorker()
   }
 }

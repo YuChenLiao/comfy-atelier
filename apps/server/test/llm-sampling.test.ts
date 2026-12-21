@@ -202,3 +202,108 @@ test('DeepSeekAdapter falls back on HTTP 400 sampling rejection, caches unsuppor
     globalThis.fetch = origFetch
   }
 })
+
+test('DeepSeekAdapter dual sampling+vision 400 caches both flags, and HTTP 500 retry reports fresh body', async () => {
+  const adapter = new DeepSeekAdapter()
+  const bodies: Array<Record<string, unknown>> = []
+  const origFetch = globalThis.fetch
+
+  try {
+    let callCount = 0
+    globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+      callCount += 1
+      bodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>)
+      if (callCount === 1) {
+        return new Response('temperature is unsupported', { status: 400 })
+      }
+      if (callCount === 2) {
+        return new Response('image_url is not supported', { status: 400 })
+      }
+      if (callCount === 3 || callCount === 4) {
+        return new Response('data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n', { status: 200 })
+      }
+      if (callCount === 5) {
+        return new Response('temperature not allowed', { status: 400 })
+      }
+      return new Response('upstream internal server error', { status: 500 })
+    }) as typeof fetch
+
+    const imgMap = new Map([['/tmp/a.png', { mimeType: 'image/webp', data: 'AAAA' }]])
+    for await (const _ of adapter.streamTurn({
+      apiKey: 'sk-test',
+      baseUrl: 'https://dual.example.com',
+      model: 'dual-strict',
+      systemPrompt: 'sys',
+      history: [msg('user', [{ type: 'image', path: '/tmp/a.png', name: 'a.png' }])],
+      tools: [],
+      signal: new AbortController().signal,
+      sampling: { temperature: 0.9, topP: 0.95 },
+      inlineImageMap: imgMap,
+    })) {
+      // drain
+    }
+    assert.equal(callCount, 3)
+
+    // Next turn should skip BOTH temperature and images in a single fetch
+    for await (const _ of adapter.streamTurn({
+      apiKey: 'sk-test',
+      baseUrl: 'https://dual.example.com',
+      model: 'dual-strict',
+      systemPrompt: 'sys',
+      history: [msg('user', [{ type: 'image', path: '/tmp/a.png', name: 'a.png' }])],
+      tools: [],
+      signal: new AbortController().signal,
+      sampling: { temperature: 0.9, topP: 0.95 },
+      inlineImageMap: imgMap,
+    })) {
+      // drain
+    }
+    assert.equal(callCount, 4)
+    assert.equal('temperature' in bodies[3]!, false)
+    assert.equal(Array.isArray((bodies[3]!.messages as Array<{ content: unknown }>)[1]!.content), false)
+
+    // Retry failing with HTTP 500 must report HTTP 500 body, NOT stale 400 body
+    await assert.rejects(async () => {
+      for await (const _ of adapter.streamTurn({
+        apiKey: 'sk-test',
+        baseUrl: 'https://err500.example.com',
+        model: 'm-500',
+        systemPrompt: 'sys',
+        history: [msg('user', [{ type: 'text', text: 'hi' }])],
+        tools: [],
+        signal: new AbortController().signal,
+        sampling: { temperature: 0.9, topP: 0.95 },
+      })) {
+        // drain
+      }
+    }, /HTTP 500.*upstream internal server error/)
+
+    // reactive & refine stage classification
+    assert.equal(
+      classifySamplingStage({
+        turnKind: 'reactive',
+        step: 0,
+        history: [msg('user', [{ type: 'notice', text: '任务失败：CUDA OOM' }])],
+      }),
+      'orchestrate',
+    )
+    assert.equal(
+      classifySamplingStage({
+        turnKind: 'reactive',
+        step: 0,
+        history: [msg('user', [{ type: 'notice', text: '后台出图已完成' }])],
+      }),
+      'reactive',
+    )
+    assert.equal(
+      classifySamplingStage({
+        turnKind: 'refine',
+        step: 1,
+        history: [msg('tool', [{ type: 'tool_result', callId: 'r1', name: 'comfyui_run', result: {}, isError: false }])],
+      }),
+      'summarize',
+    )
+  } finally {
+    globalThis.fetch = origFetch
+  }
+})
