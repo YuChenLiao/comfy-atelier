@@ -13,7 +13,7 @@ import type {
   WorkflowUpdateInput,
 } from '@atelier/shared'
 import { api } from '../../api/client.js'
-import { Switch } from '../../components/index.js'
+import { InlineConfirm, Switch } from '../../components/index.js'
 import { WorkflowCloudSection } from './WorkflowCloudSection.js'
 
 const SKILL_SKELETON = [
@@ -374,23 +374,13 @@ export function WorkflowCard({
             {confirmDelete ? (
               <div className="flex w-full items-center justify-between gap-2">
                 <span className="truncate text-[11px] text-rose-600 dark:text-rose-300">确认删除 {item.workflowId}？</span>
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDelete(false)}
-                    className="rounded-md border border-[var(--at-border)] px-2 py-1 text-[11px] hover:bg-[var(--at-hover)]"
-                  >
-                    取消
-                  </button>
-                  <button
-                    type="button"
-                    disabled={saving}
-                    onClick={onRemove}
-                    className="rounded-md bg-rose-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-rose-500 disabled:opacity-45"
-                  >
-                    确认删除
-                  </button>
-                </div>
+                <InlineConfirm
+                  idleLabel=""
+                  confirming
+                  onConfirmingChange={next => setConfirmDelete(next)}
+                  busy={saving}
+                  onConfirm={onRemove}
+                />
               </div>
             ) : (
               <>

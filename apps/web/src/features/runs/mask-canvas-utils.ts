@@ -206,26 +206,14 @@ function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {
   })
 }
 
-export function drawWorkingOverlay(opts: {
-  canvas: HTMLCanvasElement
-  naturalWidth: number
-  naturalHeight: number
-  commands: readonly MaskCommand[]
-  boxes: readonly RegionBoxItem[]
-  dragRect: { x: number; y: number; w: number; h: number } | null
-}): void {
-  const { canvas, naturalWidth, naturalHeight, commands, boxes, dragRect } = opts
-  const scale = Math.min(1, 1024 / Math.max(naturalWidth, naturalHeight))
-  const w = Math.max(1, Math.round(naturalWidth * scale))
-  const h = Math.max(1, Math.round(naturalHeight * scale))
-  if (canvas.width !== w || canvas.height !== h) {
-    canvas.width = w
-    canvas.height = h
-  }
-  const ctx = canvas.getContext('2d')
-  if (!ctx) return
-
-  ctx.clearRect(0, 0, w, h)
+function drawRegionOverlayLayer(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  commands: readonly MaskCommand[],
+  boxes: readonly RegionBoxItem[],
+  tintAlpha: number,
+): void {
   if (commands.length > 0) {
     const off = document.createElement('canvas')
     off.width = w
@@ -234,7 +222,7 @@ export function drawWorkingOverlay(opts: {
     if (offCtx) {
       renderMaskCommandsToCtx(offCtx, w, h, commands)
       offCtx.globalCompositeOperation = 'source-in'
-      offCtx.fillStyle = 'rgba(239, 68, 68, 0.45)'
+      offCtx.fillStyle = `rgba(239, 68, 68, ${tintAlpha})`
       offCtx.fillRect(0, 0, w, h)
       ctx.drawImage(off, 0, 0)
     }
@@ -255,14 +243,38 @@ export function drawWorkingOverlay(opts: {
     ctx.strokeStyle = '#ef4444'
     ctx.strokeRect(bx, by, bw, bh)
     const label = `#${idx + 1}`
-    const tagW = ctx.measureText(label).width + 10
+    const padX = 5
+    const tagW = ctx.measureText(label).width + padX * 2
     const tagH = fontSize + 6
     const tagY = by >= tagH ? by - tagH : by
     ctx.fillStyle = '#ef4444'
     ctx.fillRect(bx, tagY, tagW, tagH)
     ctx.fillStyle = '#ffffff'
-    ctx.fillText(label, bx + 5, tagY + fontSize + 1)
+    ctx.fillText(label, bx + padX, tagY + fontSize + 1)
   })
+}
+
+export function drawWorkingOverlay(opts: {
+  canvas: HTMLCanvasElement
+  naturalWidth: number
+  naturalHeight: number
+  commands: readonly MaskCommand[]
+  boxes: readonly RegionBoxItem[]
+  dragRect: { x: number; y: number; w: number; h: number } | null
+}): void {
+  const { canvas, naturalWidth, naturalHeight, commands, boxes, dragRect } = opts
+  const scale = Math.min(1, 1024 / Math.max(naturalWidth, naturalHeight))
+  const w = Math.max(1, Math.round(naturalWidth * scale))
+  const h = Math.max(1, Math.round(naturalHeight * scale))
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w
+    canvas.height = h
+  }
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return
+
+  ctx.clearRect(0, 0, w, h)
+  drawRegionOverlayLayer(ctx, w, h, commands, boxes, 0.45)
 
   if (dragRect) {
     ctx.save()
@@ -345,53 +357,16 @@ export async function exportRegionEditBlobs(opts: {
   annCanvas.width = annW
   annCanvas.height = annH
   const annCtx = annCanvas.getContext('2d')
-  const tintCanvas = document.createElement('canvas')
-  tintCanvas.width = annW
-  tintCanvas.height = annH
-  const tintCtx = tintCanvas.getContext('2d')
 
   try {
-    if (!annCtx || !tintCtx) throw new Error('无法初始化离屏标注画布')
+    if (!annCtx) throw new Error('无法初始化离屏标注画布')
     annCtx.drawImage(imgEl, 0, 0, annW, annH)
-
-    if (hasMask) {
-      renderMaskCommandsToCtx(tintCtx, annW, annH, commands)
-      tintCtx.globalCompositeOperation = 'source-in'
-      tintCtx.fillStyle = 'rgba(239, 68, 68, 0.44)'
-      tintCtx.fillRect(0, 0, annW, annH)
-      annCtx.drawImage(tintCanvas, 0, 0)
-    }
-
-    const strokeW = Math.max(2, Math.round(Math.max(annW, annH) * 0.003))
-    const fontSize = Math.max(12, Math.round(Math.max(annW, annH) * 0.02))
-    annCtx.lineWidth = strokeW
-    annCtx.font = `bold ${fontSize}px sans-serif`
-
-    boxes.forEach((b, idx) => {
-      const bx = b.x * annW
-      const by = b.y * annH
-      const bw = b.w * annW
-      const bh = b.h * annH
-      annCtx.strokeStyle = '#ef4444'
-      annCtx.strokeRect(bx, by, bw, bh)
-
-      const label = `#${idx + 1}`
-      const padX = 5
-      const tagW = annCtx.measureText(label).width + padX * 2
-      const tagH = fontSize + 6
-      const tagY = by >= tagH ? by - tagH : by
-      annCtx.fillStyle = '#ef4444'
-      annCtx.fillRect(bx, tagY, tagW, tagH)
-      annCtx.fillStyle = '#ffffff'
-      annCtx.fillText(label, bx + padX, tagY + fontSize + 1)
-    })
+    drawRegionOverlayLayer(annCtx, annW, annH, hasMask ? commands : [], boxes, 0.44)
 
     const annotatedBlob = await canvasToPngBlob(annCanvas)
     return { maskBlob, annotatedBlob, coverage, mode, bboxes }
   } finally {
     annCanvas.width = 0
     annCanvas.height = 0
-    tintCanvas.width = 0
-    tintCanvas.height = 0
   }
 }

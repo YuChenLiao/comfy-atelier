@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Activity, Check, Cloud, Cpu, Play, SlidersHorizontal, Square, Stethoscope, Trash2, Zap } from 'lucide-react'
 import type { CloudProfilesStateDto, ServiceStatsDto } from '@atelier/shared'
 import { api } from '../../api/client.js'
+import { Banner } from '../../components/index.js'
 
 interface ServiceStatusPopoverProps {
   onRunDoctor: () => void
@@ -356,16 +357,8 @@ export function ServiceStatusPopover({
         )}
       </div>
 
-      {notice && (
-        <div className="mt-2 rounded-lg bg-[var(--at-accent-soft)] px-2.5 py-1 text-[11px] text-[var(--at-accent)]">
-          {notice}
-        </div>
-      )}
-      {error && (
-        <div className="mt-2 rounded-lg bg-rose-500/10 px-2.5 py-1 text-[11px] text-rose-600 dark:text-rose-300">
-          {error}
-        </div>
-      )}
+      {notice && <Banner tone="info" message={notice} className="mt-2" />}
+      {error && <Banner tone="error" message={error} className="mt-2" />}
     </div>
   )
 }

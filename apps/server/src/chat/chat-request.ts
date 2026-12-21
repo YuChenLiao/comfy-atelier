@@ -1,10 +1,10 @@
 import { BadRequestException } from '@nestjs/common'
 import type { ChatRequestInput, LlmProviderId, NormalizedBBox, RegionEditInput, RegionEditMode } from '@atelier/shared'
+import { UUID_RE } from '../http-security.js'
 
 const ALLOWED_PROVIDERS = new Set<LlmProviderId>(['deepseek', 'gemini'])
 const ALLOWED_REGION_MODES = new Set<RegionEditMode>(['inpaint', 'annotate', 'both'])
 const FORBIDDEN_PATH_KEYS = ['path', 'basePath', 'maskPath', 'annotatedPath'] as const
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const MATERIAL_REF_RE = /^[a-z0-9][a-z0-9_-]{0,48}:[^\r\n\\/]{1,128}$/i
 const MATERIAL_SLOT_RE = /^[^\r\n\\/]{1,64}$/
 const MAX_ASSET_IDS = 8

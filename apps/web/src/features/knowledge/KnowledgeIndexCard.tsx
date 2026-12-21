@@ -6,6 +6,7 @@ import type {
   RagStatusResponse,
   RagSyncRequest,
 } from '@atelier/shared'
+import { Banner } from '../../components/index.js'
 
 interface KnowledgeIndexCardProps {
   status: RagStatusResponse | null
@@ -101,11 +102,7 @@ export function KnowledgeIndexCard({
         </div>
       </div>
 
-      {error && (
-        <div className="rounded-lg bg-rose-500/15 px-2.5 py-1.5 text-[11px] text-rose-700 dark:text-rose-200">
-          {error}
-        </div>
-      )}
+      {error && <Banner tone="error" message={error} />}
 
       {!status ? (
         loading ? (

@@ -3,7 +3,27 @@ import sharp from 'sharp'
 
 export const MAX_VISION_EDGE = 1024
 export const MAX_VISION_INPUT_BYTES = 50 * 1024 * 1024
+export const SAFE_SHARP_OPTIONS = {
+  failOn: 'error' as const,
+  limitInputPixels: 100_000_000,
+} as const
 const MAX_CACHE_ENTRIES = 64
+
+export async function readOrientedImageDimensions(
+  input: string | Buffer,
+): Promise<{ width: number; height: number } | null> {
+  try {
+    const meta = await sharp(input, SAFE_SHARP_OPTIONS).metadata()
+    if (!meta.width || !meta.height) return null
+    const swapped = typeof meta.orientation === 'number' && meta.orientation >= 5 && meta.orientation <= 8
+    return {
+      width: swapped ? meta.height : meta.width,
+      height: swapped ? meta.width : meta.height,
+    }
+  } catch {
+    return null
+  }
+}
 
 export interface PreparedVisionImage {
   mimeType: string
@@ -26,10 +46,7 @@ function setCached(key: string, value: PreparedVisionImage): void {
 export async function prepareVisionImageFromBuffer(buf: Buffer): Promise<PreparedVisionImage | null> {
   if (!buf || buf.length === 0 || buf.length > MAX_VISION_INPUT_BYTES) return null
   try {
-    const { data, info } = await sharp(buf, {
-      failOn: 'error',
-      limitInputPixels: 100_000_000,
-    })
+    const { data, info } = await sharp(buf, SAFE_SHARP_OPTIONS)
       .rotate()
       .resize({
         width: MAX_VISION_EDGE,

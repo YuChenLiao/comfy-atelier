@@ -2,7 +2,7 @@ import { useRef, useState } from 'react'
 import { Check, ImagePlus, Trash2, X } from 'lucide-react'
 import type { AssetItemDto, MaterialHitDto, MaterialRole } from '@atelier/shared'
 import { api } from '../../api/client.js'
-import { Modal, ModalHeader } from '../../components/index.js'
+import { Banner, Modal, ModalHeader } from '../../components/index.js'
 import { buildMaterialMediaUrl, MATERIAL_ROLE_LABELS } from './crop-style.js'
 
 export interface PersonalMaterialInitial {
@@ -141,7 +141,7 @@ export function PersonalMaterialModal({ initial, onClose, onSaved }: PersonalMat
                 value={name}
                 onChange={e => setName(e.target.value)}
                 placeholder="例如：白发红瞳少女 OC"
-                className="w-full rounded-lg border border-[var(--at-border-strong)] bg-[var(--at-elevated)] px-2.5 py-2 outline-none focus:border-[var(--at-accent)]"
+                className="at-input py-2"
               />
             </label>
             <label className="block space-y-1">
@@ -149,7 +149,7 @@ export function PersonalMaterialModal({ initial, onClose, onSaved }: PersonalMat
               <select
                 value={role}
                 onChange={e => setRole(e.target.value as MaterialRole)}
-                className="w-full rounded-lg border border-[var(--at-border-strong)] bg-[var(--at-elevated)] px-2.5 py-2 outline-none focus:border-[var(--at-accent)]"
+                className="at-input py-2"
               >
                 {ALL_ROLES.map(r => (
                   <option key={r} value={r}>{MATERIAL_ROLE_LABELS[r]}</option>
@@ -165,7 +165,7 @@ export function PersonalMaterialModal({ initial, onClose, onSaved }: PersonalMat
                 value={taxonomyText}
                 onChange={e => setTaxonomyText(e.target.value)}
                 placeholder="例如：原创角色 / 主角团"
-                className="w-full rounded-lg border border-[var(--at-border-strong)] bg-[var(--at-elevated)] px-2.5 py-2 outline-none focus:border-[var(--at-accent)]"
+                className="at-input py-2"
               />
             </label>
             <label className="block space-y-1">
@@ -174,7 +174,7 @@ export function PersonalMaterialModal({ initial, onClose, onSaved }: PersonalMat
                 value={en}
                 onChange={e => setEn(e.target.value)}
                 placeholder="可选"
-                className="w-full rounded-lg border border-[var(--at-border-strong)] bg-[var(--at-elevated)] px-2.5 py-2 font-mono outline-none focus:border-[var(--at-accent)]"
+                className="at-input py-2 font-mono"
               />
             </label>
           </div>
@@ -185,7 +185,7 @@ export function PersonalMaterialModal({ initial, onClose, onSaved }: PersonalMat
               value={tagsText}
               onChange={e => setTagsText(e.target.value)}
               placeholder="例如：白发, 红瞳, 日系"
-              className="w-full rounded-lg border border-[var(--at-border-strong)] bg-[var(--at-elevated)] px-2.5 py-2 outline-none focus:border-[var(--at-accent)]"
+              className="at-input py-2"
             />
           </label>
 
@@ -196,7 +196,7 @@ export function PersonalMaterialModal({ initial, onClose, onSaved }: PersonalMat
               value={prompt}
               onChange={e => setPrompt(e.target.value)}
               placeholder="可直接拼入生图的提示词或 LoRA 触发词"
-              className="w-full rounded-lg border border-[var(--at-border-strong)] bg-[var(--at-elevated)] px-2.5 py-2 font-mono outline-none focus:border-[var(--at-accent)]"
+              className="at-input py-2 font-mono"
             />
           </label>
 
@@ -206,7 +206,7 @@ export function PersonalMaterialModal({ initial, onClose, onSaved }: PersonalMat
               rows={2}
               value={negativePrompt}
               onChange={e => setNegativePrompt(e.target.value)}
-              className="w-full rounded-lg border border-[var(--at-border-strong)] bg-[var(--at-elevated)] px-2.5 py-2 font-mono outline-none focus:border-[var(--at-accent)]"
+              className="at-input py-2 font-mono"
             />
           </label>
 
@@ -216,7 +216,7 @@ export function PersonalMaterialModal({ initial, onClose, onSaved }: PersonalMat
               value={description}
               onChange={e => setDescription(e.target.value)}
               placeholder="可选，记录外观设定或使用要点"
-              className="w-full rounded-lg border border-[var(--at-border-strong)] bg-[var(--at-elevated)] px-2.5 py-2 outline-none focus:border-[var(--at-accent)]"
+              className="at-input py-2"
             />
           </label>
 
@@ -318,7 +318,7 @@ export function PersonalMaterialModal({ initial, onClose, onSaved }: PersonalMat
           </label>
         </div>
 
-        {error && <div className="mx-5 mb-2 rounded-lg bg-rose-500/15 px-3 py-2 text-rose-700 dark:text-rose-200">{error}</div>}
+        {error && <Banner tone="error" message={error} className="mx-5 mb-2" />}
 
         <div className="flex justify-end gap-2 border-t border-[var(--at-border)] px-5 py-3">
           <button

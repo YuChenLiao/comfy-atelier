@@ -8,9 +8,8 @@ import { DRIZZLE } from '../database/database.module.js'
 import type { AtelierDb } from '../database/database.module.js'
 import { conversations } from '../database/schema.js'
 import { ConversationEventBus } from '../events/conversation-event-bus.service.js'
+import { UUID_RE } from '../http-security.js'
 import { parseChatRequest } from './chat-request.js'
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 @Controller('api/conversations')
 export class ChatController {

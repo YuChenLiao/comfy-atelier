@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Check, Database, Loader2, RefreshCw } from 'lucide-react'
 import type { LlmProviderId, ModelInfo, PublicSettings, ReactiveFollowupMode } from '@atelier/shared'
 import { api } from '../../api/client.js'
-import { Modal, ModalHeader } from '../../components/index.js'
+import { Banner, Modal, ModalHeader } from '../../components/index.js'
 import {
   buildEmbeddingUpdatePayload,
   createEmbeddingDraft,
@@ -266,7 +266,7 @@ export function SettingsModal({ settings, initialTab = 'llm', onClose, onSaved }
                 setProvider(e.target.value as LlmProviderId)
                 setFetchHint(null)
               }}
-              className="w-full rounded-lg border border-[var(--at-border-strong)] bg-[var(--at-elevated)] px-2.5 py-2 text-[var(--at-ink)] outline-none focus:border-[var(--at-accent)]"
+              className="at-input py-2"
             >
               <option value="deepseek">OpenAI 兼容（DeepSeek / 中转）</option>
               <option value="gemini">Gemini 原生接口</option>
@@ -287,7 +287,7 @@ export function SettingsModal({ settings, initialTab = 'llm', onClose, onSaved }
                 }
               }}
               placeholder={provider === 'gemini' ? 'https://generativelanguage.googleapis.com' : 'https://api.deepseek.com'}
-              className="w-full rounded-lg border border-[var(--at-border-strong)] bg-[var(--at-elevated)] px-2.5 py-2 font-mono text-[var(--at-ink)] outline-none focus:border-[var(--at-accent)]"
+              className="at-input py-2 font-mono"
             />
           </label>
 
@@ -308,7 +308,7 @@ export function SettingsModal({ settings, initialTab = 'llm', onClose, onSaved }
               value={activeKeyDraft}
               onChange={e => setKeys(prev => ({ ...prev, [provider]: e.target.value }))}
               placeholder={provider === 'gemini' ? 'AIza...' : 'sk-...'}
-              className="w-full rounded-lg border border-[var(--at-border-strong)] bg-[var(--at-elevated)] px-2.5 py-2 font-mono text-[var(--at-ink)] outline-none focus:border-[var(--at-accent)]"
+              className="at-input py-2 font-mono"
             />
           </label>
 
@@ -366,7 +366,7 @@ export function SettingsModal({ settings, initialTab = 'llm', onClose, onSaved }
               aria-label="后台出图完成后自动汇报"
               value={reactiveFollowup}
               onChange={e => setReactiveFollowup(e.target.value as ReactiveFollowupMode)}
-              className="w-full rounded-lg border border-[var(--at-border-strong)] bg-[var(--at-elevated)] px-2.5 py-2 text-[var(--at-ink)] outline-none focus:border-[var(--at-accent)]"
+              className="at-input py-2"
             >
               <option value="done-only">仅成功时自动简评（推荐）</option>
               <option value="all">成功与失败均自动汇报</option>
@@ -401,7 +401,7 @@ export function SettingsModal({ settings, initialTab = 'llm', onClose, onSaved }
           </>
         )}
 
-        {error && <div className="mt-3 rounded-lg bg-rose-500/15 px-3 py-2 text-xs text-rose-700 dark:text-rose-200">{error}</div>}
+        {error && <Banner tone="error" message={error} className="mt-3" />}
 
         <div className="mt-5 flex justify-end gap-2">
           <button

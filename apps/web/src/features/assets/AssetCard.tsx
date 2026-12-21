@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import {
   BookmarkPlus,
   Check,
@@ -17,6 +17,7 @@ import {
 } from 'lucide-react'
 import type { AssetItemDto } from '@atelier/shared'
 import { api } from '../../api/client.js'
+import { useClickOutsideOrEscape } from '../../components/index.js'
 
 interface AssetCardProps {
   asset: AssetItemDto
@@ -73,16 +74,8 @@ export function AssetCard({
   const [copiedImg, setCopiedImg] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
 
-  useEffect(() => {
-    if (!menuOpen) return
-    const handleClickOutside = (ev: MouseEvent): void => {
-      if (menuRef.current && !menuRef.current.contains(ev.target as Node)) {
-        setMenuOpen(false)
-      }
-    }
-    document.addEventListener('mousedown', handleClickOutside)
-    return () => document.removeEventListener('mousedown', handleClickOutside)
-  }, [menuOpen])
+  const closeMenu = useCallback(() => setMenuOpen(false), [])
+  useClickOutsideOrEscape(menuRef, menuOpen, closeMenu)
 
   const metaParts: string[] = []
   if (asset.width && asset.height) metaParts.push(`${asset.width}×${asset.height}`)

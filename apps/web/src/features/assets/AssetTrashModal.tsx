@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { RotateCcw, Trash2 } from 'lucide-react'
 import type { AssetItemDto } from '@atelier/shared'
 import { api } from '../../api/client.js'
-import { Modal, ModalHeader } from '../../components/index.js'
+import { InlineConfirm, Modal, ModalHeader } from '../../components/index.js'
 
 interface AssetTrashModalProps {
   items: AssetItemDto[]
@@ -19,7 +19,6 @@ export function AssetTrashModal({
   onDeletePermanent,
   onEmptyTrash,
 }: AssetTrashModalProps) {
-  const [confirmEmpty, setConfirmEmpty] = useState(false)
   const [busy, setBusy] = useState(false)
 
   return (
@@ -29,42 +28,20 @@ export function AssetTrashModal({
         icon={<Trash2 className="h-4 w-4 text-rose-500" />}
         onClose={onClose}
         extra={items.length > 0 ? (
-          confirmEmpty ? (
-            <div className="flex items-center gap-1.5 text-xs">
-              <span className="text-rose-600 dark:text-rose-300">确认永久清空？</span>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={async () => {
-                  setBusy(true)
-                  try {
-                    await onEmptyTrash()
-                    setConfirmEmpty(false)
-                  } finally {
-                    setBusy(false)
-                  }
-                }}
-                className="rounded-md bg-rose-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-rose-700 disabled:opacity-50"
-              >
-                确认清空
-              </button>
-              <button
-                type="button"
-                onClick={() => setConfirmEmpty(false)}
-                className="rounded-md border border-[var(--at-border)] px-2 py-1 text-[11px] hover:bg-[var(--at-hover)]"
-              >
-                取消
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setConfirmEmpty(true)}
-              className="rounded-md border border-rose-500/35 bg-rose-500/10 px-2.5 py-1 text-xs font-medium text-rose-600 hover:bg-rose-500/20 dark:text-rose-300"
-            >
-              清空回收站
-            </button>
-          )
+          <InlineConfirm
+            idleLabel="清空回收站"
+            idleClassName="rounded-md border border-rose-500/35 bg-rose-500/10 px-2.5 py-1 text-xs font-medium text-rose-600 hover:bg-rose-500/20 dark:text-rose-300"
+            confirmLabel="确认清空"
+            busy={busy}
+            onConfirm={async () => {
+              setBusy(true)
+              try {
+                await onEmptyTrash()
+              } finally {
+                setBusy(false)
+              }
+            }}
+          />
         ) : undefined}
       />
 

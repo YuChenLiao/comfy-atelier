@@ -1,6 +1,17 @@
+import { BadRequestException } from '@nestjs/common'
 import type { NextFunction, Request, Response } from 'express'
 import type { NestExpressApplication } from '@nestjs/platform-express'
 import { isLoopbackHostname } from './llm/llm-target.js'
+
+export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+export function assertUuid(value: string, label = 'id'): string {
+  const clean = typeof value === 'string' ? value.trim() : ''
+  if (!UUID_RE.test(clean)) {
+    throw new BadRequestException(`${label} 不是合法的 UUID`)
+  }
+  return clean
+}
 
 const DEFAULT_ALLOWED_ORIGINS = ['http://127.0.0.1:5173', 'http://localhost:5173']
 

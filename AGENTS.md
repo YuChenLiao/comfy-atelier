@@ -32,6 +32,10 @@ Comfy Atelier 是基于 `agent-comfyui-workbench-core` 构建的对话式多模�
    - **仅跨端/跨层共享的通信契约**（HTTP DTO、SSE 事件、前后端共同消费的状态枚举）定义在 `packages/shared`，避免前后端各自抄写同一份接口类型；
    - **单一业务域或模块内部专用的类型与枚举**（如前端某个 feature 的 Tab 枚举、本地 UI 状态，或后端某个 Service 的内部结构）**留在所属模块内部就近定义**，严禁强行抽到 `packages/shared` 制造无谓耦合。
    - 不允许静默吞错或模糊降级；状态迁移必须显式定义允许/禁止规则并配齐自动化测试。
+4. **反重复建设与抽象收敛纪律（复盘沉淀）**
+   - **安全边界、状态机迁移与 HTTP 错误解包严禁复制粘贴（Rule of Two）**：URL/凭证绑定、realpath 越界检查、UUID/字节魔数校验、`RunState` 单调迁移、API 错误解包必须维护单一事实来源（如 `llm-target.ts`、`fs-utils.ts`、`http-security.ts`、`run-persistence.ts`、`api/http.ts`）；一旦出现第二处相同需求，立即收口复用，防止多处维护导致行为漂移或漏修安全漏洞。
+   - **前端基础原语先查再写**：新增弹窗、开关、面板顶栏、内联提示条、临时 Toast、二次确认、复制按钮、点击外部/Esc 关闭菜单等通用 UI 交互前，先核对 `apps/web/src/components/index.ts` 与 `app.css`（`.at-input` 等）；通用原语统一沉淀在 `components/`，禁止在业务 `features/` 里各手搓一套遮罩、快捷键监听或未清理的 `setTimeout`。
+   - **克制抽象、拒绝过度碎片化**：不为仅用一次且 `<30` 行的局部 helper 建碎片文件；不强行合并生命周期或语义不同的逻辑（例如不同业务域的轮询策略，或单域专属 UI 状态与类型）。
 
 ---
 
@@ -57,7 +61,7 @@ comfy-atelier/
 └── apps/web/                  # React 19 + Vite 8 + Tailwind v4 前端
     └── src/
         ├── api/               # HTTP / SSE 客户端与错误类型（ApiError / StreamInterruptedError）
-        ├── components/        # 纯业务无关的基础 UI 原语（Modal / ModalHeader / Switch 等；严禁放具体业务组件）
+        ├── components/        # 纯业务无关的基础 UI 原语（Modal / ModalHeader / Switch / PanelHeader / Banner / InlineConfirm / CopyButton / useTransientMessage / useClickOutsideOrEscape；严禁放具体业务组件）
         ├── app.css            # 日间（白底蓝调）/ 黑夜（黑底琥珀金）语义化 CSS 变量
         ├── App.tsx            # 顶层会话编排壳（仅负责装配，不堆具体业务细节）
         └── features/          # 按具体业务域划分的前端模块（高内聚、低耦合）

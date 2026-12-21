@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Images } from 'lucide-react'
 import type { AssetAspectFilter, AssetItemDto } from '@atelier/shared'
 import { api } from '../../api/client.js'
+import { Banner, useTransientMessage } from '../../components/index.js'
 import { AssetMasonryGrid } from './AssetMasonryGrid.js'
 import { AssetToolbar } from './AssetToolbar.js'
 import { AssetTrashModal } from './AssetTrashModal.js'
@@ -45,14 +46,7 @@ export function AssetsPanel({
   const [selecting, setSelecting] = useState(false)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [loading, setLoading] = useState(false)
-  const [toast, setToast] = useState('')
-  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-
-  const showToast = useCallback((msg: string) => {
-    setToast(msg)
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
-    toastTimerRef.current = setTimeout(() => setToast(''), 2200)
-  }, [])
+  const { message: toast, show: showToast } = useTransientMessage(2200)
 
   const fetchAssets = useCallback(async (offset = 0, append = false) => {
     setLoading(true)
@@ -192,11 +186,7 @@ export function AssetsPanel({
         onToggleExpand={onToggleExpand}
       />
 
-      {toast && (
-        <div className="border-b border-[var(--at-accent-border)] bg-[var(--at-accent-soft)] px-3 py-1.5 text-[11px] text-[var(--at-accent)]">
-          {toast}
-        </div>
-      )}
+      {toast && <Banner tone="info" variant="strip" message={toast} />}
 
       <div className="flex-1 overflow-y-auto p-3">
         {items.length === 0 && !loading ? (

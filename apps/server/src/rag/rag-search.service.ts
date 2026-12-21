@@ -103,7 +103,7 @@ function makeSnippet(content: string, maxLen = 280): string {
   return `${flat.slice(0, maxLen - 1)}…`
 }
 
-function extractRows<T>(res: unknown): T[] {
+export function extractRows<T>(res: unknown): T[] {
   if (Array.isArray(res)) return res as T[]
   if (res && typeof res === 'object' && 'rows' in res && Array.isArray((res as { rows: unknown }).rows)) {
     return (res as { rows: T[] }).rows

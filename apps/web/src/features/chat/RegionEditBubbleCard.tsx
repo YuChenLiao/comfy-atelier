@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Paintbrush, X } from 'lucide-react'
 import type { RegionEditPart } from '@atelier/shared'
 import { api } from '../../api/client.js'
+import { Modal } from '../../components/index.js'
 
 interface RegionEditBubbleCardProps {
   part: RegionEditPart
@@ -20,15 +21,6 @@ export function RegionEditBubbleCard({ part, onPreviewImage }: RegionEditBubbleC
   const notedBoxes = part.bboxes
     .map((b, idx) => ({ num: idx + 1, note: b.note }))
     .filter((b): b is { num: number; note: string } => Boolean(b.note))
-
-  useEffect(() => {
-    if (!previewOpen) return
-    const onKeyDown = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') setPreviewOpen(false)
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [previewOpen])
 
   const handlePreview = (): void => {
     if (onPreviewImage) onPreviewImage(part.annotatedPath)
@@ -78,28 +70,28 @@ export function RegionEditBubbleCard({ part, onPreviewImage }: RegionEditBubbleC
       </div>
 
       {previewOpen && (
-        <div
-          role="dialog"
-          aria-label="局部重绘标注大图"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
-          onClick={() => setPreviewOpen(false)}
+        <Modal
+          ariaLabel="局部重绘标注大图"
+          onClose={() => setPreviewOpen(false)}
+          closeOnBackdrop
+          backdropTone="dark"
+          size="auto"
+          panelClassName="relative max-h-[88vh] max-w-[90vw] border-0 bg-transparent shadow-none"
         >
-          <div className="relative max-h-[88vh] max-w-[90vw]" onClick={e => e.stopPropagation()}>
-            <button
-              type="button"
-              aria-label="关闭标注预览"
-              onClick={() => setPreviewOpen(false)}
-              className="absolute right-2 top-2 rounded-full bg-black/65 p-1.5 text-white hover:bg-black/85"
-            >
-              <X className="h-4 w-4" />
-            </button>
-            <img
-              src={api.mediaUrl(part.annotatedPath)}
-              alt="局部重绘标注大图"
-              className="max-h-[86vh] max-w-[88vw] rounded-xl border border-white/15 object-contain shadow-2xl"
-            />
-          </div>
-        </div>
+          <button
+            type="button"
+            aria-label="关闭标注预览"
+            onClick={() => setPreviewOpen(false)}
+            className="absolute right-2 top-2 rounded-full bg-black/65 p-1.5 text-white hover:bg-black/85"
+          >
+            <X className="h-4 w-4" />
+          </button>
+          <img
+            src={api.mediaUrl(part.annotatedPath)}
+            alt="局部重绘标注大图"
+            className="max-h-[86vh] max-w-[88vw] rounded-xl border border-white/15 object-contain shadow-2xl"
+          />
+        </Modal>
       )}
     </>
   )

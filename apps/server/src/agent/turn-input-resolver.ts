@@ -1,4 +1,3 @@
-import sharp from 'sharp'
 import { PERSONAL_PACK_ID } from 'agent-comfyui-workbench-core/materials'
 import type {
   AssetRefPart,
@@ -11,8 +10,8 @@ import type {
 } from '@atelier/shared'
 import type { AssetsService } from '../assets/assets.service.js'
 import type { MaterialsService } from '../materials/materials.service.js'
-import { readFileHeadBytes, resolveAuthorizedRunArtifactImage } from '../vision/vlm-critique-helpers.js'
-import { detectImageType } from '../workbench/image-upload.js'
+import { readOrientedImageDimensions } from '../vision/image-preprocessor.js'
+import { resolveAuthorizedRunArtifactImage } from '../vision/vlm-critique-helpers.js'
 import type { WorkbenchService } from '../workbench/workbench.service.js'
 
 export interface ResolveTurnInputResult {
@@ -104,13 +103,9 @@ export async function resolveTurnInputParts(
       if (!annUpload || !annUpload.mime.startsWith('image/') || !deps.workbench.isAuthorizedPath(annUpload.path)) {
         return { ok: false, code: 'invalid_region_edit', message: '区域标注预览图上传凭证无效、非图片或已过期，请重新提交。' }
       }
-      try {
-        const annMeta = await sharp(annUpload.path, { failOn: 'error', limitInputPixels: 100_000_000 }).metadata()
-        if ((annMeta.width ?? 0) <= 0 || (annMeta.height ?? 0) <= 0) {
-          return { ok: false, code: 'invalid_region_edit', message: '区域标注预览图尺寸无效，请重新提交。' }
-        }
-      } catch {
-        return { ok: false, code: 'invalid_region_edit', message: '区域标注预览图损坏或无法解码，请重新提交。' }
+      const annDim = await readOrientedImageDimensions(annUpload.path)
+      if (!annDim) {
+        return { ok: false, code: 'invalid_region_edit', message: '区域标注预览图损坏、尺寸无效或无法解码，请重新提交。' }
       }
 
       let maskPath: string | undefined
@@ -121,14 +116,12 @@ export async function resolveTurnInputParts(
         if (!maskUpload || !maskUpload.mime.startsWith('image/') || !deps.workbench.isAuthorizedPath(maskUpload.path)) {
           return { ok: false, code: 'invalid_region_edit', message: '重绘蒙版上传凭证无效、非图片或已过期，请重新提交。' }
         }
-        try {
-          const maskMeta = await sharp(maskUpload.path, { failOn: 'error', limitInputPixels: 100_000_000 }).metadata()
-          const maskSwapped = typeof maskMeta.orientation === 'number' && maskMeta.orientation >= 5 && maskMeta.orientation <= 8
-          maskWidth = (maskSwapped ? maskMeta.height : maskMeta.width) ?? 0
-          maskHeight = (maskSwapped ? maskMeta.width : maskMeta.height) ?? 0
-        } catch {
+        const maskDim = await readOrientedImageDimensions(maskUpload.path)
+        if (!maskDim) {
           return { ok: false, code: 'invalid_region_edit', message: '重绘蒙版图像损坏或无法解码，请重新绘制。' }
         }
+        maskWidth = maskDim.width
+        maskHeight = maskDim.height
         maskPath = maskUpload.path
       }
 
@@ -172,19 +165,11 @@ export async function resolveTurnInputParts(
         return { ok: false, code: 'invalid_region_edit', message: '局部重绘缺少合法底图定位符。' }
       }
 
-      let width = 0
-      let height = 0
-      try {
-        const meta = await sharp(basePath, { failOn: 'error', limitInputPixels: 100_000_000 }).metadata()
-        const swapped = typeof meta.orientation === 'number' && meta.orientation >= 5 && meta.orientation <= 8
-        width = (swapped ? meta.height : meta.width) ?? 0
-        height = (swapped ? meta.width : meta.height) ?? 0
-      } catch {
-        return { ok: false, code: 'invalid_region_edit', message: '局部重绘底图无法解码。' }
+      const baseDim = await readOrientedImageDimensions(basePath)
+      if (!baseDim) {
+        return { ok: false, code: 'invalid_region_edit', message: '局部重绘底图无法解码或尺寸无效。' }
       }
-      if (width <= 0 || height <= 0) {
-        return { ok: false, code: 'invalid_region_edit', message: '无法读取局部重绘底图尺寸。' }
-      }
+      const { width, height } = baseDim
       if (maskPath && (maskWidth !== width || maskHeight !== height)) {
         return { ok: false, code: 'invalid_region_edit', message: `重绘蒙版尺寸（${maskWidth}×${maskHeight}）与底图（${width}×${height}）不一致，请重新绘制。` }
       }

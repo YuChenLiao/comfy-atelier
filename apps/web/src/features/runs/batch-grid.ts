@@ -1,4 +1,5 @@
 import type { RunArtifact, RunStatusDto, ToolResultPart } from '@atelier/shared'
+import { RUN_PARAM_LABELS } from './run-params.js'
 
 export interface BatchSlot {
   index: number
@@ -60,27 +61,7 @@ export interface BatchLightboxItem {
 const VIDEO_EXT_RE = /\.(mp4|webm|mov|mkv)$/i
 const AUDIO_EXT_RE = /\.(wav|mp3|flac|ogg|m4a)$/i
 
-const KEY_LABELS: Record<string, string> = {
-  seed: 'Seed',
-  noise_seed: 'Seed',
-  random_seed: 'Seed',
-  cfg: 'CFG',
-  steps: '步数',
-  sampler_name: '采样器',
-  sampler: '采样器',
-  scheduler: '调度器',
-  denoise: '重绘幅',
-  width: '宽',
-  height: '高',
-  prompt: '提示词',
-  positive: '提示词',
-  positive_prompt: '提示词',
-  negative: '负向',
-  negative_prompt: '负向',
-  checkpoint: '底模',
-  ckpt_name: '底模',
-  workflow: '工作流',
-}
+const KEY_LABELS = RUN_PARAM_LABELS
 
 const PRIORITY_KEYS = [
   'workflow',

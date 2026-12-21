@@ -14,7 +14,7 @@ import { DB_META, DRIZZLE } from '../database/database.module.js'
 import type { AtelierDb, DatabaseMeta } from '../database/database.module.js'
 import { EmbeddingService } from './embedding/embedding.service.js'
 import { RagIngestionService } from './rag-ingestion.service.js'
-import { RagSearchService } from './rag-search.service.js'
+import { extractRows, RagSearchService } from './rag-search.service.js'
 
 const ALL_SOURCES: RagSourceType[] = [
   'workflow',
@@ -30,14 +30,6 @@ interface SourceCountRow {
   total: number | string
   vectorized: number | string
   current_model_vectorized: number | string
-}
-
-function extractRows<T>(res: unknown): T[] {
-  if (Array.isArray(res)) return res as T[]
-  if (res && typeof res === 'object' && 'rows' in res && Array.isArray((res as { rows: unknown }).rows)) {
-    return (res as { rows: T[] }).rows
-  }
-  return []
 }
 
 @Controller('api/rag')

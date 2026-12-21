@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Check, Copy } from 'lucide-react'
+import { CopyButton } from '../../components/index.js'
 import type { ExtractedRunSummary } from './run-params.js'
 
 interface RunParamsPanelProps {
@@ -8,15 +8,6 @@ interface RunParamsPanelProps {
 
 export function RunParamsPanel({ summary }: RunParamsPanelProps) {
   const [showFullPrompt, setShowFullPrompt] = useState(false)
-  const [copied, setCopied] = useState(false)
-
-  const handleCopyPrompt = (): void => {
-    if (!summary.positivePrompt || !navigator.clipboard?.writeText) return
-    void navigator.clipboard.writeText(summary.positivePrompt).then(() => {
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1500)
-    }).catch(() => {})
-  }
 
   return (
     <div className="space-y-2 border-b border-[var(--at-border)] bg-[var(--at-elevated)]/40 px-3 py-2.5 text-xs">
@@ -24,14 +15,11 @@ export function RunParamsPanel({ summary }: RunParamsPanelProps) {
         <div className="space-y-1">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[10px] font-medium text-[var(--at-ink-muted)]">正向提示词</span>
-            <button
-              type="button"
-              onClick={handleCopyPrompt}
+            <CopyButton
+              text={summary.positivePrompt}
+              label="复制提示词"
               className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-[var(--at-ink-secondary)] transition hover:bg-[var(--at-hover)] hover:text-[var(--at-ink)]"
-            >
-              {copied ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
-              {copied ? '已复制' : '复制提示词'}
-            </button>
+            />
           </div>
           <div
             onClick={() => setShowFullPrompt(v => !v)}

@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Check, ChevronLeft, ChevronRight, Copy, MessageSquarePlus, Paintbrush, RefreshCw, Star, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, MessageSquarePlus, Paintbrush, RefreshCw, Star, X } from 'lucide-react'
 import type { AssetItemDto, RunArtifact, RunStatusDto } from '@atelier/shared'
 import { api } from '../../api/client.js'
+import { CopyButton } from '../../components/index.js'
 import { inferMediaKind } from './batch-grid.js'
 import { MaskEditorCanvas } from './MaskEditorCanvas.js'
 import type { RegionEditDraft } from './mask-canvas-utils.js'
@@ -44,7 +45,6 @@ export function ArtifactLightbox({
   onAssetRerun,
   onAddAssetToChat,
 }: ArtifactLightboxProps) {
-  const [copiedPrompt, setCopiedPrompt] = useState(false)
   const [editMode, setEditMode] = useState(false)
 
   const filePath = asset?.filePath ?? artifact?.path ?? ''
@@ -85,14 +85,6 @@ export function ArtifactLightbox({
   const positivePrompt = asset?.positivePrompt || summary.positivePrompt
   const negativePrompt = asset?.negativePrompt || summary.negativePrompt
   const seed = asset?.seed || (vars.seed !== undefined ? String(vars.seed) : '')
-
-  const handleCopyPrompt = (): void => {
-    if (!positivePrompt || !navigator.clipboard?.writeText) return
-    void navigator.clipboard.writeText(positivePrompt).then(() => {
-      setCopiedPrompt(true)
-      setTimeout(() => setCopiedPrompt(false), 1500)
-    }).catch(() => {})
-  }
 
   return (
     <div
@@ -227,14 +219,10 @@ export function ArtifactLightbox({
               <div>
                 <div className="mb-1 flex items-center justify-between text-[11px] text-[var(--at-ink-muted)]">
                   <span>正向提示词</span>
-                  <button
-                    type="button"
-                    onClick={handleCopyPrompt}
+                  <CopyButton
+                    text={positivePrompt}
                     className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-[var(--at-ink-secondary)] hover:bg-[var(--at-hover)]"
-                  >
-                    {copiedPrompt ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
-                    {copiedPrompt ? '已复制' : '复制'}
-                  </button>
+                  />
                 </div>
                 <div className="whitespace-pre-wrap rounded-lg bg-[var(--at-elevated)] p-2.5 leading-relaxed text-[var(--at-ink)]">
                   {positivePrompt}

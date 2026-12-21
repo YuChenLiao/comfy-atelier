@@ -2,6 +2,7 @@ import { useRef } from 'react'
 import { Download, Layers, Maximize2, Minimize2, Plus, Search, Upload } from 'lucide-react'
 import type { MaterialPackManifestDto, MaterialRole } from '@atelier/shared'
 import { api } from '../../api/client.js'
+import { PanelHeader } from '../../components/index.js'
 import { MATERIAL_ROLE_LABELS } from './crop-style.js'
 
 interface MaterialFilterBarProps {
@@ -67,45 +68,45 @@ export function MaterialFilterBar({
   return (
     <div className="space-y-2 border-b border-[var(--at-border)] px-3 py-2.5 text-xs">
       {/* 头部标题 + 宽屏切换 */}
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 text-[11px] text-[var(--at-ink-muted)]">
-          <span className="font-semibold text-[var(--at-ink)]">素材库</span>
-          <span className="font-mono">{loadedCount} / {total}</span>
-        </div>
+      <PanelHeader
+        borderless
+        title="素材库"
+        badge={<span className="font-mono text-[11px] font-normal text-[var(--at-ink-muted)]">{loadedCount} / {total}</span>}
+        actions={(
+          <>
+            {hasCollections && (
+              <div className="inline-flex overflow-hidden rounded-md border border-[var(--at-border)] bg-[var(--at-surface)]">
+                <button
+                  type="button"
+                  onClick={() => onChangeViewMode('entries')}
+                  className={`px-2 py-0.5 text-[11px] ${viewMode === 'entries' ? 'bg-[var(--at-accent-soft)] font-medium text-[var(--at-accent)]' : 'text-[var(--at-ink-secondary)]'}`}
+                >
+                  条目
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeViewMode('collections')}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] ${viewMode === 'collections' ? 'bg-[var(--at-accent-soft)] font-medium text-[var(--at-accent)]' : 'text-[var(--at-ink-secondary)]'}`}
+                >
+                  <Layers className="h-3 w-3" />
+                  组合卡
+                </button>
+              </div>
+            )}
 
-        <div className="flex items-center gap-1">
-          {hasCollections && (
-            <div className="inline-flex overflow-hidden rounded-md border border-[var(--at-border)] bg-[var(--at-surface)]">
+            {onToggleExpand && (
               <button
                 type="button"
-                onClick={() => onChangeViewMode('entries')}
-                className={`px-2 py-0.5 text-[11px] ${viewMode === 'entries' ? 'bg-[var(--at-accent-soft)] font-medium text-[var(--at-accent)]' : 'text-[var(--at-ink-secondary)]'}`}
+                title={expanded ? '收起回侧边栏' : '展开宽屏素材库'}
+                onClick={onToggleExpand}
+                className="rounded-md border border-[var(--at-border)] bg-[var(--at-surface)] p-1 text-[var(--at-ink-secondary)] transition hover:border-[var(--at-accent-border)] hover:text-[var(--at-accent)]"
               >
-                条目
+                {expanded ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
               </button>
-              <button
-                type="button"
-                onClick={() => onChangeViewMode('collections')}
-                className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] ${viewMode === 'collections' ? 'bg-[var(--at-accent-soft)] font-medium text-[var(--at-accent)]' : 'text-[var(--at-ink-secondary)]'}`}
-              >
-                <Layers className="h-3 w-3" />
-                组合卡
-              </button>
-            </div>
-          )}
-
-          {onToggleExpand && (
-            <button
-              type="button"
-              title={expanded ? '收起回侧边栏' : '展开宽屏素材库'}
-              onClick={onToggleExpand}
-              className="rounded-md border border-[var(--at-border)] bg-[var(--at-surface)] p-1 text-[var(--at-ink-secondary)] transition hover:border-[var(--at-accent-border)] hover:text-[var(--at-accent)]"
-            >
-              {expanded ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-            </button>
-          )}
-        </div>
-      </div>
+            )}
+          </>
+        )}
+      />
 
       {/* 子库切换条 */}
       <div className="flex flex-wrap gap-1">

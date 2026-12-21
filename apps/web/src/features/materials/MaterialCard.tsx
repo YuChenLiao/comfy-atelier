@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import {
   BookmarkPlus,
   FileText,
@@ -9,6 +9,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import type { MaterialHitDto } from '@atelier/shared'
+import { useClickOutsideOrEscape } from '../../components/index.js'
 import { buildMaterialMediaUrl, cropViewportStyle, MATERIAL_ROLE_LABELS } from './crop-style.js'
 
 interface MaterialCardProps {
@@ -38,14 +39,8 @@ export function MaterialCard({
   const [menuOpen, setMenuOpen] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
 
-  useEffect(() => {
-    if (!menuOpen) return
-    const handleOutside = (ev: MouseEvent): void => {
-      if (menuRef.current && !menuRef.current.contains(ev.target as Node)) setMenuOpen(false)
-    }
-    document.addEventListener('mousedown', handleOutside)
-    return () => document.removeEventListener('mousedown', handleOutside)
-  }, [menuOpen])
+  const closeMenu = useCallback(() => setMenuOpen(false), [])
+  useClickOutsideOrEscape(menuRef, menuOpen, closeMenu)
 
   const cover = item.media[0]
   const isPersonal = item.packId === 'personal'

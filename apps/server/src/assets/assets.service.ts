@@ -16,12 +16,11 @@ import { DRIZZLE } from '../database/database.module.js'
 import type { AtelierDb } from '../database/database.module.js'
 import { assets, generationRuns } from '../database/schema.js'
 import { ConversationEventBus } from '../events/conversation-event-bus.service.js'
+import { assertUuid } from '../http-security.js'
 import { RunSyncService } from '../workbench/run-sync.service.js'
 import { WorkbenchService } from '../workbench/workbench.service.js'
 import { extractAssetMetadata, readSidecarExtras } from './asset-meta-extractor.js'
 import { executeRerunFromAsset } from './asset-rerun.js'
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 export interface AssetQueryOptions {
   q?: string
@@ -32,14 +31,6 @@ export interface AssetQueryOptions {
   kind?: AssetKind
   offset?: number
   limit?: number
-}
-
-export function assertUuid(value: string, label = 'id'): string {
-  const clean = typeof value === 'string' ? value.trim() : ''
-  if (!UUID_RE.test(clean)) {
-    throw new BadRequestException(`字段 ${label} 必须是合法 UUID`)
-  }
-  return clean
 }
 
 function toAssetDto(row: typeof assets.$inferSelect): AssetItemDto {

@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { ChevronDown, Cloud, Cpu, Moon, PanelRightClose, PanelRightOpen, Sun } from 'lucide-react'
 import type { DoctorActionKind, WorkbenchStatusDto } from '@atelier/shared'
 import { api } from '../../api/client.js'
+import { useClickOutsideOrEscape } from '../../components/index.js'
 import { DoctorModal } from './DoctorModal.js'
 import type { DoctorModalState } from './DoctorModal.js'
 import { ServiceStatusPopover } from './ServiceStatusPopover.js'
@@ -35,23 +36,8 @@ export function TopStatusBar({
   const [doctor, setDoctor] = useState<DoctorModalState | null>(null)
   const pillRef = useRef<HTMLDivElement>(null)
 
-  useEffect(() => {
-    if (!popoverOpen) return
-    const onOutside = (ev: MouseEvent): void => {
-      if (pillRef.current && !pillRef.current.contains(ev.target as Node)) {
-        setPopoverOpen(false)
-      }
-    }
-    const onEsc = (ev: KeyboardEvent): void => {
-      if (ev.key === 'Escape') setPopoverOpen(false)
-    }
-    document.addEventListener('mousedown', onOutside)
-    document.addEventListener('keydown', onEsc)
-    return () => {
-      document.removeEventListener('mousedown', onOutside)
-      document.removeEventListener('keydown', onEsc)
-    }
-  }, [popoverOpen])
+  const closePopover = useCallback(() => setPopoverOpen(false), [])
+  useClickOutsideOrEscape(pillRef, popoverOpen, closePopover)
 
   const runDoctor = async (): Promise<void> => {
     setPopoverOpen(false)

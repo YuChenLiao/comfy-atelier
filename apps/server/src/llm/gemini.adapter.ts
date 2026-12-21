@@ -1,10 +1,10 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
-import path from 'node:path'
 import { GoogleGenAI } from '@google/genai'
 import type { Content, Part } from '@google/genai'
 import type { MessageDto, ModelInfo } from '@atelier/shared'
 import { MAX_GEMINI_INLINE_BYTES } from '../materials/material-helpers.js'
+import { mimeFromPath } from '../workbench/image-upload.js'
 import { normalizeCustomGeminiBaseUrl } from './llm-target.js'
 import {
   formatAssetRefPrompt,
@@ -20,15 +20,7 @@ function readFallbackInlineImage(filePath: string, explicitMime?: string): { mim
     if (!fs.existsSync(filePath)) return null
     const stat = fs.statSync(filePath)
     if (stat.size <= 0 || stat.size > MAX_GEMINI_INLINE_BYTES) return null
-    let mimeType = explicitMime
-    if (!mimeType) {
-      const ext = path.extname(filePath).toLowerCase()
-      mimeType = ext === '.jpg' || ext === '.jpeg'
-        ? 'image/jpeg'
-        : ext === '.webp'
-          ? 'image/webp'
-          : 'image/png'
-    }
+    const mimeType = explicitMime || mimeFromPath(filePath, 'image/png')
     return { mimeType, data: fs.readFileSync(filePath).toString('base64') }
   } catch {
     return null

@@ -22,6 +22,7 @@ import type {
   RunConfigUpdateInput,
 } from '@atelier/shared'
 import { api } from '../../api/client.js'
+import { Banner, InlineConfirm, PanelHeader } from '../../components/index.js'
 import { authSummaryLabel, providerLabel } from './cloud-presets.js'
 import { CloudProfileModal } from './CloudProfileModal.js'
 import { RunConfigSection } from './RunConfigSection.js'
@@ -159,43 +160,35 @@ export function ComputePanel({
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
-      <div className="flex shrink-0 items-center justify-between border-b border-[var(--at-border)] px-3 py-2">
-        <div className="min-w-0">
-          <div className="text-xs font-semibold text-[var(--at-ink)]">运行配置</div>
-          <div className="text-[10px] text-[var(--at-ink-muted)]">运行设置与本机 / 云端算力热切换</div>
-        </div>
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            title="刷新配置"
-            disabled={loading}
-            onClick={() => void reload()}
-            className="rounded-lg p-1.5 text-[var(--at-ink-muted)] transition hover:bg-[var(--at-hover)] hover:text-[var(--at-ink)] disabled:opacity-45"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-          </button>
-          <button
-            type="button"
-            title={expanded ? '退出宽屏' : '宽屏展开'}
-            onClick={onToggleExpand}
-            className="rounded-lg p-1.5 text-[var(--at-ink-muted)] transition hover:bg-[var(--at-hover)] hover:text-[var(--at-ink)]"
-          >
-            {expanded ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-          </button>
-        </div>
-      </div>
+      <PanelHeader
+        title="运行配置"
+        subtitle="运行设置与本机 / 云端算力热切换"
+        actions={(
+          <>
+            <button
+              type="button"
+              title="刷新配置"
+              disabled={loading}
+              onClick={() => void reload()}
+              className="rounded-lg p-1.5 text-[var(--at-ink-muted)] transition hover:bg-[var(--at-hover)] hover:text-[var(--at-ink)] disabled:opacity-45"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+            </button>
+            <button
+              type="button"
+              title={expanded ? '退出宽屏' : '宽屏展开'}
+              onClick={onToggleExpand}
+              className="rounded-lg p-1.5 text-[var(--at-ink-muted)] transition hover:bg-[var(--at-hover)] hover:text-[var(--at-ink)]"
+            >
+              {expanded ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+            </button>
+          </>
+        )}
+      />
 
       <div className="flex-1 space-y-3 overflow-y-auto p-3 text-xs">
-        {notice && (
-          <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] text-emerald-700 dark:text-emerald-300">
-            {notice}
-          </div>
-        )}
-        {error && (
-          <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-700 dark:text-rose-300">
-            {error}
-          </div>
-        )}
+        {notice && <Banner tone="success" message={notice} />}
+        {error && <Banner tone="error" message={error} />}
 
         {/* Section 1: 运行设置 */}
         <RunConfigSection
@@ -384,35 +377,16 @@ export function ComputePanel({
                         <Copy className="h-3 w-3" />
                         复制
                       </button>
-                      {confirming ? (
-                        <>
-                          <button
-                            type="button"
-                            disabled={busyKey !== ''}
-                            onClick={() => void handleDelete(item.id)}
-                            className="rounded-md bg-rose-600 px-2 py-0.5 text-[10px] font-medium text-white hover:bg-rose-700 disabled:opacity-45"
-                          >
-                            确认删除
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteId(null)}
-                            className="rounded-md border border-[var(--at-border-strong)] px-2 py-0.5 text-[10px] text-[var(--at-ink-secondary)]"
-                          >
-                            取消
-                          </button>
-                        </>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled={busyKey !== ''}
-                          onClick={() => setConfirmDeleteId(item.id)}
-                          className="inline-flex items-center gap-1 rounded-md border border-[var(--at-border-strong)] bg-[var(--at-surface)] px-2 py-0.5 text-[10px] text-rose-600 hover:bg-rose-500/10 dark:text-rose-400 disabled:opacity-45"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                          删除
-                        </button>
-                      )}
+                      <InlineConfirm
+                        idleLabel="删除"
+                        idleIcon={<Trash2 className="h-3 w-3" />}
+                        idleClassName="inline-flex items-center gap-1 rounded-md border border-[var(--at-border-strong)] bg-[var(--at-surface)] px-2 py-0.5 text-[10px] text-rose-600 hover:bg-rose-500/10 dark:text-rose-400 disabled:opacity-45"
+                        confirming={confirming}
+                        onConfirmingChange={next => setConfirmDeleteId(next ? item.id : null)}
+                        disabled={busyKey !== ''}
+                        busy={busyKey === `del:${item.id}`}
+                        onConfirm={() => handleDelete(item.id)}
+                      />
                     </div>
                   </div>
                 )

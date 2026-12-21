@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import { BookmarkPlus, Check, Copy, Layers, MessageSquarePlus, X } from 'lucide-react'
+import { BookmarkPlus, Layers, MessageSquarePlus, X } from 'lucide-react'
 import type { MaterialCollectionHitDto, MaterialHitDto } from '@atelier/shared'
-import { Modal, ModalHeader } from '../../components/index.js'
+import { CopyButton, Modal, ModalHeader } from '../../components/index.js'
 import { buildMaterialMediaUrl, cropViewportStyle, MATERIAL_ROLE_LABELS } from './crop-style.js'
 
 interface MaterialDetailModalProps {
@@ -25,20 +25,11 @@ export function MaterialDetailModal({
 }: MaterialDetailModalProps) {
   const [activeSlot, setActiveSlot] = useState(entry?.media[0]?.slot ?? '')
   const [showFullSheet, setShowFullSheet] = useState(false)
-  const [copied, setCopied] = useState(false)
 
   useEffect(() => {
     setActiveSlot(entry?.media[0]?.slot ?? '')
     setShowFullSheet(false)
   }, [entry?.ref])
-
-  const copyPrompt = (text?: string): void => {
-    if (!text || !navigator.clipboard?.writeText) return
-    void navigator.clipboard.writeText(text).then(() => {
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1400)
-    }).catch(() => {})
-  }
 
   if (collection) {
     return (
@@ -68,10 +59,10 @@ export function MaterialDetailModal({
               <div>
                 <div className="mb-1 flex items-center justify-between text-[11px] text-[var(--at-ink-muted)]">
                   <span>预拼提示词</span>
-                  <button type="button" onClick={() => copyPrompt(collection.prompt)} className="inline-flex items-center gap-1 text-[10px] hover:text-[var(--at-ink)]">
-                    {copied ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
-                    {copied ? '已复制' : '复制'}
-                  </button>
+                  <CopyButton
+                    text={collection.prompt}
+                    className="inline-flex items-center gap-1 text-[10px] hover:text-[var(--at-ink)]"
+                  />
                 </div>
                 <div className="whitespace-pre-wrap rounded-lg bg-[var(--at-elevated)] p-2.5 font-mono text-[11px]">
                   {collection.prompt}
@@ -222,10 +213,10 @@ export function MaterialDetailModal({
               <div>
                 <div className="mb-1 flex items-center justify-between text-[10px] text-[var(--at-ink-muted)]">
                   <span>正向提示词</span>
-                  <button type="button" onClick={() => copyPrompt(entry.prompt)} className="inline-flex items-center gap-1 hover:text-[var(--at-ink)]">
-                    {copied ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
-                    {copied ? '已复制' : '复制'}
-                  </button>
+                  <CopyButton
+                    text={entry.prompt}
+                    className="inline-flex items-center gap-1 hover:text-[var(--at-ink)]"
+                  />
                 </div>
                 <div className="whitespace-pre-wrap rounded-lg bg-[var(--at-elevated)] p-2.5 font-mono text-[11px] leading-relaxed">
                   {entry.prompt}

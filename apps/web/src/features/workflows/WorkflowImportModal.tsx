@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react'
 import { Upload } from 'lucide-react'
 import type { WorkflowBundlePreviewDto } from '@atelier/shared'
 import { api, WorkflowExistsError } from '../../api/client.js'
-import { Modal, ModalHeader } from '../../components/index.js'
+import { Banner, Modal, ModalHeader } from '../../components/index.js'
+import { importWorkflowFiles, isZipWorkflowFile } from './import-files.js'
 
 export interface DroppedWorkflowDraft {
   name: string
@@ -17,10 +18,6 @@ interface WorkflowImportModalProps {
   onNotice: (msg: string) => void
   onBatchReport: (lines: string[]) => void
   onImported: () => void
-}
-
-function isZipFile(file: File): boolean {
-  return file.type === 'application/zip' || /\.(?:cwb\.)?zip$/i.test(file.name)
 }
 
 export function WorkflowImportModal({
@@ -87,7 +84,7 @@ export function WorkflowImportModal({
 
     if (files.length === 1) {
       const file = files[0]!
-      if (isZipFile(file)) {
+      if (isZipWorkflowFile(file)) {
         await inspectBundle(file)
         return
       }
@@ -121,26 +118,9 @@ export function WorkflowImportModal({
     }
 
     setBusy(true)
-    const okList: string[] = []
-    const failList: string[] = []
-    for (const file of files) {
-      try {
-        if (isZipFile(file)) {
-          const res = await api.importWorkflowBundle(file)
-          okList.push(res.workflowId)
-        } else {
-          const res = await api.importWorkflowFile(file, { name: file.name.replace(/\.(png|json)$/i, '') })
-          okList.push(res.workflowId)
-        }
-      } catch (err) {
-        failList.push(`${file.name}：${err instanceof Error ? err.message : String(err)}`)
-      }
-    }
+    const report = await importWorkflowFiles(files, '批量导入成功')
     setBusy(false)
-    onBatchReport([
-      ...(okList.length > 0 ? [`批量导入成功 ${okList.length} 份：${okList.join('、')}`] : []),
-      ...(failList.length > 0 ? [`失败 ${failList.length} 份：`, ...failList] : []),
-    ])
+    onBatchReport(report)
     onImported()
     onClose()
   }
@@ -289,24 +269,23 @@ export function WorkflowImportModal({
             />
           )}
 
-          {error && (
-            <div className="rounded-lg bg-rose-500/10 px-3 py-2 text-[11px] text-rose-600 dark:text-rose-300">
-              {error}
-            </div>
-          )}
+          {error && <Banner tone="error" message={error} />}
 
           {pendingOverwrite && (
-            <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-700 dark:text-amber-300">
-              <span>同名工作流「{pendingOverwrite.workflowId}」已存在，是否覆盖？</span>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void submit(true)}
-                className="shrink-0 rounded-md bg-amber-600 px-2.5 py-1 font-medium text-white hover:bg-amber-500"
-              >
-                确认覆盖
-              </button>
-            </div>
+            <Banner
+              tone="warning"
+              message={`同名工作流「${pendingOverwrite.workflowId}」已存在，是否覆盖？`}
+              action={(
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void submit(true)}
+                  className="shrink-0 rounded-md bg-amber-600 px-2.5 py-1 font-medium text-white hover:bg-amber-500"
+                >
+                  确认覆盖
+                </button>
+              )}
+            />
           )}
         </div>
 

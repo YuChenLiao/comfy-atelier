@@ -16,6 +16,7 @@ import type {
   RagSyncRequest,
 } from '@atelier/shared'
 import { api } from '../../api/client.js'
+import { Banner, PanelHeader } from '../../components/index.js'
 import { KnowledgeIndexCard } from './KnowledgeIndexCard.js'
 import { RAG_MODE_SHORT_LABELS, RagHitCard } from './RagHitCard.js'
 
@@ -201,25 +202,26 @@ export function KnowledgePanel({
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex shrink-0 items-center justify-between border-b border-[var(--at-border)] px-3.5 py-2.5">
-        <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--at-ink)]">
-          <BookOpen className="h-3.5 w-3.5 text-[var(--at-accent)]" />
-          <span>知识库检索与管理</span>
-          {status && (
-            <span className="rounded-full bg-[var(--at-elevated)] px-1.5 py-0.5 font-mono text-[10px] font-normal text-[var(--at-ink-muted)]">
-              {status.totals.chunks}
-            </span>
-          )}
-        </div>
-        <button
-          type="button"
-          title={expanded ? '恢复侧栏宽度' : '展开全宽查看'}
-          onClick={onToggleExpand}
-          className="rounded-md p-1 text-[var(--at-ink-muted)] transition hover:bg-[var(--at-hover)] hover:text-[var(--at-ink)]"
-        >
-          {expanded ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-        </button>
-      </div>
+      <PanelHeader
+        icon={<BookOpen className="h-3.5 w-3.5 text-[var(--at-accent)]" />}
+        title="知识库检索与管理"
+        badge={status ? (
+          <span className="rounded-full bg-[var(--at-elevated)] px-1.5 py-0.5 font-mono text-[10px] font-normal text-[var(--at-ink-muted)]">
+            {status.totals.chunks}
+          </span>
+        ) : undefined}
+        actions={(
+          <button
+            type="button"
+            title={expanded ? '恢复侧栏宽度' : '展开全宽查看'}
+            onClick={onToggleExpand}
+            className="rounded-md p-1 text-[var(--at-ink-muted)] transition hover:bg-[var(--at-hover)] hover:text-[var(--at-ink)]"
+          >
+            {expanded ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+          </button>
+        )}
+        className="px-3.5 py-2.5"
+      />
 
       <div className="flex-1 space-y-3 overflow-y-auto p-3">
         {/* 混合检索工作台 */}
@@ -315,11 +317,7 @@ export function KnowledgePanel({
             )}
           </div>
 
-          {searchError && (
-            <div className="rounded-lg bg-rose-500/15 px-2.5 py-1.5 text-[11px] text-rose-700 dark:text-rose-200">
-              {searchError}
-            </div>
-          )}
+          {searchError && <Banner tone="error" message={searchError} />}
 
           {result && (
             <div className="space-y-2 pt-1">

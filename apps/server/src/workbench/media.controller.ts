@@ -20,25 +20,9 @@ import { FileInterceptor } from '@nestjs/platform-express'
 import type { Response } from 'express'
 import { memoryStorage } from 'multer'
 import type { GenerationRunDto, RunStatusDto, WorkbenchStatusDto } from '@atelier/shared'
-import { detectMediaType } from './image-upload.js'
+import { detectMediaType, MIME_BY_EXT } from './image-upload.js'
 import { RunSyncService } from './run-sync.service.js'
 import { WorkbenchService } from './workbench.service.js'
-
-const MIME_BY_EXT: Record<string, string> = {
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.webp': 'image/webp',
-  '.gif': 'image/gif',
-  '.bmp': 'image/bmp',
-  '.avif': 'image/avif',
-  '.mp4': 'video/mp4',
-  '.webm': 'video/webm',
-  '.mp3': 'audio/mpeg',
-  '.wav': 'audio/wav',
-  '.flac': 'audio/flac',
-  '.ogg': 'audio/ogg',
-}
 
 @Controller('api')
 export class MediaController {

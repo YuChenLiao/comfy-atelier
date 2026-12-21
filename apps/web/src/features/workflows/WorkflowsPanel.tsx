@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import {
   Maximize2,
   Minimize2,
@@ -15,6 +15,7 @@ import type {
   WorkflowUpdateInput,
 } from '@atelier/shared'
 import { api } from '../../api/client.js'
+import { Banner, PanelHeader, useTransientMessage } from '../../components/index.js'
 import {
   groupsToExpandForAudit,
   groupWorkflows,
@@ -26,6 +27,7 @@ import {
   writeBoolPref,
 } from './grouping.js'
 import type { WorkflowFilter } from './grouping.js'
+import { importWorkflowFiles, isZipWorkflowFile } from './import-files.js'
 import { WorkflowCard } from './WorkflowCard.js'
 import { WorkflowImportModal } from './WorkflowImportModal.js'
 import type { DroppedWorkflowDraft } from './WorkflowImportModal.js'
@@ -65,15 +67,8 @@ export function WorkflowsPanel({
   const [draft, setDraft] = useState<DroppedWorkflowDraft | null>(null)
   const [dropActive, setDropActive] = useState(false)
   const [batchReport, setBatchReport] = useState<string[]>([])
-  const [toast, setToast] = useState('')
+  const { message: toast, show: showToast } = useTransientMessage(2500)
   const [error, setError] = useState('')
-  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-
-  const showToast = useCallback((msg: string) => {
-    setToast(msg)
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
-    toastTimerRef.current = setTimeout(() => setToast(''), 2500)
-  }, [])
 
   const load = useCallback(async (refresh = false) => {
     setLoading(true)
@@ -210,7 +205,7 @@ export function WorkflowsPanel({
   const handleRootDrop = async (fileList: FileList): Promise<void> => {
     if (fileList.length === 0) return
     const first = fileList[0]!
-    if (fileList.length === 1 && (first.type === 'application/zip' || /\.(?:cwb\.)?zip$/i.test(first.name))) {
+    if (fileList.length === 1 && isZipWorkflowFile(first)) {
       setDraft({ name: first.name.replace(/\.cwb\.zip$|\.zip$/i, ''), text: '', seq: Date.now(), bundleFile: first })
       setImportOpen(true)
       return
@@ -221,23 +216,7 @@ export function WorkflowsPanel({
       setImportOpen(true)
       return
     }
-    const okList: string[] = []
-    const failList: string[] = []
-    for (const file of Array.from(fileList)) {
-      try {
-        if (file.type === 'application/zip' || /\.(?:cwb\.)?zip$/i.test(file.name)) {
-          okList.push((await api.importWorkflowBundle(file)).workflowId)
-        } else {
-          okList.push((await api.importWorkflowFile(file, { name: file.name.replace(/\.(png|json)$/i, '') })).workflowId)
-        }
-      } catch (err) {
-        failList.push(`${file.name}：${err instanceof Error ? err.message : String(err)}`)
-      }
-    }
-    setBatchReport([
-      ...(okList.length > 0 ? [`已导入 ${okList.length} 份：${okList.join('、')}`] : []),
-      ...(failList.length > 0 ? [`失败 ${failList.length} 份：`, ...failList] : []),
-    ])
+    setBatchReport(await importWorkflowFiles(Array.from(fileList), '已导入'))
     await load(false)
     onWorkflowsChanged?.()
   }
@@ -272,47 +251,52 @@ export function WorkflowsPanel({
     >
       {/* 顶部工具条（无运行设置、无云端配置） */}
       <div className="space-y-2 border-b border-[var(--at-border)] p-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <div className="text-[11px] text-[var(--at-ink-secondary)]">
-            已启用 <span className="font-mono font-semibold text-[var(--at-accent)]">{enabledCount}</span> / {items.length}
-          </div>
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => { setDraft(null); setImportOpen(true) }}
-              className="inline-flex items-center gap-1 rounded-md border border-[var(--at-border)] bg-[var(--at-surface)] px-2 py-1 text-[11px] hover:border-[var(--at-accent-border)] hover:text-[var(--at-accent)]"
-            >
-              <Upload className="h-3 w-3" />
-              导入
-            </button>
-            <button
-              type="button"
-              disabled={auditBusy}
-              onClick={() => void runAudit()}
-              title="模板体检（检测缺节点/缺模型）"
-              className="inline-flex items-center gap-1 rounded-md border border-[var(--at-border)] bg-[var(--at-surface)] px-2 py-1 text-[11px] hover:border-[var(--at-accent-border)] hover:text-[var(--at-accent)] disabled:opacity-45"
-            >
-              <ShieldCheck className="h-3 w-3" />
-              体检
-            </button>
-            <button
-              type="button"
-              aria-label="刷新工作流"
-              onClick={() => void load(true)}
-              className="rounded-md border border-[var(--at-border)] bg-[var(--at-surface)] p-1 text-[var(--at-ink-secondary)] hover:text-[var(--at-accent)]"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-            </button>
-            <button
-              type="button"
-              aria-label={expanded ? '收起宽屏' : '宽屏展开'}
-              onClick={onToggleExpand}
-              className="rounded-md border border-[var(--at-border)] bg-[var(--at-surface)] p-1 text-[var(--at-ink-secondary)] hover:text-[var(--at-accent)]"
-            >
-              {expanded ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-            </button>
-          </div>
-        </div>
+        <PanelHeader
+          borderless
+          title={(
+            <span className="text-[11px] font-normal text-[var(--at-ink-secondary)]">
+              已启用 <span className="font-mono font-semibold text-[var(--at-accent)]">{enabledCount}</span> / {items.length}
+            </span>
+          )}
+          actions={(
+            <>
+              <button
+                type="button"
+                onClick={() => { setDraft(null); setImportOpen(true) }}
+                className="inline-flex items-center gap-1 rounded-md border border-[var(--at-border)] bg-[var(--at-surface)] px-2 py-1 text-[11px] hover:border-[var(--at-accent-border)] hover:text-[var(--at-accent)]"
+              >
+                <Upload className="h-3 w-3" />
+                导入
+              </button>
+              <button
+                type="button"
+                disabled={auditBusy}
+                onClick={() => void runAudit()}
+                title="模板体检（检测缺节点/缺模型）"
+                className="inline-flex items-center gap-1 rounded-md border border-[var(--at-border)] bg-[var(--at-surface)] px-2 py-1 text-[11px] hover:border-[var(--at-accent-border)] hover:text-[var(--at-accent)] disabled:opacity-45"
+              >
+                <ShieldCheck className="h-3 w-3" />
+                体检
+              </button>
+              <button
+                type="button"
+                aria-label="刷新工作流"
+                onClick={() => void load(true)}
+                className="rounded-md border border-[var(--at-border)] bg-[var(--at-surface)] p-1 text-[var(--at-ink-secondary)] hover:text-[var(--at-accent)]"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+              </button>
+              <button
+                type="button"
+                aria-label={expanded ? '收起宽屏' : '宽屏展开'}
+                onClick={onToggleExpand}
+                className="rounded-md border border-[var(--at-border)] bg-[var(--at-surface)] p-1 text-[var(--at-ink-secondary)] hover:text-[var(--at-accent)]"
+              >
+                {expanded ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+              </button>
+            </>
+          )}
+        />
 
         <input
           type="search"
@@ -367,16 +351,8 @@ export function WorkflowsPanel({
         </div>
       </div>
 
-      {toast && (
-        <div className="border-b border-[var(--at-accent-border)] bg-[var(--at-accent-soft)] px-3 py-1 text-[11px] text-[var(--at-accent)]">
-          {toast}
-        </div>
-      )}
-      {error && (
-        <div className="border-b border-rose-500/25 bg-rose-500/10 px-3 py-1.5 text-[11px] text-rose-600 dark:text-rose-300">
-          {error}
-        </div>
-      )}
+      {toast && <Banner tone="info" variant="strip" message={toast} />}
+      {error && <Banner tone="error" variant="strip" message={error} />}
       {batchReport.length > 0 && (
         <div className="space-y-0.5 border-b border-[var(--at-border)] bg-[var(--at-elevated)] px-3 py-2 text-[11px]">
           {batchReport.map((line, i) => <div key={i}>{line}</div>)}

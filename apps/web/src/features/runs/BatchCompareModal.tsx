@@ -4,6 +4,7 @@ import { api } from '../../api/client.js'
 import { Modal, ModalHeader } from '../../components/index.js'
 import type { BatchArtifactTarget } from './batch-grid.js'
 import { formatAxisValue } from './batch-grid.js'
+import { RUN_PARAM_LABELS } from './run-params.js'
 
 interface BatchCompareModalProps {
   left: BatchArtifactTarget
@@ -20,20 +21,11 @@ interface DiffRow {
 }
 
 const COMPARE_LABELS: Record<string, string> = {
-  seed: 'Seed',
-  noise_seed: 'Seed',
-  cfg: 'CFG',
-  steps: '步数',
-  sampler_name: '采样器',
-  sampler: '采样器',
-  scheduler: '调度器',
-  denoise: '重绘幅',
+  ...RUN_PARAM_LABELS,
   prompt: '正向提示词',
   positive: '正向提示词',
   negative: '负向提示词',
   negative_prompt: '负向提示词',
-  checkpoint: '底模',
-  ckpt_name: '底模',
 }
 
 function buildCompareDiffRows(left: BatchArtifactTarget, right: BatchArtifactTarget): DiffRow[] {

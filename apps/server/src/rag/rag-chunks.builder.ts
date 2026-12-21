@@ -1,8 +1,9 @@
 import crypto from 'node:crypto'
 import { Inject, Injectable } from '@nestjs/common'
 import { isNull } from 'drizzle-orm'
-import { listEntries, normalizedPresets } from 'agent-comfyui-workbench-core/workflow'
 import type { MaterialCollection, MaterialEntry } from 'agent-comfyui-workbench-core/materials'
+import { listEntries, normalizedPresets } from 'agent-comfyui-workbench-core/workflow'
+import { rowToMaterialCollection, rowToMaterialEntry } from '../materials/material-helpers.js'
 import type { RagSourceType } from '@atelier/shared'
 import { DRIZZLE } from '../database/database.module.js'
 import type { AtelierDb } from '../database/database.module.js'
@@ -278,32 +279,10 @@ export class RagChunksBuilder {
     ])
     const chunks: RagChunkInput[] = []
     for (const row of entries) {
-      const entry: MaterialEntry = {
-        id: row.id,
-        role: row.role,
-        name: row.name,
-        ...(row.en ? { en: row.en } : {}),
-        ...(row.subtitle ? { subtitle: row.subtitle } : {}),
-        ...(row.description ? { description: row.description } : {}),
-        taxonomy: row.taxonomy ?? [],
-        tags: row.tags ?? [],
-        ...(row.prompt ? { prompt: row.prompt } : {}),
-        ...(row.negativePrompt ? { negativePrompt: row.negativePrompt } : {}),
-        adult: row.adult,
-        media: [],
-      }
-      chunks.push(makeMaterialEntryChunk('personal', '个人素材库', entry, 'personal'))
+      chunks.push(makeMaterialEntryChunk('personal', '个人素材库', rowToMaterialEntry(row), 'personal'))
     }
     for (const row of collections) {
-      const col: MaterialCollection = {
-        id: row.id,
-        name: row.name,
-        ...(row.description ? { description: row.description } : {}),
-        ...(row.palette ? { palette: row.palette } : {}),
-        refs: row.refs ?? [],
-        ...(row.prompt ? { prompt: row.prompt } : {}),
-      }
-      chunks.push(makeMaterialCollectionChunk('personal', '个人素材库', col, 'personal'))
+      chunks.push(makeMaterialCollectionChunk('personal', '个人素材库', rowToMaterialCollection(row), 'personal'))
     }
     return chunks
   }

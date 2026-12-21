@@ -8,7 +8,7 @@ import type {
   CloudTestResultDto,
 } from '@atelier/shared'
 import { api } from '../../api/client.js'
-import { Modal, ModalHeader } from '../../components/index.js'
+import { Banner, Modal, ModalHeader } from '../../components/index.js'
 import { CLOUD_PRESETS, providerLabel } from './cloud-presets.js'
 
 interface CloudProfileModalProps {
@@ -186,7 +186,7 @@ export function CloudProfileModal({
               value={name}
               onChange={e => setName(e.target.value)}
               placeholder="例如：我的 4090 云端"
-              className="w-full rounded-lg border border-[var(--at-border-strong)] bg-[var(--at-elevated)] px-2.5 py-2 text-[var(--at-ink)] outline-none focus:border-[var(--at-accent)]"
+              className="at-input py-2"
             />
           </label>
 
@@ -197,7 +197,7 @@ export function CloudProfileModal({
               value={endpoint}
               onChange={e => setEndpoint(e.target.value)}
               placeholder="https://cloud.comfy.org"
-              className="w-full rounded-lg border border-[var(--at-border-strong)] bg-[var(--at-elevated)] px-2.5 py-2 font-mono text-[var(--at-ink)] outline-none focus:border-[var(--at-accent)]"
+              className="at-input py-2 font-mono"
             />
           </label>
 
@@ -234,7 +234,7 @@ export function CloudProfileModal({
                 value={apiKeyEnv}
                 onChange={e => setApiKeyEnv(e.target.value)}
                 placeholder="COMFY_CLOUD_API_KEY"
-                className="w-full rounded-lg border border-[var(--at-border-strong)] bg-[var(--at-elevated)] px-2.5 py-2 font-mono text-[var(--at-ink)] outline-none focus:border-[var(--at-accent)]"
+                className="at-input py-2 font-mono"
               />
             </label>
           )}
@@ -256,7 +256,7 @@ export function CloudProfileModal({
                 value={apiKey}
                 onChange={e => setApiKey(e.target.value)}
                 placeholder={isEdit ? '留空保持原有密钥' : 'sk-... / rh-...'}
-                className="w-full rounded-lg border border-[var(--at-border-strong)] bg-[var(--at-elevated)] px-2.5 py-2 font-mono text-[var(--at-ink)] outline-none focus:border-[var(--at-accent)]"
+                className="at-input py-2 font-mono"
               />
             </label>
           )}
@@ -343,24 +343,13 @@ export function CloudProfileModal({
           </div>
 
           {testResult && (
-            <div
-              className={`rounded-lg px-3 py-2 text-[11px] ${
-                testResult.ok
-                  ? 'border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                  : 'border border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300'
-              }`}
-            >
-              {testResult.ok ? '✓ ' : '✗ '}
-              {testResult.detail}（{testResult.latencyMs}ms
-              {typeof testResult.modelCount === 'number' ? ` · ${testResult.modelCount} 模型` : ''}）
-            </div>
+            <Banner
+              tone={testResult.ok ? 'success' : 'error'}
+              message={`${testResult.ok ? '✓ ' : '✗ '}${testResult.detail}（${testResult.latencyMs}ms${typeof testResult.modelCount === 'number' ? ` · ${testResult.modelCount} 模型` : ''}）`}
+            />
           )}
 
-          {error && (
-            <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-700 dark:text-rose-300">
-              {error}
-            </div>
-          )}
+          {error && <Banner tone="error" message={error} />}
         </div>
 
         <div className="flex items-center justify-between gap-2 border-t border-[var(--at-border)] px-4 py-3">

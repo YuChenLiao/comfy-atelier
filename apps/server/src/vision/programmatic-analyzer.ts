@@ -7,7 +7,7 @@ import type {
   ProgrammaticImageMetrics,
   ProgrammaticVerdict,
 } from '@atelier/shared'
-import { MAX_VISION_INPUT_BYTES } from './image-preprocessor.js'
+import { MAX_VISION_INPUT_BYTES, SAFE_SHARP_OPTIONS } from './image-preprocessor.js'
 
 export interface ProgrammaticIqaPlugin {
   name: string
@@ -80,12 +80,12 @@ export async function analyzeImageProgrammatically(
   let rawPixels: Buffer
   let rawInfo: OutputInfo
   try {
-    meta = await sharp(buffer, { failOn: 'error', limitInputPixels: 100_000_000 }).metadata()
-    stats = await sharp(buffer, { failOn: 'error', limitInputPixels: 100_000_000 })
+    meta = await sharp(buffer, SAFE_SHARP_OPTIONS).metadata()
+    stats = await sharp(buffer, SAFE_SHARP_OPTIONS)
       .rotate()
       .toColorspace('srgb')
       .stats()
-    const sampled = await sharp(buffer, { failOn: 'error', limitInputPixels: 100_000_000 })
+    const sampled = await sharp(buffer, SAFE_SHARP_OPTIONS)
       .rotate()
       .resize({ width: 256, height: 256, fit: 'inside', withoutEnlargement: true })
       .ensureAlpha()

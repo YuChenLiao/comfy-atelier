@@ -11,6 +11,28 @@ export interface ExtractedRunSummary {
   hasAny: boolean
 }
 
+export const RUN_PARAM_LABELS: Record<string, string> = {
+  seed: 'Seed',
+  noise_seed: 'Seed',
+  random_seed: 'Seed',
+  cfg: 'CFG',
+  steps: '步数',
+  sampler_name: '采样器',
+  sampler: '采样器',
+  scheduler: '调度器',
+  denoise: '重绘幅',
+  width: '宽',
+  height: '高',
+  prompt: '提示词',
+  positive: '提示词',
+  positive_prompt: '提示词',
+  negative: '负向',
+  negative_prompt: '负向',
+  checkpoint: '底模',
+  ckpt_name: '底模',
+  workflow: '工作流',
+}
+
 const POSITIVE_KEYS = ['prompt', 'positive', 'positive_prompt', 'text', 'prompt_text', 'pos_prompt']
 const NEGATIVE_KEYS = ['negative', 'negative_prompt', 'neg_prompt']
 const SEED_KEYS = ['seed', 'noise_seed', 'random_seed']

@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react'
 import type { DragEventHandler, ReactNode } from 'react'
 import { X } from 'lucide-react'
 
-export type ModalSize = 'md' | 'lg' | 'xl' | '2xl' | '4xl' | '6xl'
+export type ModalSize = 'md' | 'lg' | 'xl' | '2xl' | '4xl' | '6xl' | 'auto'
 
 const SIZE_CLASSES: Record<ModalSize, string> = {
   md: 'max-w-md',
@@ -11,6 +11,7 @@ const SIZE_CLASSES: Record<ModalSize, string> = {
   '2xl': 'max-w-2xl',
   '4xl': 'max-w-4xl',
   '6xl': 'max-w-6xl',
+  auto: 'w-auto',
 }
 
 export interface ModalProps {

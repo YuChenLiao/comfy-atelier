@@ -124,7 +124,7 @@ export function EmbeddingSettingsTab({ draft, saved, dirty, onChange }: Embeddin
               clearApiKey: false,
             })
           }}
-          className="w-full rounded-lg border border-[var(--at-border-strong)] bg-[var(--at-elevated)] px-2.5 py-2 text-[var(--at-ink)] outline-none focus:border-[var(--at-accent)]"
+          className="at-input py-2"
         >
           <option value="local-onnx">本地 ONNX 离线模型（默认 · 免费免 Key）</option>
           <option value="gemini">Gemini Embedding（复用 Gemini 配置）</option>
@@ -151,7 +151,7 @@ export function EmbeddingSettingsTab({ draft, saved, dirty, onChange }: Embeddin
               value={draft.model}
               onChange={e => patch({ model: e.target.value })}
               placeholder="Xenova/bge-base-zh-v1.5"
-              className="w-full rounded-lg border border-[var(--at-border-strong)] bg-[var(--at-elevated)] px-2.5 py-2 font-mono text-[var(--at-ink)] outline-none focus:border-[var(--at-accent)]"
+              className="at-input py-2 font-mono"
             />
           </div>
 
@@ -161,7 +161,7 @@ export function EmbeddingSettingsTab({ draft, saved, dirty, onChange }: Embeddin
               aria-label="量化精度"
               value={draft.dtype}
               onChange={e => patch({ dtype: e.target.value as EmbeddingOnnxDtype })}
-              className="w-full rounded-lg border border-[var(--at-border-strong)] bg-[var(--at-elevated)] px-2.5 py-2 text-[var(--at-ink)] outline-none focus:border-[var(--at-accent)]"
+              className="at-input py-2"
             >
               <option value="q8">q8 — INT8 量化（推荐，~100MB，精度几乎无损）</option>
               <option value="fp16">fp16 — 半精度（~200MB）</option>
@@ -195,7 +195,7 @@ export function EmbeddingSettingsTab({ draft, saved, dirty, onChange }: Embeddin
               value={draft.hfMirror}
               onChange={e => patch({ hfMirror: e.target.value })}
               placeholder="留空走 huggingface.co，国内可填 https://hf-mirror.com"
-              className="w-full rounded-lg border border-[var(--at-border-strong)] bg-[var(--at-elevated)] px-2.5 py-2 font-mono text-[var(--at-ink)] outline-none focus:border-[var(--at-accent)]"
+              className="at-input py-2 font-mono"
             />
           </div>
         </>
@@ -210,7 +210,7 @@ export function EmbeddingSettingsTab({ draft, saved, dirty, onChange }: Embeddin
               value={draft.model}
               onChange={e => patch({ model: e.target.value })}
               placeholder="gemini-embedding-001"
-              className="w-full rounded-lg border border-[var(--at-border-strong)] bg-[var(--at-elevated)] px-2.5 py-2 font-mono text-[var(--at-ink)] outline-none focus:border-[var(--at-accent)]"
+              className="at-input py-2 font-mono"
             />
           </label>
           <p className="rounded-lg bg-[var(--at-elevated)] px-2.5 py-2 text-[11px] leading-relaxed text-[var(--at-ink-secondary)]">
@@ -228,7 +228,7 @@ export function EmbeddingSettingsTab({ draft, saved, dirty, onChange }: Embeddin
               value={draft.baseUrl}
               onChange={e => patch({ baseUrl: e.target.value })}
               placeholder="https://api.siliconflow.cn/v1"
-              className="w-full rounded-lg border border-[var(--at-border-strong)] bg-[var(--at-elevated)] px-2.5 py-2 font-mono text-[var(--at-ink)] outline-none focus:border-[var(--at-accent)]"
+              className="at-input py-2 font-mono"
             />
           </label>
 
@@ -274,7 +274,7 @@ export function EmbeddingSettingsTab({ draft, saved, dirty, onChange }: Embeddin
               value={draft.model}
               onChange={e => patch({ model: e.target.value })}
               placeholder="BAAI/bge-m3 或 text-embedding-3-small"
-              className="w-full rounded-lg border border-[var(--at-border-strong)] bg-[var(--at-elevated)] px-2.5 py-2 font-mono text-[var(--at-ink)] outline-none focus:border-[var(--at-accent)]"
+              className="at-input py-2 font-mono"
             />
           </label>
         </>

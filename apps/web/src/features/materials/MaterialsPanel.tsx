@@ -7,6 +7,7 @@ import type {
   MaterialRole,
 } from '@atelier/shared'
 import { api } from '../../api/client.js'
+import { Banner, useTransientMessage } from '../../components/index.js'
 import { CollectionEditorModal } from './CollectionEditorModal.js'
 import { CollectionGrid } from './CollectionGrid.js'
 import { collectionToRefSelection, entryToRefSelection } from './crop-style.js'
@@ -47,7 +48,7 @@ export function MaterialsPanel({
   const [collectionsTotal, setCollectionsTotal] = useState(0)
   const [loading, setLoading] = useState(false)
   const [busyRef, setBusyRef] = useState('')
-  const [toast, setToast] = useState('')
+  const { message: toast, show: showToast } = useTransientMessage(2600)
 
   const [detailEntry, setDetailEntry] = useState<MaterialHitDto | null>(null)
   const [detailCol, setDetailCol] = useState<MaterialCollectionHitDto | null>(null)
@@ -55,13 +56,6 @@ export function MaterialsPanel({
   const [colEditorTarget, setColEditorTarget] = useState<MaterialCollectionHitDto | null | undefined>(undefined)
 
   const seqRef = useRef(0)
-  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-
-  const showToast = useCallback((msg: string) => {
-    setToast(msg)
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
-    toastTimerRef.current = setTimeout(() => setToast(''), 2600)
-  }, [])
 
   const refreshPacks = useCallback(async () => {
     const res = await api.listMaterialPacks()
@@ -226,11 +220,7 @@ export function MaterialsPanel({
         onImportFile={file => void handleImportFile(file)}
       />
 
-      {toast && (
-        <div className="border-b border-[var(--at-accent-border)] bg-[var(--at-accent-soft)] px-3 py-1.5 text-[11px] text-[var(--at-accent)]">
-          {toast}
-        </div>
-      )}
+      {toast && <Banner tone="info" variant="strip" message={toast} />}
 
       <div className="flex-1 overflow-y-auto p-3">
         {viewMode === 'collections' ? (
