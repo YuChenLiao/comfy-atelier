@@ -6,6 +6,7 @@ import type {
   MessageDto,
   ModelInfo,
   RegionEditPart,
+  SkillInvokePart,
 } from '@atelier/shared'
 
 export interface LlmToolDef {
@@ -121,6 +122,11 @@ export function formatRegionEditPrompt(part: RegionEditPart): string {
     return `  #${idx + 1} 区域 norm=${norm} px=${pix}${note}`
   })
   return `${header}\n${lines.join('\n')}`
+}
+
+export function formatSkillInvokePrompt(part: SkillInvokePart): string {
+  const safeName = part.name.replace(/["\r\n]+/g, ' ').trim()
+  return `<skill_content id="${part.skillId}" name="${safeName}">\n${part.body}\n</skill_content>`
 }
 
 export interface LlmAdapter {

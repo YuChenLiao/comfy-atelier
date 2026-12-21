@@ -3,6 +3,7 @@ import { ChevronDown, Cloud, Cpu, Moon, PanelRightClose, PanelRightOpen, Sun } f
 import type { DoctorActionKind, WorkbenchStatusDto } from '@atelier/shared'
 import { api } from '../../api/client.js'
 import { useClickOutsideOrEscape } from '../../components/index.js'
+import { ModeHeaderBadge } from '../prompts/index.js'
 import { DoctorModal } from './DoctorModal.js'
 import type { DoctorModalState } from './DoctorModal.js'
 import { ServiceStatusPopover } from './ServiceStatusPopover.js'
@@ -19,6 +20,12 @@ interface TopStatusBarProps {
   onWorkflowsBootstrapped?: () => void
   onOpenComputePanel?: () => void
   onComputeChanged?: () => void
+  activeModeBadge?: {
+    modeId: string
+    modeName: string
+    description?: string
+  } | null
+  onExitModeCreator?: () => void
 }
 
 export function TopStatusBar({
@@ -31,6 +38,8 @@ export function TopStatusBar({
   onWorkflowsBootstrapped,
   onOpenComputePanel,
   onComputeChanged,
+  activeModeBadge,
+  onExitModeCreator,
 }: TopStatusBarProps) {
   const [popoverOpen, setPopoverOpen] = useState(false)
   const [doctor, setDoctor] = useState<DoctorModalState | null>(null)
@@ -126,6 +135,15 @@ export function TopStatusBar({
                   }
                 : undefined}
               onComputeChanged={onComputeChanged}
+            />
+          )}
+
+          {activeModeBadge && (
+            <ModeHeaderBadge
+              modeId={activeModeBadge.modeId}
+              modeName={activeModeBadge.modeName}
+              description={activeModeBadge.description}
+              onExitCreator={onExitModeCreator}
             />
           )}
         </div>

@@ -19,13 +19,24 @@ import type {
   RagSourceType,
   RunArtifact,
   RunState,
+  SkillActivation,
+  SkillKind,
 } from '@atelier/shared'
+
+export interface ConversationModeSnapshot {
+  id: string
+  name: string
+  description: string
+  body: string
+}
 
 export const conversations = pgTable('conversations', {
   id: uuid('id').defaultRandom().primaryKey(),
   title: text('title').notNull().default('新画室对话'),
   provider: text('provider').$type<LlmProviderId>().notNull().default('deepseek'),
   model: text('model').notNull().default('deepseek-chat'),
+  modeId: text('mode_id').notNull().default('free'),
+  modeSnapshot: jsonb('mode_snapshot').$type<ConversationModeSnapshot | null>(),
   enabledToolGroups: jsonb('enabled_tool_groups').$type<string[]>().notNull().default([]),
   compactBeforeSeq: bigint('compact_before_seq', { mode: 'number' }).notNull().default(0),
   contextEpoch: integer('context_epoch').notNull().default(0),
@@ -140,5 +151,16 @@ export const ragChunks = pgTable('rag_chunks', {
   metadata: jsonb('metadata').$type<Record<string, unknown>>().notNull().default({}),
   contentHash: text('content_hash').notNull(),
   embeddingModel: text('embedding_model'),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+})
+
+export const promptSkills = pgTable('prompt_skills', {
+  id: text('id').primaryKey(),
+  kind: text('kind').$type<SkillKind>().notNull(),
+  name: text('name').notNull(),
+  description: text('description').notNull().default(''),
+  body: text('body').notNull().default(''),
+  activation: text('activation').$type<SkillActivation>().notNull().default('on_demand'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 })

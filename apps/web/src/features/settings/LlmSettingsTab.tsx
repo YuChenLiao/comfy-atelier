@@ -1,0 +1,230 @@
+import { Database, Loader2, RefreshCw } from 'lucide-react'
+import type { LlmProviderId, ModelInfo, PublicSettings, ReactiveFollowupMode } from '@atelier/shared'
+
+const PRESETS: Array<{ label: string; provider: LlmProviderId; baseUrl: string }> = [
+  { label: 'DeepSeek', provider: 'deepseek', baseUrl: 'https://api.deepseek.com' },
+  { label: 'Gemini', provider: 'gemini', baseUrl: 'https://generativelanguage.googleapis.com' },
+  { label: 'OpenRouter', provider: 'deepseek', baseUrl: 'https://openrouter.ai/api/v1' },
+  { label: '硅基流动', provider: 'deepseek', baseUrl: 'https://api.siliconflow.cn/v1' },
+]
+
+interface LlmSettingsTabProps {
+  settings: PublicSettings
+  provider: LlmProviderId
+  activeUrl: string
+  activeKeyDraft: string
+  defaultModel: string
+  reactiveFollowup: ReactiveFollowupMode
+  autoCritiqueRetry: boolean
+  fetchedModels: ModelInfo[]
+  fetching: boolean
+  fetchHint: { ok: boolean; text: string } | null
+  needsFreshKey: boolean
+  hasUsableKey: boolean
+  onChangeProvider: (p: LlmProviderId) => void
+  onChangeUrl: (p: LlmProviderId, url: string) => void
+  onChangeKey: (p: LlmProviderId, key: string) => void
+  onChangeModel: (model: string) => void
+  onChangeReactiveFollowup: (mode: ReactiveFollowupMode) => void
+  onChangeAutoCritiqueRetry: (enabled: boolean) => void
+  onApplyPreset: (preset: { provider: LlmProviderId; baseUrl: string }) => void
+  onDiscover: () => void
+}
+
+export function LlmSettingsTab({
+  settings,
+  provider,
+  activeUrl,
+  activeKeyDraft,
+  defaultModel,
+  reactiveFollowup,
+  autoCritiqueRetry,
+  fetchedModels,
+  fetching,
+  fetchHint,
+  needsFreshKey,
+  hasUsableKey,
+  onChangeProvider,
+  onChangeUrl,
+  onChangeKey,
+  onChangeModel,
+  onChangeReactiveFollowup,
+  onChangeAutoCritiqueRetry,
+  onApplyPreset,
+  onDiscover,
+}: LlmSettingsTabProps) {
+  const activeStatus = settings.providers[provider]
+
+  return (
+    <>
+      <div className="mb-4 flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded-lg border border-[var(--at-border)] bg-[var(--at-elevated)] px-3 py-2 text-xs text-[var(--at-ink-secondary)]">
+        <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+          <Database className="h-3.5 w-3.5 shrink-0 text-[var(--at-accent)]" />
+          {settings.database.driver === 'pglite' ? 'PGlite (PostgreSQL WASM)' : '外部 PostgreSQL'}
+        </span>
+        <span className={`whitespace-nowrap ${settings.database.pgvector ? 'text-emerald-600 dark:text-emerald-400' : 'text-[var(--at-ink-muted)]'}`}>
+          · pgvector {settings.database.pgvector ? '已启用' : '未启用'}
+        </span>
+        <span className={`whitespace-nowrap ${settings.database.pgTrgm ? 'text-emerald-600 dark:text-emerald-400' : 'text-[var(--at-ink-muted)]'}`}>
+          · pg_trgm {settings.database.pgTrgm ? '已启用' : '未启用'}
+        </span>
+      </div>
+
+      <div className="mb-3 flex flex-wrap items-center gap-1.5">
+        <span className="mr-1 text-[11px] text-[var(--at-ink-muted)]">快捷填入：</span>
+        {PRESETS.map(p => {
+          const active = provider === p.provider && activeUrl.replace(/\/+$/, '') === p.baseUrl
+          return (
+            <button
+              key={p.label}
+              type="button"
+              onClick={() => onApplyPreset(p)}
+              className={`rounded-md border px-2 py-0.5 text-[11px] transition ${
+                active
+                  ? 'border-[var(--at-accent-border)] bg-[var(--at-accent-soft)] text-[var(--at-accent)]'
+                  : 'border-[var(--at-border)] bg-[var(--at-elevated)] text-[var(--at-ink-secondary)] hover:bg-[var(--at-hover)] hover:text-[var(--at-ink)]'
+              }`}
+            >
+              {p.label}
+            </button>
+          )
+        })}
+      </div>
+
+      <div className="space-y-3 text-xs">
+        <label className="block space-y-1">
+          <span className="text-[var(--at-ink-secondary)]">接口协议</span>
+          <select
+            value={provider}
+            onChange={e => onChangeProvider(e.target.value as LlmProviderId)}
+            className="at-input py-2"
+          >
+            <option value="deepseek">OpenAI 兼容（DeepSeek / 中转）</option>
+            <option value="gemini">Gemini 原生接口</option>
+          </select>
+        </label>
+
+        <label className="block space-y-1">
+          <span className="text-[var(--at-ink-secondary)]">Base URL</span>
+          <input
+            value={activeUrl}
+            onChange={e => {
+              const val = e.target.value
+              if (/generativelanguage\.googleapis\.com/i.test(val) && provider !== 'gemini') {
+                onChangeProvider('gemini')
+                onChangeUrl('gemini', val)
+              } else {
+                onChangeUrl(provider, val)
+              }
+            }}
+            placeholder={provider === 'gemini' ? 'https://generativelanguage.googleapis.com' : 'https://api.deepseek.com'}
+            className="at-input py-2 font-mono"
+          />
+        </label>
+
+        <label className="block space-y-1">
+          <span className="flex items-center justify-between text-[var(--at-ink-secondary)]">
+            <span>API Key</span>
+            <span className="font-mono text-[10px] text-[var(--at-ink-muted)]">
+              {needsFreshKey
+                ? '地址已变更 · 需重新填写 Key'
+                : activeStatus.hasApiKey
+                  ? `已保存 (${activeStatus.apiKeyHint}) · 留空保留`
+                  : '未配置'}
+            </span>
+          </span>
+          <input
+            type="password"
+            value={activeKeyDraft}
+            onChange={e => onChangeKey(provider, e.target.value)}
+            placeholder={provider === 'gemini' ? 'AIza...' : 'sk-...'}
+            className="at-input py-2 font-mono"
+          />
+        </label>
+
+        <div className="space-y-1">
+          <div className="flex items-center justify-between">
+            <span className="text-[var(--at-ink-secondary)]">默认模型</span>
+            <div className="flex items-center gap-2">
+              {fetchHint && (
+                <span className={`text-[11px] ${fetchHint.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-300'}`}>
+                  {fetchHint.text}
+                </span>
+              )}
+              <button
+                type="button"
+                disabled={fetching || !hasUsableKey}
+                onClick={onDiscover}
+                className="inline-flex items-center gap-1 rounded-md border border-[var(--at-border-strong)] bg-[var(--at-elevated)] px-2 py-0.5 text-[11px] text-[var(--at-ink-secondary)] transition hover:border-[var(--at-accent-border)] hover:text-[var(--at-accent)] disabled:opacity-40"
+              >
+                {fetching ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
+                拉取模型
+              </button>
+            </div>
+          </div>
+
+          {fetchedModels.length > 0 ? (
+            <select
+              value={defaultModel}
+              onChange={e => onChangeModel(e.target.value)}
+              className="at-input py-2 font-mono"
+            >
+              {!fetchedModels.some(m => m.id === defaultModel) && (
+                <option value={defaultModel}>{defaultModel}</option>
+              )}
+              {fetchedModels.map(m => (
+                <option key={m.id} value={m.id}>
+                  {m.label !== m.id ? `${m.label} (${m.id})` : m.id}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <input
+              value={defaultModel}
+              onChange={e => onChangeModel(e.target.value)}
+              placeholder={provider === 'gemini' ? 'gemini-carbon' : 'deepseek-chat'}
+              className="at-input py-2 font-mono"
+            />
+          )}
+        </div>
+
+        <label className="block space-y-1">
+          <span className="text-[var(--at-ink-secondary)]">后台出图完成后自动汇报</span>
+          <select
+            aria-label="后台出图完成后自动汇报"
+            value={reactiveFollowup}
+            onChange={e => onChangeReactiveFollowup(e.target.value as ReactiveFollowupMode)}
+            className="at-input py-2"
+          >
+            <option value="done-only">仅成功时自动简评（推荐）</option>
+            <option value="all">成功与失败均自动汇报</option>
+            <option value="off">关闭（仅静默更新卡片）</option>
+          </select>
+        </label>
+
+        <label
+          className={`flex items-start gap-2 rounded-lg border border-[var(--at-border)] bg-[var(--at-elevated)] px-2.5 py-2 ${
+            reactiveFollowup === 'off' ? 'opacity-55' : 'cursor-pointer'
+          }`}
+        >
+          <input
+            type="checkbox"
+            aria-label="出图异常时自动审图并微调重跑"
+            checked={reactiveFollowup !== 'off' && autoCritiqueRetry}
+            disabled={reactiveFollowup === 'off'}
+            onChange={e => onChangeAutoCritiqueRetry(e.target.checked)}
+            className="mt-0.5 h-3.5 w-3.5 rounded accent-[var(--at-accent)]"
+          />
+          <span className="space-y-0.5">
+            <span className="block font-medium text-[var(--at-ink)]">出图异常时自动审图并微调重跑（最多 2 次）</span>
+            <span className="block text-[10px] text-[var(--at-ink-muted)]">
+              {reactiveFollowup === 'off'
+                ? '需先开启上方的「后台出图完成后自动汇报」才会生效'
+                : '仅在审图确认废图或严重崩坏时触发，禁止批量重跑'}
+            </span>
+          </span>
+        </label>
+      </div>
+    </>
+  )
+}

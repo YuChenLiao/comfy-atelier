@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   ConflictException,
   Controller,
@@ -29,15 +30,24 @@ import { ConversationTurnLock } from '../agent/conversation-turn-lock.service.js
 import { FollowupQueueService } from '../agent/followup-queue.service.js'
 import { AssetsService } from '../assets/assets.service.js'
 import { assertUuid } from '../http-security.js'
+import { DEFAULT_MODE_ID } from '../prompts/builtin-catalog.js'
+import { PromptsService } from '../prompts/prompts.service.js'
 import { toGenerationRunDto } from '../workbench/run-persistence.js'
 import { WorkbenchService } from '../workbench/workbench.service.js'
 
-function toConversationDto(row: typeof conversations.$inferSelect): ConversationDto {
+function toConversationDto(
+  row: typeof conversations.$inferSelect,
+  modeNameById?: ReadonlyMap<string, string>,
+): ConversationDto {
+  const modeId = row.modeId || DEFAULT_MODE_ID
+  const modeName = row.modeSnapshot?.name ?? modeNameById?.get(modeId) ?? modeId
   return {
     id: row.id,
     title: row.title,
     provider: row.provider,
     model: row.model,
+    modeId,
+    modeName,
     contextEpoch: row.contextEpoch,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -53,29 +63,48 @@ export class ConversationsController {
     @Inject(WorkbenchService) private readonly workbench: WorkbenchService,
     @Inject(FollowupQueueService) private readonly followupQueue: FollowupQueueService,
     @Optional() @Inject(AssetsService) private readonly assets?: AssetsService,
+    @Optional() @Inject(PromptsService) private readonly prompts?: PromptsService,
   ) {}
+
+  private async buildModeNameMap(): Promise<Map<string, string>> {
+    if (!this.prompts) return new Map()
+    const modes = await this.prompts.listSkills('mode')
+    return new Map(modes.map(m => [m.id, m.name]))
+  }
 
   @Get('conversations')
   async list(): Promise<{ conversations: ConversationDto[] }> {
-    const rows = await this.db
-      .select()
-      .from(conversations)
-      .orderBy(desc(conversations.updatedAt))
-    return { conversations: rows.map(toConversationDto) }
+    const [rows, modeMap] = await Promise.all([
+      this.db.select().from(conversations).orderBy(desc(conversations.updatedAt)),
+      this.buildModeNameMap(),
+    ])
+    return { conversations: rows.map(row => toConversationDto(row, modeMap)) }
   }
 
   @Post('conversations')
   async create(@Body() body: CreateConversationInput): Promise<ConversationDto> {
     const cfg = await this.settings.resolve()
+    let modeId = DEFAULT_MODE_ID
+    if (body?.modeId !== undefined && body.modeId.trim() !== '') {
+      const requested = body.modeId.trim()
+      if (this.prompts && !(await this.prompts.isValidModeId(requested))) {
+        throw new BadRequestException(`无效的创作模式：${requested}`)
+      }
+      modeId = requested
+    } else if (this.prompts) {
+      modeId = await this.prompts.getEffectiveDefaultModeId()
+    }
     const [row] = await this.db
       .insert(conversations)
       .values({
         title: body?.title?.trim() || '新画室对话',
         provider: body?.provider ?? cfg.defaultProvider,
         model: body?.model?.trim() || cfg.defaultModel,
+        modeId,
       })
       .returning()
-    return toConversationDto(row!)
+    const modeMap = await this.buildModeNameMap()
+    return toConversationDto(row!, modeMap)
   }
 
   @Get('conversations/:id')
@@ -117,8 +146,9 @@ export class ConversationsController {
       return dto
     })
 
+    const modeMap = await this.buildModeNameMap()
     return {
-      conversation: toConversationDto(conv),
+      conversation: toConversationDto(conv, modeMap),
       messages: msgRows.map(toMessageDto),
       runs,
       activeTurn: this.turnLock.getActiveTurn(cleanId),
@@ -128,19 +158,54 @@ export class ConversationsController {
   @Patch('conversations/:id')
   async update(@Param('id') id: string, @Body() body: UpdateConversationInput): Promise<ConversationDto> {
     const cleanId = assertUuid(id)
-    const [existing] = await this.db.select().from(conversations).where(eq(conversations.id, cleanId))
-    if (!existing) throw new NotFoundException(`找不到会话：${cleanId}`)
-    const [row] = await this.db
-      .update(conversations)
-      .set({
-        ...(body.title !== undefined ? { title: body.title.trim() || existing.title } : {}),
-        ...(body.provider !== undefined ? { provider: body.provider } : {}),
-        ...(body.model !== undefined ? { model: body.model } : {}),
-        updatedAt: new Date(),
-      })
-      .where(eq(conversations.id, cleanId))
-      .returning()
-    return toConversationDto(row!)
+    const changingMode = body.modeId !== undefined
+    let releaseLock: (() => void) | null = null
+    if (changingMode) {
+      releaseLock = this.turnLock.tryAcquire(cleanId)
+      if (!releaseLock) {
+        throw new ConflictException('当前会话正在进行对话，无法切换创作模式')
+      }
+    }
+
+    try {
+      const [existing] = await this.db.select().from(conversations).where(eq(conversations.id, cleanId))
+      if (!existing) throw new NotFoundException(`找不到会话：${cleanId}`)
+
+      let nextModeId: string | undefined
+      if (changingMode) {
+        const candidate = typeof body.modeId === 'string' ? body.modeId.trim() : ''
+        if (!candidate || (this.prompts && !(await this.prompts.isValidModeId(candidate)))) {
+          throw new BadRequestException(`无效的创作模式：${candidate || '(空)'}`)
+        }
+        if (candidate !== existing.modeId) {
+          const [anyMsg] = await this.db
+            .select({ id: messages.id })
+            .from(messages)
+            .where(eq(messages.conversationId, cleanId))
+            .limit(1)
+          if (anyMsg || existing.modeSnapshot !== null) {
+            throw new ConflictException('对话已开始，无法切换创作模式，请新建空白会话切换')
+          }
+          nextModeId = candidate
+        }
+      }
+
+      const [row] = await this.db
+        .update(conversations)
+        .set({
+          ...(body.title !== undefined ? { title: body.title.trim() || existing.title } : {}),
+          ...(body.provider !== undefined ? { provider: body.provider } : {}),
+          ...(body.model !== undefined ? { model: body.model } : {}),
+          ...(nextModeId !== undefined ? { modeId: nextModeId } : {}),
+          updatedAt: new Date(),
+        })
+        .where(eq(conversations.id, cleanId))
+        .returning()
+      const modeMap = await this.buildModeNameMap()
+      return toConversationDto(row!, modeMap)
+    } finally {
+      releaseLock?.()
+    }
   }
 
   @Delete('conversations/:id')

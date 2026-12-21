@@ -99,6 +99,13 @@ export interface RegionEditPart {
   bboxes: NormalizedBBox[]
 }
 
+export interface SkillInvokePart {
+  type: 'skill_invoke'
+  skillId: string
+  name: string
+  body: string
+}
+
 export type MessagePart =
   | TextPart
   | ReasoningPart
@@ -109,12 +116,15 @@ export type MessagePart =
   | AssetRefPart
   | MaterialRefPart
   | RegionEditPart
+  | SkillInvokePart
 
 export interface ConversationDto {
   id: string
   title: string
   provider: LlmProviderId
   model: string
+  modeId: string
+  modeName?: string
   contextEpoch: number
   createdAt: string
   updatedAt: string
@@ -137,12 +147,14 @@ export interface CreateConversationInput {
   title?: string
   provider?: LlmProviderId
   model?: string
+  modeId?: string
 }
 
 export interface UpdateConversationInput {
   title?: string
   provider?: LlmProviderId
   model?: string
+  modeId?: string
 }
 
 export interface RegionEditInput {

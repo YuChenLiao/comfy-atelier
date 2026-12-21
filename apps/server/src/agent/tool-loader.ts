@@ -2,7 +2,7 @@ import type { ToolSpec } from 'agent-comfyui-workbench-core'
 import type { MessagePart } from '@atelier/shared'
 
 export type DynamicToolGroup = 'edit' | 'materials'
-export type AutoToolGroup = 'asset_inspect' | 'material_inspect'
+export type AutoToolGroup = 'asset_inspect' | 'material_inspect' | 'skill_read' | 'mode_creator'
 export type SessionToolGroup = DynamicToolGroup | AutoToolGroup
 
 export const BASE_TOOL_NAMES = [
@@ -30,6 +30,8 @@ export const GROUP_TOOL_NAMES: Record<SessionToolGroup, readonly string[]> = {
   ],
   asset_inspect: ['atelier_inspect_asset'],
   material_inspect: ['atelier_inspect_material'],
+  skill_read: ['atelier_read_skill'],
+  mode_creator: ['atelier_save_creative_mode'],
 }
 
 const ALL_GROUPS: readonly SessionToolGroup[] = [
@@ -37,6 +39,8 @@ const ALL_GROUPS: readonly SessionToolGroup[] = [
   'materials',
   'asset_inspect',
   'material_inspect',
+  'skill_read',
+  'mode_creator',
 ]
 
 const VALID_GROUP_SET = new Set<string>(ALL_GROUPS)

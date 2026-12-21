@@ -65,6 +65,8 @@ function estimateReclaimableWeight(
         weight += imageEstimatedChars
       } else if (part.type === 'region_edit') {
         weight += imageEstimatedChars
+      } else if (part.type === 'skill_invoke' && part.body.length > toolResultCompactChars) {
+        weight += part.body.length
       } else if (
         part.type === 'material_ref'
         && part.kind === 'entry'
@@ -181,6 +183,12 @@ export function projectHistoryForLlm(
     if (compactBeforeSeq > 0 && Number(seq) <= compactBeforeSeq) {
       compactedMessageIds.add(dto.id)
       const projectedParts = dto.parts.map((part): MessagePart => {
+        if (part.type === 'skill_invoke' && part.body.length > toolResultCompactChars) {
+          return {
+            type: 'text',
+            text: `[已调用技能 /${part.skillId}（${part.name}，正文已折叠以节省上下文）]`,
+          }
+        }
         if (part.type !== 'tool_result') return part
         const len = serializedResultLength(part.result)
         if (len <= toolResultCompactChars) return part

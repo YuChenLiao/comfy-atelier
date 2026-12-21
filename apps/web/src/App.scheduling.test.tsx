@@ -22,6 +22,7 @@ const CONV_A: ConversationDto = {
   title: '会话 A',
   provider: 'deepseek',
   model: 'deepseek-chat',
+  modeId: 'free',
   contextEpoch: 0,
   createdAt: '2026-01-01T00:00:00.000Z',
   updatedAt: '2026-01-01T00:00:00.000Z',
@@ -32,6 +33,7 @@ const CONV_B: ConversationDto = {
   title: '会话 B',
   provider: 'deepseek',
   model: 'deepseek-chat',
+  modeId: 'free',
   contextEpoch: 0,
   createdAt: '2026-01-01T00:01:00.000Z',
   updatedAt: '2026-01-01T00:01:00.000Z',
@@ -50,6 +52,15 @@ function makeMsg(id: string, conversationId: string, text: string): MessageDto {
 beforeEach(() => {
   Element.prototype.scrollIntoView = vi.fn()
   vi.spyOn(api, 'getSettings').mockResolvedValue(SETTINGS)
+  vi.spyOn(api, 'getPromptConfig').mockResolvedValue({
+    systemPrompt: '',
+    defaultModeId: 'free',
+    showModePicker: true,
+    effectiveDefaultModeId: 'free',
+    corePrinciplesPreview: '',
+    builtinSkillActivations: {},
+  })
+  vi.spyOn(api, 'listSkills').mockResolvedValue({ skills: [] })
   vi.spyOn(api, 'listModels').mockResolvedValue({ models: [] })
   vi.spyOn(api, 'getWorkbenchStatus').mockResolvedValue({
     ok: true,

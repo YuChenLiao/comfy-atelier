@@ -6,6 +6,7 @@ import {
   formatMaterialRefPrompt,
   formatNoticeText,
   formatRegionEditPrompt,
+  formatSkillInvokePrompt,
 } from './llm.types.js'
 import type { LlmAdapter, LlmStreamChunk, LlmTurnInput } from './llm.types.js'
 
@@ -109,6 +110,8 @@ export function buildDeepSeekMessages(
               imageParts.push({ type: 'image_url', image_url: { url: `data:${img.mimeType};base64,${img.data}` } })
             }
           }
+        } else if (p.type === 'skill_invoke') {
+          imgRefs.push(formatSkillInvokePrompt(p))
         }
       }
 

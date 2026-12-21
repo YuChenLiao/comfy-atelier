@@ -36,7 +36,9 @@ function mergeRunStatus(prev: Map<string, GenerationRunDto>, run: RunStatusDto):
   return next
 }
 
-export function useChatSession() {
+export function useChatSession(opts?: { onSkillsMutated?: () => void }) {
+  const onSkillsMutatedRef = useRef(opts?.onSkillsMutated)
+  onSkillsMutatedRef.current = opts?.onSkillsMutated
   const [settings, setSettings] = useState<PublicSettings | null>(null)
   const [workbench, setWorkbench] = useState<WorkbenchStatusDto | null>(null)
   const [models, setModels] = useState<ModelInfo[]>([])
@@ -152,6 +154,9 @@ export function useChatSession() {
     onRemoteTurnActive: convId => streams.beginRemoteStream(convId),
     onRemoteTurnEvent: (convId, ev) => {
       streams.applyStreamEvent(convId, ev)
+      if (ev.type === 'tool_call_end' && ev.name === 'atelier_save_creative_mode' && !ev.isError) {
+        onSkillsMutatedRef.current?.()
+      }
       if (activeIdRef.current !== convId) return
       if (ev.type === 'turn_start' && ev.userMessage) setMessages(prev => appendUniqueMessage(prev, ev.userMessage!))
       else if (ev.type === 'message_committed') setMessages(prev => appendUniqueMessage(prev, ev.message))
@@ -167,14 +172,33 @@ export function useChatSession() {
     onReconnectSync: reloadConversationSnapshot,
   })
 
-  const createConversation = async (skipInitialLoad = false): Promise<ConversationDto | null> => {
-    const conv = await api.createConversation({ provider, model })
+  const createConversation = async (
+    skipInitialLoad = false,
+    createOpts?: { modeId?: string },
+  ): Promise<ConversationDto | null> => {
+    const conv = await api.createConversation({
+      provider,
+      model,
+      ...(createOpts?.modeId ? { modeId: createOpts.modeId } : {}),
+    })
     if (skipInitialLoad) skipNextLoadIdRef.current = conv.id
     setConversations(prev => [conv, ...prev])
     setActiveId(conv.id)
     setMessages([])
     setRunsByPromptId(new Map())
     return conv
+  }
+
+  const updateConversationMode = async (id: string, modeId: string): Promise<boolean> => {
+    try {
+      const updated = await api.updateConversation(id, { modeId })
+      setConversations(prev => prev.map(c => (c.id === id ? updated : c)))
+      setErrorBanner('')
+      return true
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : String(err))
+      return false
+    }
   }
 
   const selectConversation = (id: string): void => {
@@ -205,6 +229,7 @@ export function useChatSession() {
     assetIds?: string[],
     materialRefs?: MaterialRefPayload[],
     regionEdits?: RegionEditInput[],
+    pendingModeId?: string | null,
   ): Promise<boolean> => {
     if (isLoadingRef.current) return false
     const currentActiveId = activeIdRef.current
@@ -214,7 +239,7 @@ export function useChatSession() {
     let targetId = currentActiveId
     try {
       if (!targetId) {
-        const created = await createConversation(true)
+        const created = await createConversation(true, pendingModeId ? { modeId: pendingModeId } : undefined)
         if (!created) return false
         targetId = created.id
       }
@@ -260,6 +285,11 @@ export function useChatSession() {
             case 'conversation_updated':
               if (ev.title) {
                 setConversations(prev => prev.map(c => (c.id === ev.conversationId ? { ...c, title: ev.title! } : c)))
+              }
+              break
+            case 'tool_call_end':
+              if (ev.name === 'atelier_save_creative_mode' && !ev.isError) {
+                onSkillsMutatedRef.current?.()
               }
               break
             case 'turn_error':
@@ -330,7 +360,7 @@ export function useChatSession() {
     errorBanner, setErrorBanner,
     streams, isBusy,
     sseConnected, liveStatusByPromptId,
-    createConversation, selectConversation, deleteConversation,
+    createConversation, selectConversation, deleteConversation, updateConversationMode,
     sendMessage, rerunRun, rerunAsset,
   }
 }

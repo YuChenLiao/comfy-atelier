@@ -16,6 +16,7 @@ Comfy Atelier 是基于 `agent-comfyui-workbench-core` 构建的对话式多模�
 - M4-B 批次挑图网格计划：[doc/m4-b-batch-grid-picker-plan.md](doc/m4-b-batch-grid-picker-plan.md)
 - M4-C 局部重绘蒙版画布计划：[doc/m4-c-region-edit-mask-plan.md](doc/m4-c-region-edit-mask-plan.md)
 - M4-D 运行配置与云端热切计划：[doc/m4-d-compute-and-run-config-plan.md](doc/m4-d-compute-and-run-config-plan.md)
+- M4-E 四层提示词与创作模式计划：[doc/m4-e-prompts-and-modes-plan.md](doc/m4-e-prompts-and-modes-plan.md)
 - 调度与状态流转图：[doc/diagrams/README.md](doc/diagrams/README.md)
 
 ---
@@ -53,6 +54,7 @@ comfy-atelier/
 │       ├── events/            # @Global() EventsModule：ConversationEventBus（会话级常驻 SSE 扇出与心跳）
 │       ├── llm/               # LlmRouter 与 DeepSeek（支持 OpenAI 兼容 image_url 及 400/422 纯文本降级）/ Gemini 适配器、安全 URL 校验
 │       ├── materials/         # @Global() MaterialsModule：PG 个人素材/合集持久化、内置包桥接、dsh ZIP/JSON 双向导入导出、按需素材引用解析
+│       ├── prompts/           # @Global() PromptsModule：4 层提示词组装（L0→L1→L2→L3）、内置/自定义通用技能与创作模式管理、/skill-id 尾部注入与模式共创工具
 │       ├── rag/               # @Global() RagModule：多后端 Embedding（本地 ONNX / Gemini / OpenAI 兼容）、4 源分块与增量同步、前置过滤 Hybrid RRF 检索与 /api/rag/* 接口
 │       ├── settings/          # 模型/密钥/Embedding/环境配置管理（含 P0 URL+Key 成对绑定、reactiveFollowup 与 autoCritiqueRetry）
 │       ├── vision/            # @Global() VisionModule：sharp <=1024px WebP 预缩放、Stage 1 程序预检（废图短路 + IQA 插件钩子）、Stage 2 双协议 VLM 精评
@@ -71,6 +73,7 @@ comfy-atelier/
             ├── workflows/     # 工作流域：WorkflowsPanel、grouping、WorkflowCard（含 RunningHub 映射）、WorkflowImportModal
             ├── knowledge/     # 知识库域：KnowledgePanel（混合检索工作台与命中联动）、KnowledgeIndexCard（4 源向量覆盖率、同步/中止控制）
             ├── compute/       # 运行配置域：ComputePanel（运行设置开关 + 云端档案免重启热切换）、RunConfigSection、CloudProfileModal
+            ├── prompts/       # 提示词与模式域：usePromptsState、ModePickerChip（空白会话选择）、ModeHeaderBadge（锁定只读徽标）、PromptsAndSkillsTab、CreativeModesTab（对齐 DSH 卡片管理与共创向导）、SlashSkillMenu
             ├── chat/          # 对话域：ChatTimeline（含 RegionEditBubbleCard）、ToolMessageBlock（按 ToolResultPart 分发 RAG/审图/批次/单卡）、Composer（附件拖放、原子 addAssetRefs/addRegionEdit、模型选择）、useChatSession/Events/Streams
             ├── runs/          # 生图任务域：GenerationRunCard、BatchGridCard（X/Y 矩阵/平铺网格/粘性 Pick Bar）、BatchCompareModal（双图并排 Diff）、ArtifactLightbox（批次翻页、@引用与 MaskEditorCanvas 局部重绘蒙版画布）、LightboxModalHost、useBatchRunStatuses、轮询状态机
             └── settings/      # 配置域：SettingsModal（双 Tab：模型与对话 + EmbeddingSettingsTab 向量引擎配置）

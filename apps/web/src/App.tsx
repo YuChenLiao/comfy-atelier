@@ -24,6 +24,7 @@ import {
   PersonalMaterialModal,
 } from './features/materials/index.js'
 import type { MaterialRefSelection } from './features/materials/index.js'
+import { usePromptsState } from './features/prompts/index.js'
 import { LightboxModalHost, resolveRunArtifactsToAssets } from './features/runs/index.js'
 import type { BatchAddToChatOutcome, LightboxState, RegionEditDraft } from './features/runs/index.js'
 import { SettingsModal } from './features/settings/index.js'
@@ -35,7 +36,8 @@ function readStorage(key: string): string | null {
 }
 
 export function App() {
-  const session = useChatSession()
+  const prompts = usePromptsState()
+  const session = useChatSession({ onSkillsMutated: () => { void prompts.refresh() } })
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsTab, setSettingsTab] = useState<SettingsModalTab>('llm')
   const [lightbox, setLightbox] = useState<LightboxState | null>(null)
@@ -201,6 +203,21 @@ export function App() {
 
   const runninghubMode = session.workbench?.activeCloudProvider === 'runninghub'
     || session.workbench?.capabilities.objectInfo === false
+  const activeConversation = session.conversations.find(c => c.id === session.activeId) ?? null
+  const activeModeId = activeConversation?.modeId ?? prompts.pendingModeId ?? prompts.config?.effectiveDefaultModeId ?? 'free'
+  const activeModeMeta = prompts.modes.find(m => m.id === activeModeId)
+  const showModeBadge = Boolean(activeConversation && (session.messages.length > 0 || activeModeId === 'mode-creator'))
+  const handleSelectMode = (modeId: string): void => {
+    if (session.activeId) void session.updateConversationMode(session.activeId, modeId)
+    else prompts.setPendingModeId(modeId)
+  }
+  const handleDefaultModeApplied = (modeId: string): void => {
+    if (activeConversation && session.messages.length === 0 && activeConversation.modeId !== 'mode-creator') {
+      void session.updateConversationMode(activeConversation.id, modeId)
+    } else if (!session.activeId) {
+      prompts.setPendingModeId(modeId)
+    }
+  }
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-[var(--at-canvas)] text-[var(--at-ink)]">
@@ -265,6 +282,14 @@ export function App() {
           onWorkflowsBootstrapped={() => setWorkflowsRefreshVersion(v => v + 1)}
           onOpenComputePanel={handleOpenComputePanel}
           onComputeChanged={handleComputeChanged}
+          activeModeBadge={showModeBadge
+            ? {
+                modeId: activeModeId,
+                modeName: activeConversation?.modeName || activeModeMeta?.name || activeModeId,
+                description: activeModeMeta?.description,
+              }
+            : null}
+          onExitModeCreator={() => void session.createConversation(false)}
         />
 
         {session.errorBanner && (
@@ -295,8 +320,19 @@ export function App() {
           onRerun={session.rerunRun}
           onStarToggle={handleStarToggle}
           onSuggestionClick={text => {
-            if (!session.isBusy) void session.sendMessage(text, [])
+            if (!session.isBusy) {
+              const staged = session.activeId ? null : prompts.pendingModeId
+              prompts.setPendingModeId(null)
+              void session.sendMessage(text, [], undefined, undefined, undefined, staged)
+            }
           }}
+          currentModeId={activeModeId}
+          showModePicker={prompts.config?.showModePicker ?? true}
+          selectableModes={prompts.selectableModes}
+          defaultModeId={prompts.config?.effectiveDefaultModeId}
+          onSelectMode={handleSelectMode}
+          onManageModes={() => { setSettingsTab('modes'); setSettingsOpen(true) }}
+          onStartConversationWithMode={modeId => void session.createConversation(false, { modeId })}
         />
 
         <Composer
@@ -305,13 +341,17 @@ export function App() {
           isStreaming={session.streams.isStreaming}
           model={session.model}
           models={session.models}
+          slashSkills={prompts.enabledGeneralSkills}
           onModelSelect={(nextModel, nextProvider) => {
             if (session.isBusy) return
             session.setModel(nextModel)
             if (nextProvider) session.setProvider(nextProvider)
           }}
-          onSend={(text, attachments, assetIds, materialRefs, regionEdits) =>
-            session.sendMessage(text, attachments, assetIds, materialRefs, regionEdits)}
+          onSend={(text, attachments, assetIds, materialRefs, regionEdits) => {
+            const staged = session.activeId ? null : prompts.pendingModeId
+            if (staged) prompts.setPendingModeId(null)
+            return session.sendMessage(text, attachments, assetIds, materialRefs, regionEdits, staged)
+          }}
           onStop={() => {
             session.streams.abortStream(session.activeId)
             if (session.activeId) void api.abortConversationTurn(session.activeId).catch(() => {})
@@ -404,6 +444,9 @@ export function App() {
             setComputeRefreshVersion(v => v + 1)
             void session.refreshModels()
           }}
+          onPromptsMutated={() => void prompts.refresh()}
+          onDefaultModeApplied={handleDefaultModeApplied}
+          onStartModeCreator={() => void session.createConversation(false, { modeId: 'mode-creator' })}
         />
       )}
 

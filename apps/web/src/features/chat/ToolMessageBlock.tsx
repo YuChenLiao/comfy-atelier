@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { Compass, Sparkles } from 'lucide-react'
 import type { GenerationRunDto, MessageDto, RunArtifact, RunStatusDto } from '@atelier/shared'
 import { BatchGridCard, GenerationRunCard } from '../runs/index.js'
 import type { BatchAddToChatOutcome, BatchLightboxItem, ParsedBatchResult } from '../runs/index.js'
@@ -22,6 +23,7 @@ interface ToolMessageBlockProps {
   onUseWorkflow?: (workflowId: string) => void
   onOpenAssetById?: (assetId: string) => void
   onOpenMaterialByRef?: (ref: string, kind: 'entry' | 'collection') => void
+  onStartConversationWithMode?: (modeId: string) => void
 }
 
 export function ToolMessageBlock({
@@ -41,6 +43,7 @@ export function ToolMessageBlock({
   onUseWorkflow,
   onOpenAssetById,
   onOpenMaterialByRef,
+  onStartConversationWithMode,
 }: ToolMessageBlockProps) {
   const blocks: ReactNode[] = []
 
@@ -64,6 +67,45 @@ export function ToolMessageBlock({
     const parsedCritique = parseCritiqueToolResult(part)
     if (parsedCritique) {
       blocks.push(<CritiqueResultCard key={`critique-${part.callId}`} critique={parsedCritique} />)
+    }
+
+    if (
+      part.name === 'atelier_save_creative_mode'
+      && !part.isError
+      && part.result
+      && typeof part.result === 'object'
+    ) {
+      const rec = part.result as { ok?: boolean; mode?: { id?: string; name?: string; description?: string }; replaced?: boolean }
+      if (rec.ok && rec.mode?.id) {
+        const savedModeId = rec.mode.id
+        const savedModeName = rec.mode.name || savedModeId
+        blocks.push(
+          <div
+            key={`saved-mode-${part.callId}`}
+            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--at-accent-border)] bg-[var(--at-accent-soft)]/50 px-3 py-2 text-xs"
+          >
+            <div className="flex min-w-0 items-center gap-2">
+              <Compass className="h-4 w-4 shrink-0 text-[var(--at-accent)]" />
+              <div className="min-w-0">
+                <div className="font-medium text-[var(--at-ink)]">
+                  {rec.replaced ? '已更新创作模式：' : '已保存创作模式：'}{savedModeName}
+                </div>
+                <div className="truncate font-mono text-[10px] text-[var(--at-ink-muted)]">{savedModeId}</div>
+              </div>
+            </div>
+            {onStartConversationWithMode && (
+              <button
+                type="button"
+                onClick={() => onStartConversationWithMode(savedModeId)}
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[var(--at-accent)] px-2.5 py-1 text-[11px] font-medium text-[var(--at-accent-fg)] hover:bg-[var(--at-accent-hover)]"
+              >
+                <Sparkles className="h-3 w-3" />
+                用此模式新建对话
+              </button>
+            )}
+          </div>,
+        )
+      }
     }
 
     const parsedBatch = parsedBatchByCallId.get(part.callId)

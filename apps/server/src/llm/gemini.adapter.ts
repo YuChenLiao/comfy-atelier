@@ -12,6 +12,7 @@ import {
   formatMaterialRefPrompt,
   formatNoticeText,
   formatRegionEditPrompt,
+  formatSkillInvokePrompt,
 } from './llm.types.js'
 import type { LlmAdapter, LlmStreamChunk, LlmTurnInput } from './llm.types.js'
 
@@ -93,6 +94,8 @@ export function buildGeminiContents(
               if (fallback) parts.push({ inlineData: fallback })
             }
           }
+        } else if (p.type === 'skill_invoke') {
+          parts.push({ text: formatSkillInvokePrompt(p) })
         }
       }
       pushUserParts(parts)

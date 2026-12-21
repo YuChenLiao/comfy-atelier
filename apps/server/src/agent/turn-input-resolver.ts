@@ -10,6 +10,7 @@ import type {
 } from '@atelier/shared'
 import type { AssetsService } from '../assets/assets.service.js'
 import type { MaterialsService } from '../materials/materials.service.js'
+import type { PromptsService } from '../prompts/prompts.service.js'
 import { readOrientedImageDimensions } from '../vision/image-preprocessor.js'
 import { resolveAuthorizedRunArtifactImage } from '../vision/vlm-critique-helpers.js'
 import type { WorkbenchService } from '../workbench/workbench.service.js'
@@ -31,6 +32,7 @@ export async function resolveTurnInputParts(
     workbench: WorkbenchService
     assets?: AssetsService
     materials?: MaterialsService
+    prompts?: PromptsService
   },
 ): Promise<ResolveTurnInputResult | ResolveTurnInputError> {
   const resolvedImages: ImageRefPart[] = []
@@ -190,12 +192,17 @@ export async function resolveTurnInputParts(
     }
   }
 
+  const resolvedSkills = deps.prompts && input.text.trim() !== ''
+    ? await deps.prompts.resolveSlashSkills(input.text)
+    : []
+
   const parts: MessagePart[] = []
   if (input.text.trim() !== '') parts.push({ type: 'text', text: input.text.trim() })
   for (const img of resolvedImages) parts.push(img)
   for (const asset of resolvedAssets) parts.push(asset)
   for (const mat of resolvedMaterials) parts.push(mat)
   for (const re of resolvedRegionEdits) parts.push(re)
+  for (const sk of resolvedSkills) parts.push(sk)
   return { ok: true, parts }
 }
 

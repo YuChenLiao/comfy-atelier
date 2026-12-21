@@ -275,6 +275,8 @@ test('executeInterruptRunningRuns cancels PG generation_runs and emits run_updat
       title text NOT NULL DEFAULT '新画室对话',
       provider text NOT NULL DEFAULT 'deepseek',
       model text NOT NULL DEFAULT 'deepseek-chat',
+      mode_id text NOT NULL DEFAULT 'free',
+      mode_snapshot jsonb,
       enabled_tool_groups jsonb NOT NULL DEFAULT '[]'::jsonb,
       compact_before_seq bigint NOT NULL DEFAULT 0,
       context_epoch integer NOT NULL DEFAULT 0,

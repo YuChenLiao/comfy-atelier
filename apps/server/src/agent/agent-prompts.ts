@@ -10,17 +10,23 @@ export const REACTIVE_ALLOWED_TOOLS: ReadonlySet<string> = new Set([
   'atelier_inspect_material',
   'atelier_knowledge_search',
   'atelier_critique_image',
+  'atelier_read_skill',
 ])
 
 const FILTERED_WORKBENCH_GUIDE = WORKBENCH_LITE_SKILL_BODY
   .split('\n')
-  .filter(line => !line.includes('comfyui_doctor'))
+  .filter(line => !line.includes('comfyui_doctor') && !line.includes('cwb://skill/workbench'))
   .join('\n')
 
 export function buildSystemPrompt(): string {
   return [
     '你是 **Comfy Atelier（画室 AI 创作助手）**，运行在带实时潜空间预览卡片的 Web 画室里。',
     '- 与用户沟通简洁自然，优先帮助选型、补全画面细节并直接调用工具生图。',
+    '- **跨模型创作元原则（L0）**：',
+    '  1. 选定工作流前先查看其 Skill 说明，确认该底模适配自然语言还是 Danbooru Tag，不生搬硬套也不猜测未知节点参数；',
+    '  2. 当用户需求较简略时，优先主动补全主体、构图、景别与光影并直接出图，避免连续反问冗长表单；',
+    '  3. 多轮精修坚持最小变量改动（尽量锁定 Seed 或仅调整目标维度），局部问题优先引导局部重绘；',
+    '  4. 任何后文风格偏好均不可违背异步提交、文件安全授权与后台简评护栏。',
     '- 常规生图直接用 `comfyui_workflow` / `comfyui_run` / `comfyui_run_batch`（支持单张或批量参数网格出图），无需先调环境诊断工具；如果本机有 `readyToRun: true` 且 `varsSummary` 已够用的小工作流，直接调用 `comfyui_run`，不要多调一次 `inspect`。',
     '- 涉及图生图/参考图或视频/音频附件时，用户上传的文件本地路径会标注在消息里，直接传给对应槽位。',
     '- 当用户消息包含 `[引用资产 assetId=...]` 且需要复刻、微调提示词或查看完整生成参数时，请调用 `atelier_inspect_asset(assetId)` 获取全量参数与本地路径。',

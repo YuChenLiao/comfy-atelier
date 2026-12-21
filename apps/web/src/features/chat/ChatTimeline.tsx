@@ -1,17 +1,30 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import { ChevronDown, ChevronRight, Film, Layers, Music, Sparkles, Wrench } from 'lucide-react'
-import type { AssetRefPart, GenerationRunDto, MaterialRefPart, MessageDto, RegionEditPart, RunArtifact, RunStatusDto } from '@atelier/shared'
+import type {
+  AssetRefPart,
+  GenerationRunDto,
+  MaterialRefPart,
+  MessageDto,
+  PromptSkillDto,
+  RegionEditPart,
+  RunArtifact,
+  RunStatusDto,
+  SkillInvokePart,
+} from '@atelier/shared'
 import { api } from '../../api/client.js'
 import { cropViewportStyle, MATERIAL_ROLE_LABELS, materialRefKey } from '../materials/index.js'
 import { GenerationRunCard, parseBatchToolResult } from '../runs/index.js'
 import type { BatchAddToChatOutcome, BatchLightboxItem, ParsedBatchResult } from '../runs/index.js'
+import { EmptyWelcomeView, SkillInvokeChip } from './EmptyWelcomeView.js'
 import { RegionEditBubbleCard } from './RegionEditBubbleCard.js'
 import { ToolMessageBlock } from './ToolMessageBlock.js'
 
 function formatToolDisplayName(name: string): string {
   if (name === 'atelier_knowledge_search') return '知识库检索'
   if (name === 'atelier_critique_image') return '视觉审图'
+  if (name === 'atelier_read_skill') return '读取通用技能'
+  if (name === 'atelier_save_creative_mode') return '保存创作模式'
   return name
 }
 
@@ -37,6 +50,13 @@ interface ChatTimelineProps {
   onRerun: (artifact: RunArtifact, promptId: string) => void
   onStarToggle: (promptId: string, starred: boolean) => Promise<boolean> | boolean | void
   onSuggestionClick: (text: string) => void
+  currentModeId?: string
+  showModePicker?: boolean
+  selectableModes?: PromptSkillDto[]
+  defaultModeId?: string
+  onSelectMode?: (modeId: string) => void
+  onManageModes?: () => void
+  onStartConversationWithMode?: (modeId: string) => void
 }
 
 function ReasoningBlock({ text, defaultOpen = false }: { text: string; defaultOpen?: boolean }) {
@@ -82,6 +102,13 @@ export function ChatTimeline({
   onRerun,
   onStarToggle,
   onSuggestionClick,
+  currentModeId,
+  showModePicker,
+  selectableModes,
+  defaultModeId,
+  onSelectMode,
+  onManageModes,
+  onStartConversationWithMode,
 }: ChatTimelineProps) {
   const bottomRef = useRef<HTMLDivElement>(null)
 
@@ -134,32 +161,16 @@ export function ChatTimeline({
 
   if (messages.length === 0 && standaloneRuns.length === 0 && !isStreaming && !streamingText && !streamingReasoning) {
     return (
-      <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
-        <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--at-accent-soft)] ring-1 ring-[var(--at-accent-border)]">
-          <Sparkles className="h-6 w-6 text-[var(--at-accent)]" />
-        </div>
-        <h2 className="text-lg font-semibold tracking-tight text-[var(--at-ink)]">欢迎来到 Comfy Atelier</h2>
-        <p className="mt-1.5 max-w-md text-xs leading-relaxed text-[var(--at-ink-secondary)]">
-          直接用自然语言描述你想创作的内容，或将图片、视频、音频附件拖入对话框。我会帮你匹配工作流、实时渲染预览并保存作品配方。
-        </p>
-        <div className="mt-6 flex flex-wrap justify-center gap-2">
-          {[
-            '帮我检查一下本机有哪些可用的生图工作流',
-            '用文生图工作流画一张雨夜霓虹街景',
-            '画一位白发红瞳少女站在樱花树下，日系插画风',
-          ].map(s => (
-            <button
-              key={s}
-              type="button"
-              disabled={disabled}
-              onClick={() => onSuggestionClick(s)}
-              className="rounded-full border border-[var(--at-border-strong)] bg-[var(--at-surface)] px-3.5 py-1.5 text-xs text-[var(--at-ink-secondary)] shadow-2xs transition hover:border-[var(--at-accent-border)] hover:bg-[var(--at-accent-soft)] hover:text-[var(--at-accent)] disabled:cursor-not-allowed disabled:opacity-45"
-            >
-              {s}
-            </button>
-          ))}
-        </div>
-      </div>
+      <EmptyWelcomeView
+        disabled={disabled}
+        currentModeId={currentModeId}
+        showModePicker={showModePicker}
+        selectableModes={selectableModes}
+        defaultModeId={defaultModeId}
+        onSelectMode={onSelectMode}
+        onManageModes={onManageModes}
+        onSuggestionClick={onSuggestionClick}
+      />
     )
   }
 
@@ -174,6 +185,7 @@ export function ChatTimeline({
             const assetRefParts = msg.parts.filter((p): p is AssetRefPart => p.type === 'asset_ref')
             const materialRefParts = msg.parts.filter((p): p is MaterialRefPart => p.type === 'material_ref')
             const regionEditParts = msg.parts.filter((p): p is RegionEditPart => p.type === 'region_edit')
+            const skillInvokeParts = msg.parts.filter((p): p is SkillInvokePart => p.type === 'skill_invoke')
             if (
               notices.length > 0
               && texts.length === 0
@@ -181,6 +193,7 @@ export function ChatTimeline({
               && assetRefParts.length === 0
               && materialRefParts.length === 0
               && regionEditParts.length === 0
+              && skillInvokeParts.length === 0
             ) {
               return (
                 <div key={msg.id} className="flex items-center justify-center py-1">
@@ -330,6 +343,13 @@ export function ChatTimeline({
                       {t.text}
                     </div>
                   ))}
+                  {skillInvokeParts.length > 0 && (
+                    <div className="space-y-1.5 pt-0.5">
+                      {skillInvokeParts.map(sp => (
+                        <SkillInvokeChip key={sp.skillId} part={sp} />
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
             )
@@ -392,6 +412,7 @@ export function ChatTimeline({
                 onUseWorkflow={onUseWorkflow}
                 onOpenAssetById={onOpenAssetById}
                 onOpenMaterialByRef={onOpenMaterialByRef}
+                onStartConversationWithMode={onStartConversationWithMode}
               />
             )
           }

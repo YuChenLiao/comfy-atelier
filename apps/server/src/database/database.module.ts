@@ -32,6 +32,8 @@ CREATE TABLE IF NOT EXISTS conversations (
   title text NOT NULL DEFAULT '新画室对话',
   provider text NOT NULL DEFAULT 'deepseek',
   model text NOT NULL DEFAULT 'deepseek-chat',
+  mode_id text NOT NULL DEFAULT 'free',
+  mode_snapshot jsonb,
   toolset text NOT NULL DEFAULT 'lite',
   enabled_tool_groups jsonb NOT NULL DEFAULT '[]'::jsonb,
   compact_before_seq bigint NOT NULL DEFAULT 0,
@@ -39,6 +41,8 @@ CREATE TABLE IF NOT EXISTS conversations (
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS mode_id text NOT NULL DEFAULT 'free';
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS mode_snapshot jsonb;
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS enabled_tool_groups jsonb NOT NULL DEFAULT '[]'::jsonb;
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS compact_before_seq bigint NOT NULL DEFAULT 0;
 
@@ -163,6 +167,19 @@ CREATE INDEX IF NOT EXISTS idx_rag_chunks_source_type
   ON rag_chunks (source_type);
 CREATE INDEX IF NOT EXISTS idx_rag_chunks_pack
   ON rag_chunks (pack);
+
+CREATE TABLE IF NOT EXISTS prompt_skills (
+  id text PRIMARY KEY,
+  kind text NOT NULL,
+  name text NOT NULL,
+  description text NOT NULL DEFAULT '',
+  body text NOT NULL DEFAULT '',
+  activation text NOT NULL DEFAULT 'on_demand',
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_prompt_skills_kind_created
+  ON prompt_skills (kind, created_at DESC);
 `
 
 export async function ensureRagExtensionDdl(

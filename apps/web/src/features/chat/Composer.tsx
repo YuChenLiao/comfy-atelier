@@ -1,9 +1,11 @@
 import { forwardRef, useImperativeHandle, useRef, useState } from 'react'
 import { ArrowUp, Paperclip, Square, Upload } from 'lucide-react'
-import type { AssetItemDto, LlmProviderId, ModelInfo, RegionEditInput } from '@atelier/shared'
+import type { AssetItemDto, LlmProviderId, ModelInfo, PromptSkillDto, RegionEditInput } from '@atelier/shared'
 import { api } from '../../api/client.js'
 import { materialRefKey } from '../materials/index.js'
 import type { MaterialRefSelection } from '../materials/index.js'
+import { detectSlashSkillTrigger, filterSlashSkills, SlashSkillMenu } from '../prompts/index.js'
+import type { SlashTriggerMatch } from '../prompts/index.js'
 import type { RegionEditDraft } from '../runs/index.js'
 import { ComposerRefChips } from './ComposerRefChips.js'
 import type { AttachedMediaItem } from './ComposerRefChips.js'
@@ -47,6 +49,7 @@ interface ComposerProps {
   model?: string
   models?: ModelInfo[]
   onModelSelect?: (modelId: string, provider?: LlmProviderId) => void
+  slashSkills?: PromptSkillDto[]
 }
 
 const MEDIA_EXT_RE = /\.(png|jpe?g|webp|gif|bmp|avif|mp4|webm|mov|wav|mp3|flac|ogg)$/i
@@ -61,7 +64,7 @@ function isSupportedMediaFile(file: File): boolean {
 }
 
 export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(
-  { disabled, isStreaming, onSend, onStop, model, models = [], onModelSelect },
+  { disabled, isStreaming, onSend, onStop, model, models = [], onModelSelect, slashSkills = [] },
   ref,
 ) {
   const [text, setText] = useState('')
@@ -86,8 +89,27 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const [uploading, setUploading] = useState(false)
   const [uploadError, setUploadError] = useState('')
   const [isDragOver, setIsDragOver] = useState(false)
+  const [slashMatch, setSlashMatch] = useState<SlashTriggerMatch | null>(null)
+  const [slashIndex, setSlashIndex] = useState(0)
   const fileRef = useRef<HTMLInputElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+
+  const slashCandidates = slashMatch && slashSkills.length > 0
+    ? filterSlashSkills(slashSkills, slashMatch.query)
+    : []
+
+  const applySlashSkill = (skill: PromptSkillDto): void => {
+    if (!slashMatch) return
+    const nextText = `${text.slice(0, slashMatch.start)}/${skill.id} ${text.slice(slashMatch.end)}`
+    setText(nextText)
+    setSlashMatch(null)
+    setSlashIndex(0)
+    const caret = slashMatch.start + skill.id.length + 2
+    requestAnimationFrame(() => {
+      textareaRef.current?.focus()
+      textareaRef.current?.setSelectionRange(caret, caret)
+    })
+  }
 
   const handleFiles = async (files: FileList | File[] | null): Promise<void> => {
     if (!files || files.length === 0) return
@@ -304,17 +326,56 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           onRemoveAttachment={idx => setAttachments(prev => prev.filter((_, i) => i !== idx))}
         />
 
+        {slashCandidates.length > 0 && (
+          <SlashSkillMenu
+            skills={slashCandidates}
+            activeIndex={Math.min(slashIndex, slashCandidates.length - 1)}
+            onSelect={applySlashSkill}
+            onHoverIndex={setSlashIndex}
+          />
+        )}
+
         <textarea
           ref={textareaRef}
           rows={2}
           value={text}
-          onChange={e => setText(e.target.value)}
+          onChange={e => {
+            const val = e.target.value
+            setText(val)
+            const trigger = detectSlashSkillTrigger(val, e.target.selectionStart ?? val.length)
+            setSlashMatch(trigger)
+            setSlashIndex(0)
+          }}
           onPaste={e => {
             if (e.clipboardData.files.length > 0) void handleFiles(e.clipboardData.files)
           }}
           onKeyDown={e => {
+            if (slashCandidates.length > 0) {
+              if (e.key === 'ArrowDown') {
+                e.preventDefault()
+                setSlashIndex(prev => (prev + 1) % slashCandidates.length)
+                return
+              }
+              if (e.key === 'ArrowUp') {
+                e.preventDefault()
+                setSlashIndex(prev => (prev - 1 + slashCandidates.length) % slashCandidates.length)
+                return
+              }
+              if (e.key === 'Enter' || e.key === 'Tab') {
+                e.preventDefault()
+                const picked = slashCandidates[Math.min(slashIndex, slashCandidates.length - 1)]
+                if (picked) applySlashSkill(picked)
+                return
+              }
+              if (e.key === 'Escape') {
+                e.preventDefault()
+                setSlashMatch(null)
+                return
+              }
+            }
             if (e.key === 'Enter' && !e.shiftKey) {
               e.preventDefault()
+              setSlashMatch(null)
               submit()
             }
           }}

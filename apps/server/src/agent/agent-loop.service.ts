@@ -16,6 +16,7 @@ import { ConversationEventBus } from '../events/conversation-event-bus.service.j
 import { LlmRouterService } from '../llm/llm-router.service.js'
 import type { LlmToolDef } from '../llm/llm.types.js'
 import { MaterialsService } from '../materials/materials.service.js'
+import { PromptsService } from '../prompts/prompts.service.js'
 import { RagIngestionService } from '../rag/rag-ingestion.service.js'
 import { RagSearchService } from '../rag/rag-search.service.js'
 import { SettingsService } from '../settings/settings.service.js'
@@ -24,13 +25,11 @@ import { RunSyncService } from '../workbench/run-sync.service.js'
 import { WorkbenchService } from '../workbench/workbench.service.js'
 import {
   buildAssistantMessageParts,
-  buildSystemPrompt,
   deriveTitle,
   sanitizeHistoryMedia,
   stampTurnId,
   toMessageDto,
 } from './agent-prompts.js'
-import { createAtelierNativeTools, wrapCoreMaterialTool } from './atelier-tools.js'
 import { computeNextCompactWatermark, projectHistoryForLlm } from './context-compactor.js'
 import type { SequencedMessage } from './context-compactor.js'
 import { ConversationTurnLock } from './conversation-turn-lock.service.js'
@@ -41,14 +40,11 @@ import {
   REACTIVE_RETRY_MAX_STEPS,
   ReactiveRetryTracker,
 } from './reactive-retry.js'
-import {
-  createSessionToolLoader,
-  detectRequiredGroupsFromHistory,
-  parseStoredToolGroups,
-} from './tool-loader.js'
+import { createSessionToolLoader, detectRequiredGroupsFromHistory, parseStoredToolGroups } from './tool-loader.js'
 import type { SessionToolGroup } from './tool-loader.js'
 import { executeToolBatchStep } from './tool-step-runner.js'
 import type { PendingToolCall } from './tool-step-runner.js'
+import { assembleAgentTools, persistConversationStatePatch, prepareTurnPromptContext } from './turn-context.js'
 import { prepareHistoryMaterialRefs, resolveTurnInputParts } from './turn-input-resolver.js'
 import { prepareHistoryInlineImages } from './turn-media-prep.js'
 
@@ -81,25 +77,23 @@ export class AgentLoopService implements OnModuleInit {
     @Optional() @Inject(RagSearchService) private readonly ragSearch?: RagSearchService,
     @Optional() @Inject(RagIngestionService) private readonly ragIngestion?: RagIngestionService,
     @Optional() @Inject(VlmCritiqueService) private readonly vision?: VlmCritiqueService,
+    @Optional() @Inject(PromptsService) private readonly prompts?: PromptsService,
   ) {}
 
   private getAllTools(
     allowMaterialize = true,
     preferredVisionTarget?: { provider: LlmProviderId; model: string },
   ): ToolSpec[] {
-    const coreTools = this.workbench
-      .getTools()
-      .map(t => wrapCoreMaterialTool(t, this.materials, this.workbench))
-    return [
-      ...coreTools,
-      ...createAtelierNativeTools({
-        ...(this.assets ? { assets: this.assets } : {}),
-        ...(this.materials ? { materials: this.materials } : {}),
-        ...(this.ragSearch ? { ragSearch: this.ragSearch } : {}),
-        ...(this.vision ? { vision: this.vision, preferredVisionTarget } : {}),
-        allowMaterialize,
-      }),
-    ]
+    return assembleAgentTools({
+      workbench: this.workbench,
+      assets: this.assets,
+      materials: this.materials,
+      ragSearch: this.ragSearch,
+      vision: this.vision,
+      prompts: this.prompts,
+      allowMaterialize,
+      preferredVisionTarget,
+    })
   }
 
   private async loadRawHistory(conversationId: string) {
@@ -111,19 +105,11 @@ export class AgentLoopService implements OnModuleInit {
     return rows.map(row => ({ ...toMessageDto(row), seq: Number(row.seq) }))
   }
 
-  private async persistConversationPatch(
+  private persistConversationPatch(
     conversationId: string,
     patch: { enabledToolGroups?: SessionToolGroup[]; compactBeforeSeq?: number; contextEpoch?: number },
   ): Promise<void> {
-    if (!patch.enabledToolGroups && patch.compactBeforeSeq === undefined && patch.contextEpoch === undefined) return
-    await this.db
-      .update(conversations)
-      .set({
-        ...(patch.enabledToolGroups ? { enabledToolGroups: patch.enabledToolGroups } : {}),
-        ...(patch.compactBeforeSeq !== undefined ? { compactBeforeSeq: patch.compactBeforeSeq } : {}),
-        ...(patch.contextEpoch !== undefined ? { contextEpoch: patch.contextEpoch } : {}),
-      })
-      .where(eq(conversations.id, conversationId))
+    return persistConversationStatePatch(this.db, conversationId, patch)
   }
 
   onModuleInit(): void {
@@ -182,6 +168,7 @@ export class AgentLoopService implements OnModuleInit {
         workbench: this.workbench,
         ...(this.assets ? { assets: this.assets } : {}),
         ...(this.materials ? { materials: this.materials } : {}),
+        ...(this.prompts ? { prompts: this.prompts } : {}),
       })
       if (!resolvedInput.ok) {
         send({ type: 'turn_error', message: resolvedInput.message, code: resolvedInput.code })
@@ -189,9 +176,21 @@ export class AgentLoopService implements OnModuleInit {
         return
       }
       this.retryTracker.reset(conversationId)
+      const promptCtx = await prepareTurnPromptContext({
+        prompts: this.prompts,
+        modeId: conv.modeId,
+        existingSnapshot: conv.modeSnapshot,
+        freezeSnapshot: true,
+      })
       const shouldAutoTitle = conv.title === '新画室对话' && input.text.trim() !== ''
       const nextTitle = shouldAutoTitle ? deriveTitle(input.text) : conv.title
-      await this.db.update(conversations).set({ provider, model, title: nextTitle, updatedAt: new Date() }).where(eq(conversations.id, conversationId))
+      await this.db.update(conversations).set({
+        provider,
+        model,
+        title: nextTitle,
+        ...(conv.modeSnapshot === null && promptCtx.frozenModeSnapshot ? { modeSnapshot: promptCtx.frozenModeSnapshot } : {}),
+        updatedAt: new Date(),
+      }).where(eq(conversations.id, conversationId))
       if (shouldAutoTitle) send({ type: 'conversation_updated', conversationId, title: nextTitle })
       const [userRow] = await this.db.insert(messages).values({ conversationId, role: 'user', parts: resolvedInput.parts }).returning()
       const placeholderAssistantId = crypto.randomUUID()
@@ -202,7 +201,7 @@ export class AgentLoopService implements OnModuleInit {
         this.getAllTools(true, { provider, model }),
         parseStoredToolGroups(conv.enabledToolGroups),
       )
-      toolSession.enableGroups(detectRequiredGroupsFromHistory(rawHistory))
+      toolSession.enableGroups([...detectRequiredGroupsFromHistory(rawHistory), ...promptCtx.extraGroups])
       const currentCompactSeq = Number(conv.compactBeforeSeq ?? 0)
       const nextCompactSeq = computeNextCompactWatermark(rawHistory, currentCompactSeq)
       const compacted = nextCompactSeq > currentCompactSeq
@@ -220,7 +219,7 @@ export class AgentLoopService implements OnModuleInit {
         contextEpoch: nextContextEpoch,
         provider,
         model,
-        systemPrompt: buildSystemPrompt(),
+        systemPrompt: promptCtx.systemPrompt,
         rawHistory,
         compactBeforeSeq: nextCompactSeq,
         placeholderAssistantId,
@@ -312,13 +311,19 @@ export class AgentLoopService implements OnModuleInit {
       send({ type: 'turn_start', conversationId, source: 'reactive', userMessage: noticeMessage, assistantMessageId: placeholderAssistantId })
 
       const rawHistory = await this.loadRawHistory(conversationId)
+      const reactivePromptCtx = await prepareTurnPromptContext({
+        prompts: this.prompts,
+        modeId: conv.modeId,
+        existingSnapshot: conv.modeSnapshot,
+        freezeSnapshot: false,
+      })
       const reactiveAllTools = this.getAllTools(false, { provider, model })
       // Prefix-aligned tool list (never mutates enabled_tool_groups or watermark).
       const reactiveToolSession = createSessionToolLoader(
         reactiveAllTools,
         parseStoredToolGroups(conv.enabledToolGroups),
       )
-      reactiveToolSession.enableGroups(detectRequiredGroupsFromHistory(rawHistory))
+      reactiveToolSession.enableGroups([...detectRequiredGroupsFromHistory(rawHistory), ...reactivePromptCtx.extraGroups])
       const reactiveResolver = buildReactiveToolResolver({
         reactiveAllTools,
         reactiveToolSession,
@@ -331,7 +336,7 @@ export class AgentLoopService implements OnModuleInit {
         contextEpoch: conv.contextEpoch,
         provider,
         model,
-        systemPrompt: buildSystemPrompt(),
+        systemPrompt: reactivePromptCtx.systemPrompt,
         rawHistory,
         compactBeforeSeq: Number(conv.compactBeforeSeq ?? 0),
         placeholderAssistantId,

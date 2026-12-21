@@ -29,6 +29,7 @@ import type {
 
 import { computeApi } from './compute.js'
 import { ApiError, requestJson } from './http.js'
+import { promptsApi } from './prompts.js'
 import { ragApi } from './rag.js'
 import { workflowApi, WorkflowExistsError } from './workflows.js'
 
@@ -272,6 +273,7 @@ export const api = {
     return `/api/materials/image?${qs.toString()}`
   },
   ...computeApi,
+  ...promptsApi,
   ...ragApi,
   ...workflowApi,
 }

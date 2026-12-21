@@ -1,0 +1,103 @@
+import { eq } from 'drizzle-orm'
+import type { ToolSpec } from 'agent-comfyui-workbench-core'
+import type { LlmProviderId } from '@atelier/shared'
+import type { AssetsService } from '../assets/assets.service.js'
+import type { AtelierDb } from '../database/database.module.js'
+import { conversations } from '../database/schema.js'
+import type { ConversationModeSnapshot } from '../database/schema.js'
+import type { MaterialsService } from '../materials/materials.service.js'
+import { MODE_CREATOR_ID } from '../prompts/builtin-catalog.js'
+import type { PromptsService } from '../prompts/prompts.service.js'
+import type { RagSearchService } from '../rag/rag-search.service.js'
+import type { VlmCritiqueService } from '../vision/vlm-critique.service.js'
+import type { WorkbenchService } from '../workbench/workbench.service.js'
+import { buildSystemPrompt } from './agent-prompts.js'
+import { createAtelierNativeTools, wrapCoreMaterialTool } from './atelier-tools.js'
+import { createReadSkillTool, createSaveCreativeModeTool } from './skill-tools.js'
+import type { SessionToolGroup } from './tool-loader.js'
+
+export interface PreparedTurnPromptContext {
+  systemPrompt: string
+  extraGroups: SessionToolGroup[]
+  frozenModeSnapshot: ConversationModeSnapshot | null
+}
+
+export function assembleAgentTools(opts: {
+  workbench: WorkbenchService
+  assets?: AssetsService
+  materials?: MaterialsService
+  ragSearch?: RagSearchService
+  vision?: VlmCritiqueService
+  prompts?: PromptsService
+  allowMaterialize: boolean
+  preferredVisionTarget?: { provider: LlmProviderId; model: string }
+}): ToolSpec[] {
+  const coreTools = opts.workbench
+    .getTools()
+    .map(t => wrapCoreMaterialTool(t, opts.materials, opts.workbench))
+  return [
+    ...coreTools,
+    ...createAtelierNativeTools({
+      ...(opts.assets ? { assets: opts.assets } : {}),
+      ...(opts.materials ? { materials: opts.materials } : {}),
+      ...(opts.ragSearch ? { ragSearch: opts.ragSearch } : {}),
+      ...(opts.vision ? { vision: opts.vision, preferredVisionTarget: opts.preferredVisionTarget } : {}),
+      allowMaterialize: opts.allowMaterialize,
+    }),
+    ...(opts.prompts ? [createReadSkillTool(opts.prompts), createSaveCreativeModeTool(opts.prompts)] : []),
+  ]
+}
+
+export async function persistConversationStatePatch(
+  db: AtelierDb,
+  conversationId: string,
+  patch: { enabledToolGroups?: SessionToolGroup[]; compactBeforeSeq?: number; contextEpoch?: number },
+): Promise<void> {
+  if (!patch.enabledToolGroups && patch.compactBeforeSeq === undefined && patch.contextEpoch === undefined) return
+  await db
+    .update(conversations)
+    .set({
+      ...(patch.enabledToolGroups ? { enabledToolGroups: patch.enabledToolGroups } : {}),
+      ...(patch.compactBeforeSeq !== undefined ? { compactBeforeSeq: patch.compactBeforeSeq } : {}),
+      ...(patch.contextEpoch !== undefined ? { contextEpoch: patch.contextEpoch } : {}),
+    })
+    .where(eq(conversations.id, conversationId))
+}
+
+export async function prepareTurnPromptContext(opts: {
+  prompts?: PromptsService
+  modeId: string
+  existingSnapshot: ConversationModeSnapshot | null
+  freezeSnapshot: boolean
+}): Promise<PreparedTurnPromptContext> {
+  const extraGroups: SessionToolGroup[] = []
+  if (opts.modeId === MODE_CREATOR_ID) {
+    extraGroups.push('mode_creator')
+  }
+
+  if (!opts.prompts) {
+    return {
+      systemPrompt: buildSystemPrompt(),
+      extraGroups,
+      frozenModeSnapshot: opts.existingSnapshot,
+    }
+  }
+
+  const frozenModeSnapshot = opts.existingSnapshot
+    ?? (opts.freezeSnapshot ? await opts.prompts.resolveModeSnapshot(opts.modeId) : null)
+
+  if (await opts.prompts.hasOnDemandGeneralSkills()) {
+    extraGroups.push('skill_read')
+  }
+
+  const systemPrompt = await opts.prompts.assembleSystemPrompt({
+    modeId: opts.modeId,
+    modeSnapshot: frozenModeSnapshot,
+  })
+
+  return {
+    systemPrompt,
+    extraGroups,
+    frozenModeSnapshot,
+  }
+}
