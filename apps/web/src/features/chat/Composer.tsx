@@ -11,17 +11,15 @@ import type { AttachedMediaItem } from './ComposerRefChips.js'
 import { ComposerToolbar } from './ComposerToolbar.js'
 import type { ComposerContextInfo } from './ComposerToolbar.js'
 import { MentionMenu } from './MentionMenu.js'
+import { QueuedFollowupTray } from './QueuedFollowupTray.js'
 import { useComposerAutocomplete } from './useComposerAutocomplete.js'
+import { buildQueuedDraftInput } from './useQueuedFollowup.js'
+import type { MaterialRefPayload, QueuedDraftInput, QueuedMessageDraft, QueuePauseReason } from './useQueuedFollowup.js'
 
 export type AttachedMedia = AttachedMediaItem
 /** @deprecated Alias kept for backward compatibility */
 export type AttachedImage = AttachedMedia
-
-export interface MaterialRefPayload {
-  ref: string
-  kind?: 'entry' | 'collection'
-  slot?: string
-}
+export type { MaterialRefPayload }
 
 export interface AddAssetRefsResult {
   added: number
@@ -68,6 +66,16 @@ interface ComposerProps {
   } | null
   onCompactContext?: () => void
   slashSkills?: PromptSkillDto[]
+  queuedItems?: QueuedMessageDraft[]
+  queuePaused?: boolean
+  queuePauseReason?: QueuePauseReason | null
+  hasPendingInteraction?: boolean
+  maxQueueSize?: number
+  onEnqueue?: (draft: QueuedDraftInput) => boolean
+  onSteerNow?: (draft: QueuedDraftInput) => boolean
+  onRemoveQueued?: (id: string) => void
+  onPopQueuedForEdit?: (id: string) => QueuedMessageDraft | null
+  onSendQueuedNow?: (id: string) => void
 }
 
 const MEDIA_EXT_RE = /\.(png|jpe?g|webp|gif|bmp|avif|mp4|webm|mov|wav|mp3|flac|ogg)$/i
@@ -101,6 +109,16 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     autoCompactSuggestion,
     onCompactContext,
     slashSkills = [],
+    queuedItems = [],
+    queuePaused = false,
+    queuePauseReason = null,
+    hasPendingInteraction = false,
+    maxQueueSize = 5,
+    onEnqueue,
+    onSteerNow,
+    onRemoveQueued,
+    onPopQueuedForEdit,
+    onSendQueuedNow,
   },
   ref,
 ) {
@@ -108,26 +126,18 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const [attachments, setAttachments] = useState<AttachedMedia[]>([])
   const [assetRefs, setAssetRefs] = useState<AssetItemDto[]>([])
   const assetRefsRef = useRef<AssetItemDto[]>([])
-
   const updateAssetRefs = (updater: (prev: AssetItemDto[]) => AssetItemDto[]): void => {
-    const next = updater(assetRefsRef.current)
-    assetRefsRef.current = next
-    setAssetRefs(next)
+    const next = updater(assetRefsRef.current); assetRefsRef.current = next; setAssetRefs(next)
   }
   const [materialRefs, setMaterialRefs] = useState<MaterialRefSelection[]>([])
   const materialRefsRef = useRef<MaterialRefSelection[]>([])
   const updateMaterialRefs = (updater: (prev: MaterialRefSelection[]) => MaterialRefSelection[]): void => {
-    const next = updater(materialRefsRef.current)
-    materialRefsRef.current = next
-    setMaterialRefs(next)
+    const next = updater(materialRefsRef.current); materialRefsRef.current = next; setMaterialRefs(next)
   }
   const [regionEdits, setRegionEdits] = useState<RegionEditDraft[]>([])
   const regionEditsRef = useRef<RegionEditDraft[]>([])
-
   const updateRegionEdits = (updater: (prev: RegionEditDraft[]) => RegionEditDraft[]): void => {
-    const next = updater(regionEditsRef.current)
-    regionEditsRef.current = next
-    setRegionEdits(next)
+    const next = updater(regionEditsRef.current); regionEditsRef.current = next; setRegionEdits(next)
   }
   const [uploading, setUploading] = useState(false)
   const [uploadError, setUploadError] = useState('')
@@ -139,19 +149,12 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const handleFiles = async (files: FileList | File[] | null): Promise<void> => {
     if (!files || files.length === 0) return
     const list = Array.from(files).filter(isSupportedMediaFile)
-    if (list.length === 0) {
-      setUploadError('仅支持图片、视频（MP4/WebM）或音频（WAV/MP3/FLAC/OGG）附件')
-      return
-    }
-    setUploading(true)
-    setUploadError('')
+    if (list.length === 0) { setUploadError('仅支持图片、视频（MP4/WebM）或音频（WAV/MP3/FLAC/OGG）附件'); return }
+    setUploading(true); setUploadError('')
     try {
       for (const file of list) {
         const uploaded = await api.uploadMedia(file)
-        setAttachments(prev => [
-          ...prev,
-          { uploadId: uploaded.id, path: uploaded.path, name: uploaded.name, mime: uploaded.mime },
-        ])
+        setAttachments(prev => [...prev, { uploadId: uploaded.id, path: uploaded.path, name: uploaded.name, mime: uploaded.mime }])
       }
     } catch (err) {
       setUploadError(err instanceof Error ? err.message : '附件上传失败')
@@ -169,27 +172,16 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     let skippedLimit = 0
 
     for (const asset of assets) {
-      if (existingIds.has(asset.id)) {
-        skippedDuplicate += 1
-        continue
-      }
-      if (nextList.length >= 8) {
-        skippedLimit += 1
-        continue
-      }
-      existingIds.add(asset.id)
-      nextList.push(asset)
-      added += 1
+      if (existingIds.has(asset.id)) { skippedDuplicate += 1; continue }
+      if (nextList.length >= 8) { skippedLimit += 1; continue }
+      existingIds.add(asset.id); nextList.push(asset); added += 1
     }
 
     if (added > 0) {
       updateAssetRefs(() => nextList)
       setUploadError(skippedLimit > 0 ? `单次最多引用 8 个资产，已跳过 ${skippedLimit} 个` : '')
       requestAnimationFrame(() => textareaRef.current?.focus())
-    } else if (skippedLimit > 0) {
-      setUploadError('单次最多引用 8 个资产')
-    }
-
+    } else if (skippedLimit > 0) setUploadError('单次最多引用 8 个资产')
     return { added, skippedDuplicate, skippedLimit }
   }
 
@@ -257,60 +249,75 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     text.trim() || attachments.length > 0 || assetRefs.length > 0 || materialRefs.length > 0 || regionEdits.length > 0,
   )
 
+  const buildDraftInput = (): QueuedDraftInput => buildQueuedDraftInput({
+    text, attachments, assetRefs: assetRefsRef.current, materialRefs: materialRefsRef.current, regionEdits: regionEditsRef.current,
+  })
+
+  const clearDraft = (): void => {
+    setText(''); setAttachments([]); updateAssetRefs(() => []); updateMaterialRefs(() => []); updateRegionEdits(() => []); setUploadError('')
+  }
+
+  const handleQueueAction = (handler?: (draft: QueuedDraftInput) => boolean): void => {
+    if (!hasAnyContent || !handler) return
+    const draft = buildDraftInput()
+    if (!handler(draft)) {
+      setUploadError(`待发送队列已满（最多 ${maxQueueSize} 条），请先清理或等待发送`)
+      return
+    }
+    clearDraft()
+  }
+
+  const handlePopForEdit = (id: string): void => {
+    const popped = onPopQueuedForEdit?.(id)
+    if (!popped) return
+    setText(prev => (popped.text && prev.trim() ? `${popped.text}\n${prev}` : (popped.text || prev)))
+    if (popped.attachments.length > 0) {
+      setAttachments(prev => {
+        const seen = new Set(prev.map(a => a.uploadId))
+        return [...popped.attachments.filter(a => !seen.has(a.uploadId)), ...prev]
+      })
+    }
+    const warnings: string[] = []
+    if (popped.assetRefs?.length) {
+      const res = addAssetRefsBatch(popped.assetRefs)
+      if (res.skippedLimit > 0) warnings.push(`单次最多引用 8 个资产，已跳过 ${res.skippedLimit} 个`)
+    }
+    if (popped.materialRefs?.length) {
+      let skippedMat = 0
+      for (const m of popped.materialRefs) {
+        if (addMaterialRefItem(m) === 'limit') skippedMat += 1
+      }
+      if (skippedMat > 0) warnings.push('单次最多引用 8 个素材')
+    }
+    if (popped.regionEdits?.length) {
+      const seen = new Set(regionEditsRef.current.map(r => r.id))
+      const merged = [...popped.regionEdits.filter(r => !seen.has(r.id)), ...regionEditsRef.current]
+      if (merged.length > 4) warnings.push('单次最多附加 4 处局部重绘区域，已截断超出部分')
+      updateRegionEdits(() => merged.slice(0, 4))
+    }
+    if (warnings.length > 0) setUploadError(warnings.join('；'))
+    requestAnimationFrame(() => textareaRef.current?.focus())
+  }
+
   const submit = (): void => {
-    const trimmed = text.trim()
     if (!hasAnyContent || isStreaming || disabled) return
     const draftText = text
-    const draftAttachments = attachments
-    const draftAssetRefs = assetRefsRef.current
-    const draftMaterialRefs = materialRefsRef.current
-    const draftRegionEdits = regionEditsRef.current
-    setText('')
-    setAttachments([])
-    updateAssetRefs(() => [])
-    updateMaterialRefs(() => [])
-    updateRegionEdits(() => [])
-    setUploadError('')
-
-    const assetIds = draftAssetRefs.map(a => a.id)
-    const matPayloads: MaterialRefPayload[] = draftMaterialRefs.map(m => ({
-      ref: m.ref,
-      kind: m.kind,
-      ...(m.slot ? { slot: m.slot } : {}),
-    }))
-    const regionPayloads: RegionEditInput[] = draftRegionEdits.map(r => ({
-      ...(r.baseAssetId ? { baseAssetId: r.baseAssetId } : {}),
-      ...(r.basePromptId ? { basePromptId: r.basePromptId } : {}),
-      ...(r.baseArtifactIndex !== undefined ? { baseArtifactIndex: r.baseArtifactIndex } : {}),
-      ...(r.baseUploadId ? { baseUploadId: r.baseUploadId } : {}),
-      ...(r.maskUploadId ? { maskUploadId: r.maskUploadId } : {}),
-      annotatedUploadId: r.annotatedUploadId,
-      mode: r.mode,
-      maskCoverage: r.maskCoverage,
-      bboxes: r.bboxes,
-    }))
-
-    const sendPromise = regionPayloads.length > 0
-      ? onSend(
-          trimmed,
-          draftAttachments,
-          assetIds.length > 0 ? assetIds : undefined,
-          matPayloads.length > 0 ? matPayloads : undefined,
-          regionPayloads,
-        )
-      : matPayloads.length > 0
-        ? onSend(trimmed, draftAttachments, assetIds.length > 0 ? assetIds : undefined, matPayloads)
-        : assetIds.length > 0
-          ? onSend(trimmed, draftAttachments, assetIds)
-          : onSend(trimmed, draftAttachments)
-
+    const draft = buildDraftInput()
+    clearDraft()
+    const sendPromise = draft.regionPayloads?.length
+      ? onSend(draft.text, draft.attachments, draft.assetIds, draft.materialPayloads, draft.regionPayloads)
+      : draft.materialPayloads?.length
+        ? onSend(draft.text, draft.attachments, draft.assetIds, draft.materialPayloads)
+        : draft.assetIds?.length
+          ? onSend(draft.text, draft.attachments, draft.assetIds)
+          : onSend(draft.text, draft.attachments)
     void Promise.resolve(sendPromise).then(accepted => {
       if (accepted === false) {
         setText(prev => (prev === '' ? draftText : prev))
-        setAttachments(prev => (prev.length === 0 ? draftAttachments : prev))
-        updateAssetRefs(prev => (prev.length === 0 ? draftAssetRefs : prev))
-        updateMaterialRefs(prev => (prev.length === 0 ? draftMaterialRefs : prev))
-        updateRegionEdits(prev => (prev.length === 0 ? draftRegionEdits : prev))
+        setAttachments(prev => (prev.length === 0 ? draft.attachments : prev))
+        updateAssetRefs(prev => (prev.length === 0 ? (draft.assetRefs ?? []) : prev))
+        updateMaterialRefs(prev => (prev.length === 0 ? (draft.materialRefs ?? []) : prev))
+        updateRegionEdits(prev => (prev.length === 0 ? (draft.regionEdits ?? []) : prev))
       }
     })
   }
@@ -318,32 +325,26 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   return (
     <div className="border-t border-[var(--at-border)] bg-[var(--at-canvas)]/95 px-4 py-3 backdrop-blur">
       {autoCompactSuggestion && (
-        <div
-          role="status"
-          className="mx-auto mb-2 flex max-w-3xl flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-800 dark:text-amber-200"
-        >
-          <span>
-            当前上下文已达 {(autoCompactSuggestion.tokens / 1000).toFixed(1)}k tokens（阈值 {Math.round(autoCompactSuggestion.threshold / 1000)}k），建议压缩早期对话以释放窗口并保持缓存命中。
-          </span>
+        <div role="status" className="mx-auto mb-2 flex max-w-3xl flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-800 dark:text-amber-200">
+          <span>当前上下文已达 {(autoCompactSuggestion.tokens / 1000).toFixed(1)}k tokens（阈值 {Math.round(autoCompactSuggestion.threshold / 1000)}k），建议压缩早期对话以释放窗口并保持缓存命中。</span>
           <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              disabled={compacting || disabled}
-              onClick={autoCompactSuggestion.onCompact}
-              className="rounded-md bg-amber-600 px-2.5 py-1 text-[11px] font-medium text-white transition hover:bg-amber-700 disabled:opacity-45 dark:bg-amber-500 dark:text-neutral-950"
-            >
-              一键压缩
-            </button>
-            <button
-              type="button"
-              onClick={autoCompactSuggestion.onDismiss}
-              className="rounded-md border border-amber-500/35 px-2 py-1 text-[11px] transition hover:bg-amber-500/15"
-            >
-              暂不提醒
-            </button>
+            <button type="button" disabled={compacting || disabled} onClick={autoCompactSuggestion.onCompact} className="rounded-md bg-amber-600 px-2.5 py-1 text-[11px] font-medium text-white transition hover:bg-amber-700 disabled:opacity-45 dark:bg-amber-500 dark:text-neutral-950">一键压缩</button>
+            <button type="button" onClick={autoCompactSuggestion.onDismiss} className="rounded-md border border-amber-500/35 px-2 py-1 text-[11px] transition hover:bg-amber-500/15">暂不提醒</button>
           </div>
         </div>
       )}
+      <QueuedFollowupTray
+        items={queuedItems}
+        maxQueueSize={maxQueueSize}
+        isStreaming={isStreaming}
+        isPaused={queuePaused}
+        pauseReason={queuePauseReason}
+        hasPendingInteraction={hasPendingInteraction}
+        disabled={disabled}
+        onSendNow={onSendQueuedNow}
+        onPopForEdit={onPopQueuedForEdit ? handlePopForEdit : undefined}
+        onRemove={onRemoveQueued}
+      />
       <div
         onDragOver={e => {
           if (e.dataTransfer.types.includes('Files')) {
@@ -450,10 +451,13 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             if (e.key === 'Enter' && !e.shiftKey) {
               e.preventDefault()
               autocomplete.closeAll()
-              submit()
+              if (isStreaming && onEnqueue) handleQueueAction(onEnqueue)
+              else submit()
             }
           }}
-          placeholder="描述你想创作的内容，输入 @ 提及资产/素材/工作流，/ 调用技能，或拖入/粘贴附件… (Enter 发送)"
+          placeholder={isStreaming && onEnqueue
+            ? '当前正在回复，可继续输入并按 Enter 排队发送，或点击「中断并插话」…'
+            : '描述你想创作的内容，输入 @ 提及资产/素材/工作流，/ 调用技能，或拖入/粘贴附件… (Enter 发送)'}
           className="w-full resize-none bg-transparent px-1.5 text-sm text-[var(--at-ink)] placeholder:text-[var(--at-ink-muted)] outline-none"
         />
 
@@ -477,6 +481,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           onApprovalModeChange={onApprovalModeChange}
           onCompactContext={onCompactContext}
           onSubmit={submit}
+          onEnqueue={onEnqueue ? () => handleQueueAction(onEnqueue) : undefined}
+          onSteerNow={onSteerNow ? () => handleQueueAction(onSteerNow) : undefined}
           onStop={onStop}
         />
       </div>

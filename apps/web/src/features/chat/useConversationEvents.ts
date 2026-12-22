@@ -22,7 +22,7 @@ export interface UseConversationEventsOptions {
   onPendingInteraction?: (conversationId: string, interaction: PendingInteractionDto | null) => void
   onRemoteTurnEvent: (conversationId: string, event: AtelierSseEvent) => void
   onRunRegistered: (run: GenerationRunDto) => void
-  onRunUpdated: (run: RunStatusDto, previewDropped?: boolean) => void
+  onRunUpdated: (run: RunStatusDto, previewDropped?: boolean, conversationId?: string) => void
   onAssetCreated?: (asset: AssetItemDto) => void
   onPipelineUpdated?: (pipeline: PipelineRunDto) => void
   onMemoryProposalUpdated?: (proposal: MemoryProposalDto) => void
@@ -117,7 +117,7 @@ export function useConversationEvents(opts: UseConversationEventsOptions): {
             next.set(parsed.run.promptId, merged)
             return next
           })
-          cb.onRunUpdated(parsed.run, parsed.previewDropped)
+          cb.onRunUpdated(parsed.run, parsed.previewDropped, parsed.conversationId)
           return
         }
 

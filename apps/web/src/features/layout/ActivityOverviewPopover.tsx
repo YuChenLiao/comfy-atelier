@@ -3,6 +3,8 @@ import {
   Activity,
   AlertCircle,
   BarChart3,
+  Bell,
+  BellOff,
   CheckCircle2,
   Clock,
   Loader2,
@@ -92,6 +94,12 @@ interface ActivityOverviewPopoverProps {
   jobsVersion?: number
   onOpenLlmSettings?: () => void
   onOpenUsageDashboard?: () => void
+  desktopNotify?: {
+    enabled: boolean
+    supported: boolean
+    statusNote?: string
+    onToggle: () => void
+  }
   onSummaryLoaded?: (summary: BackgroundJobsListResponse) => void
 }
 
@@ -100,6 +108,7 @@ export function ActivityOverviewPopover({
   jobsVersion = 0,
   onOpenLlmSettings,
   onOpenUsageDashboard,
+  desktopNotify,
   onSummaryLoaded,
 }: ActivityOverviewPopoverProps) {
   const [data, setData] = useState<BackgroundJobsListResponse | null>(null)
@@ -295,6 +304,37 @@ export function ActivityOverviewPopover({
           </span>
           <span className="text-[10px] text-[var(--at-ink-muted)]">查看统计 →</span>
         </button>
+      )}
+
+      {desktopNotify && (
+        <div className="mt-2 rounded-lg border border-[var(--at-border)] bg-[var(--at-elevated)]/60 px-2.5 py-1.5">
+          <div className="flex items-center justify-between gap-2 text-[11px]">
+            <span className="inline-flex items-center gap-1.5 font-medium text-[var(--at-ink)]">
+              {desktopNotify.enabled
+                ? <Bell className="h-3.5 w-3.5 text-[var(--at-accent)]" />
+                : <BellOff className="h-3.5 w-3.5 text-[var(--at-ink-muted)]" />}
+              后台桌面提醒
+            </span>
+            <button
+              type="button"
+              disabled={!desktopNotify.supported}
+              aria-pressed={desktopNotify.enabled}
+              onClick={desktopNotify.onToggle}
+              className={`rounded-md px-2 py-0.5 text-[10px] font-medium transition disabled:cursor-not-allowed disabled:opacity-45 ${
+                desktopNotify.enabled
+                  ? 'bg-[var(--at-accent)] text-[var(--at-accent-fg)]'
+                  : 'border border-[var(--at-border)] bg-[var(--at-surface)] text-[var(--at-ink-secondary)] hover:border-[var(--at-accent-border)] hover:text-[var(--at-accent)]'
+              }`}
+            >
+              {!desktopNotify.supported ? '不支持' : desktopNotify.enabled ? '已开启' : '未开启'}
+            </button>
+          </div>
+          {desktopNotify.statusNote && (
+            <div className="mt-1 text-[10px] text-amber-600 dark:text-amber-300">
+              {desktopNotify.statusNote}
+            </div>
+          )}
+        </div>
       )}
 
       {/* 后台任务队列 */}

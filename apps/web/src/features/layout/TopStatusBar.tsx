@@ -32,6 +32,12 @@ interface TopStatusBarProps {
   jobsVersion?: number
   onOpenLlmSettings?: () => void
   onOpenUsageDashboard?: () => void
+  desktopNotify?: {
+    enabled: boolean
+    supported: boolean
+    statusNote?: string
+    onToggle: () => void
+  }
   onOpenCommandPalette?: () => void
 }
 
@@ -51,6 +57,7 @@ export function TopStatusBar({
   jobsVersion = 0,
   onOpenLlmSettings,
   onOpenUsageDashboard,
+  desktopNotify,
   onOpenCommandPalette,
 }: TopStatusBarProps) {
   const [popoverOpen, setPopoverOpen] = useState(false)
@@ -261,6 +268,7 @@ export function TopStatusBar({
                         onOpenUsageDashboard()
                       }
                     : undefined}
+                  desktopNotify={desktopNotify}
                   onSummaryLoaded={handleSummaryLoaded}
                 />
               )}

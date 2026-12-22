@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react'
 import type {
   AssetItemDto,
   DirectRunResult,
@@ -8,13 +9,8 @@ import type {
   RunArtifact,
   RunStatusDto,
 } from '@atelier/shared'
-import { UsageDashboardModal } from './features/analytics/index.js'
-import {
-  collectionToRefSelection,
-  entryToRefSelection,
-  MaterialDetailModal,
-  PersonalMaterialModal,
-} from './features/materials/index.js'
+import { ChunkErrorBoundary } from './components/index.js'
+import { collectionToRefSelection, entryToRefSelection, MaterialDetailModal, PersonalMaterialModal } from './features/materials/index.js'
 import type { MaterialRefSelection } from './features/materials/index.js'
 import { DirectRunModal, LightboxModalHost } from './features/runs/index.js'
 import type {
@@ -22,8 +18,14 @@ import type {
   LightboxState,
   RegionEditDraft,
 } from './features/runs/index.js'
-import { SettingsModal } from './features/settings/index.js'
 import type { SettingsModalTab } from './features/settings/index.js'
+
+const UsageDashboardModal = lazy(() =>
+  import('./features/analytics/index.js').then(m => ({ default: m.UsageDashboardModal })),
+)
+const SettingsModal = lazy(() =>
+  import('./features/settings/index.js').then(m => ({ default: m.SettingsModal })),
+)
 
 interface AppModalsProps {
   activeConversationId: string | null
@@ -106,25 +108,27 @@ export function AppModals({
 }: AppModalsProps) {
   return (
     <>
-      <LightboxModalHost
-        lightbox={lightbox}
-        runsByPromptId={runsByPromptId}
-        liveStatusByPromptId={liveStatusByPromptId}
-        disabled={isBusy}
-        onClose={onCloseLightbox}
-        onNavigateRun={onNavigateRun}
-        onStarToggle={(pid, s) => void onStarToggle(pid, s)}
-        onRerunRun={onRerunRun}
-        onDirectRun={onDirectRun}
-        onAddRunArtifactToChat={onAddRunArtifactToChat}
-        onAssetFavoriteToggle={asset => void onAssetFavoriteToggle(asset)}
-        onAssetRerun={onAssetRerun}
-        onAddAssetToChat={onAddAssetToChat}
-        onApplyRegionEdit={onApplyRegionEdit}
-        onSaveAssetAsMaterial={onSaveAssetAsMaterial}
-        onSaveRunArtifactAsMaterial={onSaveRunArtifactAsMaterial}
-        onSelectLineageAsset={onSelectLineageAsset}
-      />
+      {lightbox && (
+        <LightboxModalHost
+          lightbox={lightbox}
+          runsByPromptId={runsByPromptId}
+          liveStatusByPromptId={liveStatusByPromptId}
+          disabled={isBusy}
+          onClose={onCloseLightbox}
+          onNavigateRun={onNavigateRun}
+          onStarToggle={(pid, s) => void onStarToggle(pid, s)}
+          onRerunRun={onRerunRun}
+          onDirectRun={onDirectRun}
+          onAddRunArtifactToChat={onAddRunArtifactToChat}
+          onAssetFavoriteToggle={asset => void onAssetFavoriteToggle(asset)}
+          onAssetRerun={onAssetRerun}
+          onAddAssetToChat={onAddAssetToChat}
+          onApplyRegionEdit={onApplyRegionEdit}
+          onSaveAssetAsMaterial={onSaveAssetAsMaterial}
+          onSaveRunArtifactAsMaterial={onSaveRunArtifactAsMaterial}
+          onSelectLineageAsset={onSelectLineageAsset}
+        />
+      )}
 
       {directRunDraft && (
         <DirectRunModal
@@ -160,20 +164,28 @@ export function AppModals({
         />
       )}
       {settingsOpen && settings && (
-        <SettingsModal
-          settings={settings}
-          initialTab={settingsTab}
-          activeConversationId={activeConversationId}
-          onClose={onCloseSettings}
-          onSaved={onSavedSettings}
-          onPromptsMutated={onPromptsMutated}
-          onDefaultModeApplied={onDefaultModeApplied}
-          onStartModeCreator={onStartModeCreator}
-        />
+        <ChunkErrorBoundary label="设置弹窗" onDismiss={onCloseSettings}>
+          <Suspense fallback={null}>
+            <SettingsModal
+              settings={settings}
+              initialTab={settingsTab}
+              activeConversationId={activeConversationId}
+              onClose={onCloseSettings}
+              onSaved={onSavedSettings}
+              onPromptsMutated={onPromptsMutated}
+              onDefaultModeApplied={onDefaultModeApplied}
+              onStartModeCreator={onStartModeCreator}
+            />
+          </Suspense>
+        </ChunkErrorBoundary>
       )}
 
       {usageDashboardOpen && (
-        <UsageDashboardModal onClose={onCloseUsageDashboard} />
+        <ChunkErrorBoundary label="用量仪表盘" onDismiss={onCloseUsageDashboard}>
+          <Suspense fallback={null}>
+            <UsageDashboardModal onClose={onCloseUsageDashboard} />
+          </Suspense>
+        </ChunkErrorBoundary>
       )}
     </>
   )

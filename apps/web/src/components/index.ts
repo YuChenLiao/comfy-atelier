@@ -1,5 +1,7 @@
 export { Banner } from './Banner.js'
 export type { BannerProps, BannerTone } from './Banner.js'
+export { ChunkErrorBoundary } from './ChunkErrorBoundary.js'
+export type { ChunkErrorBoundaryProps } from './ChunkErrorBoundary.js'
 export { CopyButton } from './CopyButton.js'
 export type { CopyButtonProps } from './CopyButton.js'
 export { InlineConfirm } from './InlineConfirm.js'

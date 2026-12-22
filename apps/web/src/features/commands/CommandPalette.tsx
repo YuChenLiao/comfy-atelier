@@ -55,6 +55,8 @@ export function CommandPalette({ open, onClose, ...builderProps }: CommandPalett
   const executedRef = useRef(false)
   const composingRef = useRef(false)
   const itemRefs = useRef<Map<number, HTMLDivElement>>(new Map())
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
 
   useEffect(() => {
     if (!open) return
@@ -81,7 +83,7 @@ export function CommandPalette({ open, onClose, ...builderProps }: CommandPalett
       if (e.key === 'Escape' && !e.isComposing) {
         e.preventDefault()
         e.stopPropagation()
-        onClose()
+        onCloseRef.current()
       }
     }
     window.addEventListener('keydown', onWindowKeyDown, true)
@@ -100,7 +102,7 @@ export function CommandPalette({ open, onClose, ...builderProps }: CommandPalett
         })
       }
     }
-  }, [open, onClose])
+  }, [open])
 
   const allCommands = useCommandPaletteItems({ ...builderProps, workflows })
   const filtered = useMemo(() => filterPaletteCommands(allCommands, query), [allCommands, query])

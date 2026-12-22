@@ -1,33 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
-  AdvancePipelineInput,
-  ApproveMemoryProposalInput,
-  AssetItemDto,
-  ConversationDto,
-  GenerationRunDto,
-  LlmProviderId,
-  LlmThinkingLevel,
-  MemoryProposalDto,
-  MessageDto,
-  ModelInfo,
-  PipelineRunDto,
-  PublicSettings,
-  RegionEditInput,
-  RunStatusDto,
-  WorkbenchStatusDto,
-  WorkflowListItemDto,
+  AdvancePipelineInput, ApproveMemoryProposalInput, AssetItemDto, ConversationDto, GenerationRunDto,
+  LlmProviderId, LlmThinkingLevel, MemoryProposalDto, MessageDto, ModelInfo, PipelineRunDto,
+  PublicSettings, RegionEditInput, WorkbenchStatusDto, WorkflowListItemDto,
 } from '@atelier/shared'
 import { api } from '../../api/client.js'
 import { streamChatTurn } from '../../api/sse.js'
 import type { AttachedMedia, MaterialRefPayload } from './Composer.js'
 import {
-  appendUniqueMessage,
-  extractMemoryProposalFromToolResult,
-  extractPipelineFromToolResult,
-  mergeRunStatus,
-  upsertMemoryProposal,
-  upsertPipeline,
+  appendUniqueMessage, extractMemoryProposalFromToolResult, extractPipelineFromToolResult,
+  mergeRunStatus, upsertMemoryProposal, upsertPipeline,
 } from './session-helpers.js'
+import { createSessionNotifier } from './session-notify.js'
+import type { SessionNotifier, SessionNotifyEvent } from './session-notify.js'
 import { useConversationActions } from './useConversationActions.js'
 import { useConversationEvents } from './useConversationEvents.js'
 import { useConversationStreams } from './useConversationStreams.js'
@@ -35,11 +20,15 @@ import { useConversationStreams } from './useConversationStreams.js'
 export function useChatSession(opts?: {
   onSkillsMutated?: () => void
   onMemoryApplied?: (proposal: MemoryProposalDto) => void
+  onNotify?: (event: SessionNotifyEvent) => void
 }) {
   const onSkillsMutatedRef = useRef(opts?.onSkillsMutated)
   onSkillsMutatedRef.current = opts?.onSkillsMutated
   const onMemoryAppliedRef = useRef(opts?.onMemoryApplied)
   onMemoryAppliedRef.current = opts?.onMemoryApplied
+  const onNotifyRef = useRef(opts?.onNotify)
+  onNotifyRef.current = opts?.onNotify
+  const notifier = useMemo(() => createSessionNotifier(onNotifyRef), [])
   const [settings, setSettings] = useState<PublicSettings | null>(null)
   const [workbench, setWorkbench] = useState<WorkbenchStatusDto | null>(null)
   const [models, setModels] = useState<ModelInfo[]>([])
@@ -60,29 +49,24 @@ export function useChatSession(opts?: {
   const [errorBanner, setErrorBanner] = useState('')
 
   const activeIdRef = useRef<string | null>(null)
+  const conversationsRef = useRef<ConversationDto[]>([])
   const loadSeqRef = useRef(0)
   const thinkingSeqRef = useRef(0)
   const skipNextLoadIdRef = useRef<string | null>(null)
   const isLoadingRef = useRef(false)
   const ownTurnIdsRef = useRef<Set<string>>(new Set())
+  const remoteTurnErrorsRef = useRef<Set<string>>(new Set())
   const appliedProposalIdsRef = useRef<Set<string>>(new Set())
 
   const streams = useConversationStreams(activeId)
   const isBusy = streams.isStreaming || isLoadingConversation
 
   activeIdRef.current = activeId
+  conversationsRef.current = conversations
   isLoadingRef.current = isLoadingConversation
 
-  const refreshModels = useCallback(async () => {
-    const res = await api.listModels().catch(() => ({ models: [] }))
-    setModels(res.models)
-  }, [])
-
-  const refreshConversations = useCallback(async () => {
-    const convList = await api.listConversations().catch(() => null)
-    if (convList) setConversations(convList.conversations)
-  }, [])
-
+  const refreshModels = useCallback(async () => { const res = await api.listModels().catch(() => ({ models: [] })); setModels(res.models) }, [])
+  const refreshConversations = useCallback(async () => { const convList = await api.listConversations().catch(() => null); if (convList) setConversations(convList.conversations) }, [])
   const refreshWorkbench = useCallback(() => {
     void api.getWorkbenchStatus().then(setWorkbench).catch(() => {})
     void api.listWorkflows().then(r => setWorkflows(r.workflows)).catch(() => {})
@@ -113,19 +97,11 @@ export function useChatSession(opts?: {
 
   useEffect(() => {
     if (!activeId) {
-      loadSeqRef.current += 1
-      setIsLoadingConversation(false)
-      setMessages([])
-      setRunsByPromptId(new Map())
-      setPipelines([])
-      setMemoryProposals([])
+      loadSeqRef.current += 1; setIsLoadingConversation(false)
+      setMessages([]); setRunsByPromptId(new Map()); setPipelines([]); setMemoryProposals([])
       return
     }
-    if (skipNextLoadIdRef.current === activeId) {
-      skipNextLoadIdRef.current = null
-      setIsLoadingConversation(false)
-      return
-    }
+    if (skipNextLoadIdRef.current === activeId) { skipNextLoadIdRef.current = null; setIsLoadingConversation(false); return }
     const seq = ++loadSeqRef.current
     const ac = new AbortController()
     setIsLoadingConversation(true)
@@ -148,6 +124,9 @@ export function useChatSession(opts?: {
         } else if (!detail.activeTurn) {
           streams.clearRemoteStream(activeId)
         }
+        const settledTags = detail.runs.filter(r => r.state === 'done' || r.state === 'failed').map(r => `run:${r.promptId}:${r.state}`)
+        if (detail.pendingInteraction) settledTags.push(`interaction:${detail.pendingInteraction.id}`)
+        notifier.seedSeen(settledTags)
         streams.syncRemotePendingInteraction(activeId, detail.pendingInteraction ?? null)
       } catch (err) {
         if (ac.signal.aborted || seq !== loadSeqRef.current) return
@@ -183,9 +162,19 @@ export function useChatSession(opts?: {
     ownTurnIdsRef,
     onRemoteTurnActive: convId => streams.beginRemoteStream(convId),
     onRemoteTurnIdle: convId => streams.clearRemoteStream(convId),
-    onPendingInteraction: (convId, interaction) => streams.syncRemotePendingInteraction(convId, interaction),
+    onPendingInteraction: (convId, interaction) => {
+      if (interaction) notifier.seedSeen([`interaction:${interaction.id}`])
+      streams.syncRemotePendingInteraction(convId, interaction)
+    },
     onRemoteTurnEvent: (convId, ev) => {
       streams.applyStreamEvent(convId, ev)
+      if (ev.type === 'interaction_required') notifier.onInteractionRequired(convId, ev.interaction)
+      if (ev.type === 'turn_error' && ev.turnId) remoteTurnErrorsRef.current.add(ev.turnId)
+      if (ev.type === 'turn_end') {
+        const key = ev.turnId ?? `remote-${Date.now()}`
+        const hadErr = Boolean(ev.turnId && remoteTurnErrorsRef.current.delete(ev.turnId))
+        if (!ev.aborted && !hadErr) notifier.onTurnCompleted(convId, key)
+      }
       if (ev.type === 'tool_call_end' && !ev.isError) {
         if (ev.name === 'atelier_save_creative_mode') onSkillsMutatedRef.current?.()
         if (ev.name === 'comfyui_workflow' || ev.name === 'comfyui_workflow_edit') {
@@ -205,7 +194,10 @@ export function useChatSession(opts?: {
       else if (ev.type === 'turn_end') refreshWorkbench()
     },
     onRunRegistered: run => setRunsByPromptId(prev => new Map(prev).set(run.promptId, run)),
-    onRunUpdated: run => setRunsByPromptId(prev => mergeRunStatus(prev, run)),
+    onRunUpdated: (run, _previewDropped, conversationId) => {
+      setRunsByPromptId(prev => mergeRunStatus(prev, run))
+      notifier.onRunSettled(run, conversationId)
+    },
     onAssetCreated: asset => setLatestAsset(asset),
     onPipelineUpdated: pipeline => {
       if (activeIdRef.current !== pipeline.conversationId) return
@@ -282,13 +274,16 @@ export function useChatSession(opts?: {
 
   const selectConversation = (id: string): void => {
     if (id === activeIdRef.current) return
+    if (!conversationsRef.current.some(c => c.id === id)) return
     const prevId = activeIdRef.current
     if (prevId && !streams.isConversationStreaming(prevId)) streams.clearStream(prevId)
+    isLoadingRef.current = true
+    setIsLoadingConversation(true)
     setActiveId(id)
   }
 
-  const deleteConversation = async (id: string): Promise<void> => {
-    if (streams.isConversationStreaming(id) || actions.compactingId === id) return
+  const deleteConversation = async (id: string): Promise<boolean> => {
+    if (streams.isConversationStreaming(id) || actions.compactingId === id) return false
     try {
       await api.deleteConversation(id)
       streams.clearStream(id)
@@ -301,8 +296,10 @@ export function useChatSession(opts?: {
         }
         return next
       })
+      return true
     } catch (err) {
       setErrorBanner(`删除会话失败：${err instanceof Error ? err.message : String(err)}`)
+      return false
     }
   }
 
@@ -337,6 +334,7 @@ export function useChatSession(opts?: {
     streams.beginStream(targetId, ac)
 
     let accepted = false
+    let sawTurnError = false
     let keepPartialOutput = false
     try {
       await streamChatTurn(
@@ -385,8 +383,15 @@ export function useChatSession(opts?: {
                 }
               }
               break
+            case 'interaction_required':
+              notifier.onInteractionRequired(targetId, ev.interaction)
+              break
             case 'turn_error':
+              sawTurnError = true
               if (isVisible) setErrorBanner(ev.message)
+              break
+            case 'turn_end':
+              if (!ac.signal.aborted && !ev.aborted && !sawTurnError) notifier.onTurnCompleted(targetId, clientTurnId)
               break
             default:
               break
@@ -394,7 +399,7 @@ export function useChatSession(opts?: {
         },
         ac.signal,
       )
-      return true
+      return accepted
     } catch (err) {
       if (!ac.signal.aborted) {
         keepPartialOutput = true
@@ -411,18 +416,14 @@ export function useChatSession(opts?: {
   const advancePipeline = useCallback(async (pipelineId: string, input: AdvancePipelineInput): Promise<void> => {
     setErrorBanner('')
     const updated = await api.advancePipeline(pipelineId, input)
-    if (activeIdRef.current === updated.conversationId) {
-      setPipelines(prev => upsertPipeline(prev, updated))
-    }
+    if (activeIdRef.current === updated.conversationId) setPipelines(prev => upsertPipeline(prev, updated))
   }, [])
 
   const cancelPipeline = useCallback(async (pipelineId: string): Promise<void> => {
     setErrorBanner('')
     try {
       const updated = await api.cancelPipeline(pipelineId)
-      if (activeIdRef.current === updated.conversationId) {
-        setPipelines(prev => upsertPipeline(prev, updated))
-      }
+      if (activeIdRef.current === updated.conversationId) setPipelines(prev => upsertPipeline(prev, updated))
     } catch (err) {
       setErrorBanner(`取消流水线失败：${err instanceof Error ? err.message : String(err)}`)
       throw err
@@ -442,7 +443,7 @@ export function useChatSession(opts?: {
   }, [])
 
   const actions = useConversationActions({
-    activeIdRef, isLoadingRef, ownTurnIdsRef, onSkillsMutatedRef,
+    activeIdRef, isLoadingRef, ownTurnIdsRef, onSkillsMutatedRef, notifier: notifier as SessionNotifier,
     provider, model, thinkingLevel, streams,
     setMessages, setConversations, setActiveId, setRunsByPromptId,
     setPipelines, setMemoryProposals, setWorkflows, setWorkbench, setSettings, setErrorBanner,
@@ -467,14 +468,9 @@ export function useChatSession(opts?: {
     const activeConv = conversations.find(c => c.id === activeId) ?? null
     const compactSummary = activeConv?.compactSummary ?? null
     return {
-      latestPromptTokens,
-      latestMeasuredMessageId,
-      latestMeasuredAt,
-      totalTokens,
-      messageCount: messages.length,
-      compactedCount: compactSummary?.compactedMessageCount ?? 0,
-      canCompact: realUserTurns >= 2,
-      compactSummary,
+      latestPromptTokens, latestMeasuredMessageId, latestMeasuredAt, totalTokens,
+      messageCount: messages.length, compactedCount: compactSummary?.compactedMessageCount ?? 0,
+      canCompact: realUserTurns >= 2, compactSummary,
     }
   }, [messages, conversations, activeId])
 

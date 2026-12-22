@@ -28,6 +28,7 @@ import {
   upsertMemoryProposal,
   upsertPipeline,
 } from './session-helpers.js'
+import type { SessionNotifier } from './session-notify.js'
 import type { useConversationStreams } from './useConversationStreams.js'
 
 export interface ConversationActionsDeps {
@@ -35,6 +36,7 @@ export interface ConversationActionsDeps {
   isLoadingRef: MutableRefObject<boolean>
   ownTurnIdsRef: MutableRefObject<Set<string>>
   onSkillsMutatedRef: MutableRefObject<(() => void) | undefined>
+  notifier?: SessionNotifier
   provider: LlmProviderId
   model: string
   thinkingLevel: LlmThinkingLevel
@@ -150,9 +152,13 @@ export function useConversationActions(deps: ConversationActionsDeps) {
               const mp = extractMemoryProposalFromToolResult(ev.name, ev.result, targetId)
               if (mp) cur.setMemoryProposals(prev => upsertMemoryProposal(prev, mp))
             }
+          } else if (ev.type === 'interaction_required') {
+            cur.notifier?.onInteractionRequired(targetId, ev.interaction)
           } else if (ev.type === 'turn_error') {
             sawTurnError = true
             if (isVisible) cur.setErrorBanner(ev.message)
+          } else if (ev.type === 'turn_end') {
+            if (!ac.signal.aborted && !ev.aborted && !sawTurnError) cur.notifier?.onTurnCompleted(targetId, clientTurnId)
           }
         },
         ac.signal,

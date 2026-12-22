@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from 'react'
 import type { RefObject } from 'react'
-import { ArrowUp, Loader2, Minimize2, Paperclip, ShieldCheck, Square } from 'lucide-react'
+import { ArrowUp, CornerDownRight, Loader2, Minimize2, Paperclip, ShieldCheck, Square, Zap } from 'lucide-react'
 import type { ApprovalMode, ContextBreakdownDto, LlmProviderId, LlmThinkingLevel, ModelInfo } from '@atelier/shared'
 import { useClickOutsideOrEscape } from '../../components/index.js'
 import { ContextBreakdownPopover } from './ContextBreakdownPopover.js'
@@ -38,6 +38,8 @@ interface ComposerToolbarProps {
   onApprovalModeChange?: (mode: ApprovalMode) => void
   onCompactContext?: () => void
   onSubmit: () => void
+  onEnqueue?: () => void
+  onSteerNow?: () => void
   onStop: () => void
 }
 
@@ -61,6 +63,8 @@ export function ComposerToolbar({
   onApprovalModeChange,
   onCompactContext,
   onSubmit,
+  onEnqueue,
+  onSteerNow,
   onStop,
 }: ComposerToolbarProps) {
   const showModelSelector = Boolean(model && onModelSelect)
@@ -231,14 +235,38 @@ export function ComposerToolbar({
       </div>
 
       {isStreaming ? (
-        <button
-          type="button"
-          onClick={onStop}
-          className="inline-flex items-center gap-1 rounded-lg bg-rose-500/15 px-3 py-1.5 text-xs font-medium text-rose-600 ring-1 ring-rose-500/35 transition hover:bg-rose-500/25 dark:text-rose-200"
-        >
-          <Square className="h-3 w-3 fill-current" />
-          停止
-        </button>
+        <div className="flex items-center gap-1.5">
+          {hasAnyContent && onEnqueue && (
+            <button
+              type="button"
+              onClick={onEnqueue}
+              title="加入待发送队列，当前回合结束后自动发送 (Enter)"
+              className="inline-flex items-center gap-1 rounded-lg border border-[var(--at-accent-border)] bg-[var(--at-accent-soft)] px-2.5 py-1.5 text-xs font-medium text-[var(--at-accent)] transition hover:opacity-90"
+            >
+              <CornerDownRight className="h-3.5 w-3.5" />
+              排队发送
+            </button>
+          )}
+          {hasAnyContent && onSteerNow && (
+            <button
+              type="button"
+              onClick={onSteerNow}
+              title="立即中止当前回合，并发送这条插话指令"
+              className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1.5 text-xs font-medium text-amber-700 transition hover:bg-amber-500/25 dark:text-amber-200"
+            >
+              <Zap className="h-3.5 w-3.5" />
+              中断并插话
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onStop}
+            className="inline-flex items-center gap-1 rounded-lg bg-rose-500/15 px-3 py-1.5 text-xs font-medium text-rose-600 ring-1 ring-rose-500/35 transition hover:bg-rose-500/25 dark:text-rose-200"
+          >
+            <Square className="h-3 w-3 fill-current" />
+            停止
+          </button>
+        </div>
       ) : (
         <button
           type="button"

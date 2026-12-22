@@ -24,6 +24,9 @@ export interface CommandPaletteBuilderProps {
   onOpenRightPanelTab: (tab: RightPanelTab) => void
   onOpenSettings: (tab: SettingsModalTab) => void
   onOpenUsageDashboard?: () => void
+  desktopNotifyEnabled?: boolean
+  desktopNotifySupported?: boolean
+  onToggleDesktopNotify?: () => void
   onCompactContext: () => void
   onChangeApprovalMode: (mode: ApprovalMode) => void
   onSelectMode: (modeId: string) => void
@@ -58,6 +61,9 @@ export function useCommandPaletteItems(props: CommandPaletteBuilderProps): Palet
     onOpenRightPanelTab,
     onOpenSettings,
     onOpenUsageDashboard,
+    desktopNotifyEnabled,
+    desktopNotifySupported = true,
+    onToggleDesktopNotify,
     onCompactContext,
     onChangeApprovalMode,
     onSelectMode,
@@ -104,6 +110,21 @@ export function useCommandPaletteItems(props: CommandPaletteBuilderProps): Palet
         description: '查看各模型 Token 消耗、Prompt Cache 命中率与估算费用',
         keywords: ['usage', 'cost', 'token', 'cache', 'analytics', '用量', '缓存', '费用', '成本'],
         onSelect: onOpenUsageDashboard,
+      })
+    }
+
+    if (onToggleDesktopNotify) {
+      items.push({
+        id: 'act:toggle-desktop-notify',
+        group: 'actions',
+        label: desktopNotifyEnabled ? '关闭后台桌面通知提醒' : '开启后台桌面通知提醒',
+        description: desktopNotifySupported
+          ? '标签页处于后台时，生图完成、待审批或回合结束自动弹出系统通知'
+          : '当前浏览器不支持 Web Notification API',
+        keywords: ['notification', 'notify', 'alert', 'bell', '通知', '提醒', '桌面'],
+        disabled: !desktopNotifySupported,
+        ...(desktopNotifyEnabled ? { badge: '已开启' } : !desktopNotifySupported ? { badge: '不支持' } : {}),
+        onSelect: onToggleDesktopNotify,
       })
     }
 
@@ -243,6 +264,9 @@ export function useCommandPaletteItems(props: CommandPaletteBuilderProps): Palet
     onOpenRightPanelTab,
     onOpenSettings,
     onOpenUsageDashboard,
+    desktopNotifyEnabled,
+    desktopNotifySupported,
+    onToggleDesktopNotify,
     onCompactContext,
     onChangeApprovalMode,
     onSelectMode,
