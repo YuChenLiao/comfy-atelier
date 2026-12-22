@@ -8,6 +8,7 @@ import {
   formatRegionEditPrompt,
   formatSkillInvokePrompt,
 } from './llm.types.js'
+import { buildDeepSeekThinkingFields, isThinkingUnsupportedError } from './llm-thinking.js'
 import type { LlmAdapter, LlmStreamChunk, LlmTurnInput } from './llm.types.js'
 
 export type OpenAiContentPart =
@@ -179,6 +180,8 @@ export class DeepSeekAdapter implements LlmAdapter {
   readonly id = 'deepseek' as const
   private readonly visionUnsupportedCache = new Set<string>()
   private readonly samplingUnsupportedCache = new Set<string>()
+  private readonly thinkingUnsupportedCache = new Set<string>()
+  private readonly maxDowngradeCache = new Set<string>()
 
   private markBoundedCache(cache: Set<string>, key: string): void {
     if (cache.size >= 100) {
@@ -255,11 +258,18 @@ export class DeepSeekAdapter implements LlmAdapter {
     const cacheKey = `${baseUrl}|${modelId}`
     const allowMultimodal = !this.visionUnsupportedCache.has(cacheKey)
     const allowSampling = Boolean(input.sampling) && !this.samplingUnsupportedCache.has(cacheKey)
+    const initialThinkingLevel = input.thinkingLevel === 'max' && this.maxDowngradeCache.has(cacheKey)
+      ? 'high'
+      : input.thinkingLevel
+    const initialTierKey = initialThinkingLevel ? `${cacheKey}|${initialThinkingLevel}` : ''
+    const allowThinking = Boolean(initialThinkingLevel && initialThinkingLevel !== 'auto')
+      && !this.thinkingUnsupportedCache.has(initialTierKey)
 
     const buildBody = (
       withImages: boolean,
       withSampling: boolean,
-    ): { body: Record<string, unknown>; hasImageParts: boolean; hasSampling: boolean } => {
+      thinkingLvl: LlmTurnInput['thinkingLevel'],
+    ): { body: Record<string, unknown>; hasImageParts: boolean; hasSampling: boolean; hasThinking: boolean } => {
       const msgs = withImages
         ? buildDeepSeekMessages(input.systemPrompt, input.history, {
             resolvedMaterialImages: input.resolvedMaterialImages,
@@ -274,15 +284,21 @@ export class DeepSeekAdapter implements LlmAdapter {
         if (input.sampling.topP !== undefined) samplingFields.top_p = input.sampling.topP
       }
       const hasSampling = Object.keys(samplingFields).length > 0
+      const thinkingFields = thinkingLvl && thinkingLvl !== 'auto'
+        ? buildDeepSeekThinkingFields(thinkingLvl)
+        : {}
+      const hasThinking = Object.keys(thinkingFields).length > 0
       return {
         hasImageParts,
         hasSampling,
+        hasThinking,
         body: {
           model: modelId,
           stream: true,
           stream_options: { include_usage: true },
           messages: msgs,
           ...samplingFields,
+          ...thinkingFields,
           ...(input.tools.length > 0
             ? {
                 tools: input.tools.map(t => ({
@@ -312,19 +328,37 @@ export class DeepSeekAdapter implements LlmAdapter {
 
     let useImages = allowMultimodal
     let useSampling = allowSampling
+    let activeThinkingLvl: LlmTurnInput['thinkingLevel'] = allowThinking ? initialThinkingLevel : undefined
     let droppedSampling = false
+    let downgradedMaxToHigh = false
+    const droppedThinkingTiers: string[] = []
     let droppedVision = false
-    let attempt = buildBody(useImages, useSampling)
+    let attempt = buildBody(useImages, useSampling, activeThinkingLvl)
     let res = await doFetch(attempt.body)
     let lastErrText = ''
 
-    for (let retry = 0; retry < 2 && !res.ok && (res.status === 400 || res.status === 422) && !input.signal.aborted; retry += 1) {
+    for (let retry = 0; retry < 4 && !res.ok && (res.status === 400 || res.status === 422) && !input.signal.aborted; retry += 1) {
       lastErrText = await res.text().catch(() => '')
       const isSamplingErr = attempt.hasSampling && /(temperature|top_p|top-p)/i.test(lastErrText)
       if (isSamplingErr) {
         useSampling = false
         droppedSampling = true
-        attempt = buildBody(useImages, false)
+        attempt = buildBody(useImages, false, activeThinkingLvl)
+        lastErrText = ''
+        res = await doFetch(attempt.body)
+        continue
+      }
+      const isThinkingErr = attempt.hasThinking && isThinkingUnsupportedError(lastErrText)
+      if (isThinkingErr) {
+        if (activeThinkingLvl === 'max' && !this.thinkingUnsupportedCache.has(`${cacheKey}|high`)) {
+          activeThinkingLvl = 'high'
+          downgradedMaxToHigh = true
+        } else {
+          if (activeThinkingLvl) droppedThinkingTiers.push(`${cacheKey}|${activeThinkingLvl}`)
+          if (downgradedMaxToHigh) droppedThinkingTiers.push(`${cacheKey}|max`)
+          activeThinkingLvl = undefined
+        }
+        attempt = buildBody(useImages, useSampling, activeThinkingLvl)
         lastErrText = ''
         res = await doFetch(attempt.body)
         continue
@@ -332,7 +366,7 @@ export class DeepSeekAdapter implements LlmAdapter {
       if (attempt.hasImageParts) {
         useImages = false
         droppedVision = true
-        attempt = buildBody(false, useSampling)
+        attempt = buildBody(false, useSampling, activeThinkingLvl)
         lastErrText = ''
         res = await doFetch(attempt.body)
         continue
@@ -342,6 +376,11 @@ export class DeepSeekAdapter implements LlmAdapter {
 
     if (res.ok) {
       if (droppedSampling) this.markSamplingUnsupported(cacheKey)
+      if (droppedThinkingTiers.length > 0) {
+        for (const tierKey of droppedThinkingTiers) this.markBoundedCache(this.thinkingUnsupportedCache, tierKey)
+      } else if (downgradedMaxToHigh) {
+        this.markBoundedCache(this.maxDowngradeCache, cacheKey)
+      }
       if (droppedVision) this.markVisionUnsupported(cacheKey)
     }
 

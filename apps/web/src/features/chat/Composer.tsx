@@ -1,6 +1,6 @@
 import { forwardRef, useImperativeHandle, useRef, useState } from 'react'
 import { ArrowUp, Paperclip, Square, Upload } from 'lucide-react'
-import type { AssetItemDto, LlmProviderId, ModelInfo, PromptSkillDto, RegionEditInput } from '@atelier/shared'
+import type { AssetItemDto, LlmProviderId, LlmThinkingLevel, ModelInfo, PromptSkillDto, RegionEditInput } from '@atelier/shared'
 import { api } from '../../api/client.js'
 import { materialRefKey } from '../materials/index.js'
 import type { MaterialRefSelection } from '../materials/index.js'
@@ -48,7 +48,10 @@ interface ComposerProps {
   onStop: () => void
   model?: string
   models?: ModelInfo[]
+  provider?: LlmProviderId
+  thinkingLevel?: LlmThinkingLevel
   onModelSelect?: (modelId: string, provider?: LlmProviderId) => void
+  onThinkingLevelChange?: (level: LlmThinkingLevel) => void
   slashSkills?: PromptSkillDto[]
 }
 
@@ -64,7 +67,19 @@ function isSupportedMediaFile(file: File): boolean {
 }
 
 export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(
-  { disabled, isStreaming, onSend, onStop, model, models = [], onModelSelect, slashSkills = [] },
+  {
+    disabled,
+    isStreaming,
+    onSend,
+    onStop,
+    model,
+    models = [],
+    provider,
+    thinkingLevel,
+    onModelSelect,
+    onThinkingLevelChange,
+    slashSkills = [],
+  },
   ref,
 ) {
   const [text, setText] = useState('')
@@ -275,6 +290,11 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   }
 
   const showModelSelector = Boolean(model && onModelSelect)
+  const showThinkingSelector = Boolean(thinkingLevel && onThinkingLevelChange)
+  const isGeminiProvider = provider === 'gemini'
+  const effectiveThinkingValue: LlmThinkingLevel = !isGeminiProvider && thinkingLevel === 'medium'
+    ? 'high'
+    : (thinkingLevel ?? 'auto')
 
   return (
     <div className="border-t border-[var(--at-border)] bg-[var(--at-canvas)]/95 px-4 py-3 backdrop-blur">
@@ -431,6 +451,24 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                     ))}
                   </>
                 )}
+              </select>
+            )}
+
+            {showThinkingSelector && (
+              <select
+                aria-label="思考等级"
+                value={effectiveThinkingValue}
+                disabled={disabled}
+                onChange={e => onThinkingLevelChange!(e.target.value as LlmThinkingLevel)}
+                title={isGeminiProvider ? 'Gemini 4 思考深度（thinkingLevel）' : 'DeepSeek 4 思考模式与深度（thinking / reasoning_effort）'}
+                className="rounded-lg border border-[var(--at-border)] bg-[var(--at-elevated)] px-2 py-1.5 text-xs text-[var(--at-ink)] outline-none focus:border-[var(--at-accent)] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <option value="auto">思考：默认</option>
+                <option value="off">思考：关闭</option>
+                <option value="low">思考：低</option>
+                {isGeminiProvider && <option value="medium">思考：中</option>}
+                <option value="high">思考：高</option>
+                <option value="max">思考：极高</option>
               </select>
             )}
           </div>

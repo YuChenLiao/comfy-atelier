@@ -1,6 +1,7 @@
 import { BadRequestException } from '@nestjs/common'
-import type { ChatRequestInput, LlmProviderId, NormalizedBBox, RegionEditInput, RegionEditMode } from '@atelier/shared'
+import type { ChatRequestInput, LlmProviderId, LlmThinkingLevel, NormalizedBBox, RegionEditInput, RegionEditMode } from '@atelier/shared'
 import { UUID_RE } from '../http-security.js'
+import { ALLOWED_THINKING_LEVELS } from '../llm/llm-thinking.js'
 
 const ALLOWED_PROVIDERS = new Set<LlmProviderId>(['deepseek', 'gemini'])
 const ALLOWED_REGION_MODES = new Set<RegionEditMode>(['inpaint', 'annotate', 'both'])
@@ -262,6 +263,14 @@ export function parseChatRequest(value: unknown): ChatRequestInput {
     if (trimmed !== '') model = trimmed
   }
 
+  let thinkingLevel: LlmThinkingLevel | undefined
+  if (raw.thinkingLevel !== undefined) {
+    if (typeof raw.thinkingLevel !== 'string' || !ALLOWED_THINKING_LEVELS.has(raw.thinkingLevel as LlmThinkingLevel)) {
+      throw new BadRequestException('字段 thinkingLevel 无效，仅支持 auto/off/low/medium/high/max')
+    }
+    thinkingLevel = raw.thinkingLevel as LlmThinkingLevel
+  }
+
   let clientTurnId: string | undefined
   if (raw.clientTurnId !== undefined) {
     if (typeof raw.clientTurnId !== 'string') {
@@ -282,6 +291,7 @@ export function parseChatRequest(value: unknown): ChatRequestInput {
     ...(regionEdits !== undefined && regionEdits.length > 0 ? { regionEdits } : {}),
     ...(provider !== undefined ? { provider } : {}),
     ...(model !== undefined ? { model } : {}),
+    ...(thinkingLevel !== undefined ? { thinkingLevel } : {}),
     ...(clientTurnId !== undefined ? { clientTurnId } : {}),
   }
 }

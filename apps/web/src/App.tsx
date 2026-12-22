@@ -280,11 +280,24 @@ export function App() {
           isStreaming={session.streams.isStreaming}
           model={session.model}
           models={session.models}
+          provider={session.provider}
+          thinkingLevel={session.thinkingLevel}
           slashSkills={prompts.enabledGeneralSkills}
           onModelSelect={(nextModel, nextProvider) => {
             if (session.isBusy) return
             session.setModel(nextModel)
-            if (nextProvider) session.setProvider(nextProvider)
+            if (nextProvider) {
+              session.setProvider(nextProvider)
+              if (nextProvider !== 'gemini' && session.thinkingLevel === 'medium') {
+                if (session.activeId) void session.updateConversationThinkingLevel(session.activeId, 'high')
+                else session.setThinkingLevel('high')
+              }
+            }
+          }}
+          onThinkingLevelChange={nextLevel => {
+            if (session.isBusy) return
+            if (session.activeId) void session.updateConversationThinkingLevel(session.activeId, nextLevel)
+            else session.setThinkingLevel(nextLevel)
           }}
           onSend={(text, attachments, assetIds, materialRefs, regionEdits) => {
             const staged = session.activeId ? null : prompts.pendingModeId
@@ -376,9 +389,18 @@ export function App() {
           initialTab={settingsTab}
           onClose={() => setSettingsOpen(false)}
           onSaved={next => {
+            const prevDefaultThinking = session.settings?.defaultThinkingLevel ?? 'auto'
+            const nextDefaultThinking = next.defaultThinkingLevel ?? 'auto'
             session.setSettings(next)
             session.setProvider(next.defaultProvider)
             session.setModel(next.defaultModel)
+            if ((!session.activeId || session.messages.length === 0) && nextDefaultThinking !== prevDefaultThinking) {
+              if (session.activeId) void session.updateConversationThinkingLevel(session.activeId, nextDefaultThinking)
+              else session.setThinkingLevel(nextDefaultThinking)
+            } else if (next.defaultProvider !== 'gemini' && session.thinkingLevel === 'medium') {
+              if (session.activeId) void session.updateConversationThinkingLevel(session.activeId, 'high')
+              else session.setThinkingLevel('high')
+            }
             setRagRefreshVersion(v => v + 1)
             setComputeRefreshVersion(v => v + 1)
             void session.refreshModels()

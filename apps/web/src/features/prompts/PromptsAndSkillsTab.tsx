@@ -36,6 +36,7 @@ export function PromptsAndSkillsTab({ onMutated }: PromptsAndSkillsTabProps) {
   const [showL0, setShowL0] = useState(false)
   const [loading, setLoading] = useState(true)
   const [savingL1, setSavingL1] = useState(false)
+  const [savingThinkingLang, setSavingThinkingLang] = useState(false)
   const [busySkillId, setBusySkillId] = useState('')
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
@@ -86,6 +87,22 @@ export function PromptsAndSkillsTab({ onMutated }: PromptsAndSkillsTabProps) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {
       setSavingL1(false)
+    }
+  }
+
+  const toggleChineseThinking = async (next: boolean): Promise<void> => {
+    setSavingThinkingLang(true)
+    setError('')
+    setNotice('')
+    try {
+      const updated = await api.updatePromptConfig({ enforceChineseThinking: next })
+      setConfig(updated)
+      setNotice(next ? '已开启思考链简体中文约束，下一回合即生效' : '已关闭思考链简体中文约束，下一回合即生效')
+      onMutated?.()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setSavingThinkingLang(false)
     }
   }
 
@@ -195,7 +212,7 @@ export function PromptsAndSkillsTab({ onMutated }: PromptsAndSkillsTabProps) {
           </span>
           <button
             type="button"
-            disabled={savingL1 || !l1Dirty}
+            disabled={savingL1 || savingThinkingLang || !l1Dirty}
             onClick={() => void saveL1()}
             className="inline-flex items-center gap-1 rounded-lg bg-[var(--at-accent)] px-3 py-1 text-[11px] font-medium text-[var(--at-accent-fg)] hover:bg-[var(--at-accent-hover)] disabled:opacity-45"
           >
@@ -203,6 +220,27 @@ export function PromptsAndSkillsTab({ onMutated }: PromptsAndSkillsTabProps) {
             {savingL1 ? '保存中…' : '保存系统提示词'}
           </button>
         </div>
+
+        <label
+          className={`mt-2 flex items-start gap-2 rounded-lg border border-[var(--at-border)] bg-[var(--at-elevated)] px-2.5 py-2 ${
+            savingThinkingLang || savingL1 || !config ? 'cursor-not-allowed opacity-55' : 'cursor-pointer'
+          }`}
+        >
+          <input
+            type="checkbox"
+            aria-label="强制思考链使用简体中文"
+            checked={config?.enforceChineseThinking ?? true}
+            disabled={savingThinkingLang || savingL1 || !config}
+            onChange={e => void toggleChineseThinking(e.target.checked)}
+            className="mt-0.5 h-3.5 w-3.5 rounded accent-[var(--at-accent)]"
+          />
+          <span className="space-y-0.5">
+            <span className="block font-medium text-[var(--at-ink)]">强制思考链使用简体中文</span>
+            <span className="block text-[10px] text-[var(--at-ink-muted)]">
+              在四层系统提示词末尾追加静态中文思考锚点（不破坏 KV Cache），约束 Gemini 4 / DeepSeek 4 的内部推理过程与最终回复一致使用中文（保留工具名与英文生图词）
+            </span>
+          </span>
+        </label>
       </section>
 
       {/* L2 General Skills */}

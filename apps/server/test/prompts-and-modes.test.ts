@@ -21,6 +21,7 @@ CREATE TABLE conversations (
   title text NOT NULL DEFAULT '新画室对话',
   provider text NOT NULL DEFAULT 'deepseek',
   model text NOT NULL DEFAULT 'deepseek-chat',
+  thinking_level text NOT NULL DEFAULT 'auto',
   mode_id text NOT NULL DEFAULT 'free',
   mode_snapshot jsonb,
   enabled_tool_groups jsonb NOT NULL DEFAULT '[]'::jsonb,
@@ -433,6 +434,59 @@ test('ZIP and Markdown export/import round-trip with conflict modes (fail, renam
         { defaultKind: 'mode', conflict: 'overwrite' },
       ),
       ForbiddenException,
+    )
+  } finally {
+    await close()
+  }
+})
+
+test('enforceChineseThinking appends static tail anchor after L3 by default and can be toggled off', async () => {
+  const { db, close } = await createDb()
+  try {
+    const prompts = new PromptsService(db)
+    const cfg0 = await prompts.getConfig()
+    assert.equal(cfg0.enforceChineseThinking, true)
+
+    const withAnchor = await prompts.assembleSystemPrompt({ modeId: 'anime-illustration' })
+    const idxL3 = withAnchor.indexOf('## 当前创作模式：动漫插画')
+    const idxAnchor = withAnchor.indexOf('## 语言与思考链约束（强制）')
+    assert.ok(idxL3 >= 0 && idxAnchor > idxL3)
+
+    const cfg1 = await prompts.updateConfig({ enforceChineseThinking: false })
+    assert.equal(cfg1.enforceChineseThinking, false)
+    const withoutAnchor = await prompts.assembleSystemPrompt({ modeId: 'anime-illustration' })
+    assert.equal(withoutAnchor.includes('## 语言与思考链约束（强制）'), false)
+  } finally {
+    await close()
+  }
+})
+
+test('ConversationsController persists and validates thinkingLevel on create and update', async () => {
+  const { db, close } = await createDb()
+  try {
+    const fakeSettings = {
+      resolve: async () => ({
+        defaultProvider: 'gemini' as const,
+        defaultModel: 'gemini-carbon',
+        defaultThinkingLevel: 'high' as const,
+      }),
+    }
+    const ctrl = new ConversationsController(
+      db,
+      fakeSettings as never,
+      new ConversationTurnLock(),
+      { runtime: null } as never,
+      { discard: () => {} } as never,
+    )
+    const created = await ctrl.create({})
+    assert.equal(created.thinkingLevel, 'high')
+
+    const updated = await ctrl.update(created.id, { thinkingLevel: 'max' })
+    assert.equal(updated.thinkingLevel, 'max')
+
+    await assert.rejects(
+      () => ctrl.update(created.id, { thinkingLevel: 'invalid' as never }),
+      BadRequestException,
     )
   } finally {
     await close()

@@ -18,6 +18,7 @@ import type {
   ConversationDto,
   CreateConversationInput,
   GenerationRunDto,
+  LlmThinkingLevel,
   MemoryProposalDto,
   MessageDto,
   PipelineRunDto,
@@ -32,6 +33,7 @@ import { ConversationTurnLock } from '../agent/conversation-turn-lock.service.js
 import { FollowupQueueService } from '../agent/followup-queue.service.js'
 import { AssetsService } from '../assets/assets.service.js'
 import { assertUuid } from '../http-security.js'
+import { ALLOWED_THINKING_LEVELS, parseThinkingLevel } from '../llm/llm-thinking.js'
 import { DEFAULT_MODE_ID } from '../prompts/builtin-catalog.js'
 import { MemoryService } from '../memory/memory.service.js'
 import { PipelinesService } from '../pipelines/pipelines.service.js'
@@ -50,6 +52,7 @@ function toConversationDto(
     title: row.title,
     provider: row.provider,
     model: row.model,
+    thinkingLevel: parseThinkingLevel(row.thinkingLevel),
     modeId,
     modeName,
     contextEpoch: row.contextEpoch,
@@ -100,12 +103,20 @@ export class ConversationsController {
     } else if (this.prompts) {
       modeId = await this.prompts.getEffectiveDefaultModeId()
     }
+    let thinkingLevel: LlmThinkingLevel = cfg.defaultThinkingLevel
+    if (body?.thinkingLevel !== undefined) {
+      if (typeof body.thinkingLevel !== 'string' || !ALLOWED_THINKING_LEVELS.has(body.thinkingLevel)) {
+        throw new BadRequestException(`无效的思考等级：${String(body.thinkingLevel)}`)
+      }
+      thinkingLevel = body.thinkingLevel
+    }
     const [row] = await this.db
       .insert(conversations)
       .values({
         title: body?.title?.trim() || '新画室对话',
         provider: body?.provider ?? cfg.defaultProvider,
         model: body?.model?.trim() || cfg.defaultModel,
+        thinkingLevel,
         modeId,
       })
       .returning()
@@ -204,12 +215,19 @@ export class ConversationsController {
         }
       }
 
+      if (body.thinkingLevel !== undefined) {
+        if (typeof body.thinkingLevel !== 'string' || !ALLOWED_THINKING_LEVELS.has(body.thinkingLevel)) {
+          throw new BadRequestException(`无效的思考等级：${String(body.thinkingLevel)}`)
+        }
+      }
+
       const [row] = await this.db
         .update(conversations)
         .set({
           ...(body.title !== undefined ? { title: body.title.trim() || existing.title } : {}),
           ...(body.provider !== undefined ? { provider: body.provider } : {}),
           ...(body.model !== undefined ? { model: body.model } : {}),
+          ...(body.thinkingLevel !== undefined ? { thinkingLevel: body.thinkingLevel } : {}),
           ...(nextModeId !== undefined ? { modeId: nextModeId } : {}),
           updatedAt: new Date(),
         })

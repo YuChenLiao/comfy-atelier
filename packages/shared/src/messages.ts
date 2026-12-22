@@ -1,4 +1,4 @@
-import type { AssetKind, LlmProviderId, MaterialCropDto, MaterialRole } from './models.js'
+import type { AssetKind, LlmProviderId, LlmThinkingLevel, MaterialCropDto, MaterialRole } from './models.js'
 
 export type MessageRole = 'system' | 'user' | 'assistant' | 'tool'
 
@@ -123,6 +123,7 @@ export interface ConversationDto {
   title: string
   provider: LlmProviderId
   model: string
+  thinkingLevel?: LlmThinkingLevel
   modeId: string
   modeName?: string
   contextEpoch: number
@@ -147,6 +148,7 @@ export interface CreateConversationInput {
   title?: string
   provider?: LlmProviderId
   model?: string
+  thinkingLevel?: LlmThinkingLevel
   modeId?: string
 }
 
@@ -154,6 +156,7 @@ export interface UpdateConversationInput {
   title?: string
   provider?: LlmProviderId
   model?: string
+  thinkingLevel?: LlmThinkingLevel
   modeId?: string
 }
 
@@ -181,6 +184,7 @@ export interface ChatRequestInput {
   regionEdits?: RegionEditInput[]
   provider?: LlmProviderId
   model?: string
+  thinkingLevel?: LlmThinkingLevel
   /** Client-generated turn UUID used to deduplicate POST /chat against GET /events. */
   clientTurnId?: string
 }

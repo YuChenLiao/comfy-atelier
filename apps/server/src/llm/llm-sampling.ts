@@ -3,8 +3,10 @@ import type {
   LlmSamplingParams,
   LlmSamplingPreset,
   LlmSamplingStage,
+  LlmThinkingLevel,
   MessageDto,
 } from '@atelier/shared'
+import { isDeepSeekExplicitThinkingEnabled } from './llm-thinking.js'
 
 export type SamplingTurnKind = 'user' | 'reactive' | 'refine'
 
@@ -92,6 +94,7 @@ export function resolveSamplingForStep(opts: {
   turnKind: SamplingTurnKind
   step: number
   history: readonly MessageDto[]
+  thinkingLevel?: LlmThinkingLevel
 }): { stage: LlmSamplingStage; params?: LlmSamplingParams } {
   const stage = classifySamplingStage({
     turnKind: opts.turnKind,
@@ -99,7 +102,11 @@ export function resolveSamplingForStep(opts: {
     history: opts.history,
   })
 
-  if (opts.preset === 'provider_default' || isReasoningOnlySamplingModel(opts.provider, opts.model)) {
+  if (
+    opts.preset === 'provider_default'
+    || isReasoningOnlySamplingModel(opts.provider, opts.model)
+    || (opts.provider === 'deepseek' && isDeepSeekExplicitThinkingEnabled(opts.thinkingLevel))
+  ) {
     return { stage }
   }
   if (opts.preset === 'precise') {

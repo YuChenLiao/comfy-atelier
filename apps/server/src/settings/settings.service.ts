@@ -6,6 +6,7 @@ import type {
   EmbeddingPublicSettings,
   LlmProviderId,
   LlmSamplingPreset,
+  LlmThinkingLevel,
   ProviderStatus,
   PublicSettings,
   ReactiveFollowupMode,
@@ -34,30 +35,22 @@ export interface ResolvedRuntimeSettings {
   reactiveFollowup: ReactiveFollowupMode
   autoCritiqueRetry: boolean
   samplingPreset: LlmSamplingPreset
+  defaultThinkingLevel: LlmThinkingLevel
   deepseekApiKey: string
   deepseekBaseUrl: string
   geminiApiKey: string
   geminiBaseUrl: string
 }
 
-const EMBEDDING_PROVIDERS = new Set<EmbeddingProviderKind>([
-  'local-onnx',
-  'gemini',
-  'openai-compat',
-  'lexical-only',
-])
+const EMBEDDING_PROVIDERS = new Set<EmbeddingProviderKind>(['local-onnx', 'gemini', 'openai-compat', 'lexical-only'])
 const EMBEDDING_DTYPES = new Set<EmbeddingOnnxDtype>(['q8', 'fp16', 'fp32', 'q4'])
 
 function parseEmbeddingProvider(raw: string): EmbeddingProviderKind {
-  return EMBEDDING_PROVIDERS.has(raw as EmbeddingProviderKind)
-    ? (raw as EmbeddingProviderKind)
-    : 'local-onnx'
+  return EMBEDDING_PROVIDERS.has(raw as EmbeddingProviderKind) ? (raw as EmbeddingProviderKind) : 'local-onnx'
 }
 
 function parseEmbeddingDtype(raw: string): EmbeddingOnnxDtype {
-  return EMBEDDING_DTYPES.has(raw as EmbeddingOnnxDtype)
-    ? (raw as EmbeddingOnnxDtype)
-    : 'q8'
+  return EMBEDDING_DTYPES.has(raw as EmbeddingOnnxDtype) ? (raw as EmbeddingOnnxDtype) : 'q8'
 }
 
 function defaultEmbeddingModel(provider: EmbeddingProviderKind): string {
@@ -73,9 +66,14 @@ function parseReactiveFollowup(raw: unknown): ReactiveFollowupMode {
 }
 
 const SAMPLING_PRESETS = new Set<LlmSamplingPreset>(['auto', 'precise', 'balanced', 'creative', 'provider_default'])
+const THINKING_LEVELS = new Set<LlmThinkingLevel>(['auto', 'off', 'low', 'medium', 'high', 'max'])
 
 function parseSamplingPreset(raw: unknown): LlmSamplingPreset {
   return SAMPLING_PRESETS.has(raw as LlmSamplingPreset) ? (raw as LlmSamplingPreset) : 'auto'
+}
+
+function parseThinkingLevel(raw: unknown): LlmThinkingLevel {
+  return THINKING_LEVELS.has(raw as LlmThinkingLevel) ? (raw as LlmThinkingLevel) : 'auto'
 }
 
 function maskKey(key: string): string {
@@ -93,6 +91,9 @@ export class SettingsService implements OnModuleInit {
   private cachedSamplingPreset: LlmSamplingPreset = parseSamplingPreset(
     process.env.ATELIER_SAMPLING_PRESET?.trim(),
   )
+  private cachedThinkingLevel: LlmThinkingLevel = parseThinkingLevel(
+    process.env.ATELIER_THINKING_LEVEL?.trim(),
+  )
 
   constructor(
     @Inject(DRIZZLE) private readonly db: AtelierDb,
@@ -109,6 +110,10 @@ export class SettingsService implements OnModuleInit {
 
   getSamplingPresetSync(): LlmSamplingPreset {
     return this.cachedSamplingPreset
+  }
+
+  getDefaultThinkingLevelSync(): LlmThinkingLevel {
+    return this.cachedThinkingLevel
   }
 
   private async readDbMap(): Promise<Map<string, unknown>> {
@@ -172,9 +177,14 @@ export class SettingsService implements OnModuleInit {
     )
     this.cachedSamplingPreset = samplingPreset
 
+    const defaultThinkingLevel = parseThinkingLevel(
+      str('defaultThinkingLevel') || process.env.ATELIER_THINKING_LEVEL?.trim() || 'auto',
+    )
+    this.cachedThinkingLevel = defaultThinkingLevel
+
     const defaultModel = str('defaultModel')
       || process.env.DEFAULT_MODEL?.trim()
-      || (defaultProvider === 'gemini' ? 'gemini-2.5-flash' : 'deepseek-chat')
+      || (defaultProvider === 'gemini' ? 'gemini-carbon' : 'deepseek-chat')
 
     return {
       defaultProvider,
@@ -182,6 +192,7 @@ export class SettingsService implements OnModuleInit {
       reactiveFollowup,
       autoCritiqueRetry,
       samplingPreset,
+      defaultThinkingLevel,
       deepseekApiKey,
       deepseekBaseUrl,
       geminiApiKey,
@@ -273,6 +284,7 @@ export class SettingsService implements OnModuleInit {
       reactiveFollowup: resolved.reactiveFollowup,
       autoCritiqueRetry: resolved.autoCritiqueRetry,
       samplingPreset: resolved.samplingPreset,
+      defaultThinkingLevel: resolved.defaultThinkingLevel,
       providers: {
         deepseek: dsStatus,
         gemini: gmStatus,
@@ -359,6 +371,13 @@ export class SettingsService implements OnModuleInit {
     if (input.samplingPreset && SAMPLING_PRESETS.has(input.samplingPreset)) {
       await this.upsert('samplingPreset', input.samplingPreset)
       this.cachedSamplingPreset = input.samplingPreset
+    }
+    if (input.defaultThinkingLevel !== undefined) {
+      if (!THINKING_LEVELS.has(input.defaultThinkingLevel)) {
+        throw new BadRequestException(`无效的默认思考等级：${String(input.defaultThinkingLevel)}`)
+      }
+      await this.upsert('defaultThinkingLevel', input.defaultThinkingLevel)
+      this.cachedThinkingLevel = input.defaultThinkingLevel
     }
     // 空字符串表示保留旧值，只有显式传入非空字符串才更新密钥
     if (typeof input.deepseekApiKey === 'string' && input.deepseekApiKey.trim() !== '') {

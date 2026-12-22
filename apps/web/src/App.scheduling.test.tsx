@@ -56,6 +56,7 @@ beforeEach(() => {
     systemPrompt: '',
     defaultModeId: 'free',
     showModePicker: true,
+    enforceChineseThinking: true,
     effectiveDefaultModeId: 'free',
     corePrinciplesPreview: '',
     builtinSkillActivations: {},

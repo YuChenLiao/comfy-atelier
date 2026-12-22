@@ -3,6 +3,7 @@ import type {
   ImageRefPart,
   LlmProviderId,
   LlmSamplingParams,
+  LlmThinkingLevel,
   MaterialRefPart,
   MessageDto,
   ModelInfo,
@@ -56,6 +57,8 @@ export interface LlmTurnInput {
   compactedMessageIds?: ReadonlySet<string>
   /** Optional per-step sampling overrides (omitted for reasoning-only models or provider_default). */
   sampling?: LlmSamplingParams
+  /** Optional model thinking effort override ('auto' omits override). */
+  thinkingLevel?: LlmThinkingLevel
 }
 
 export function formatNoticeText(text: string, opts?: { remainingRetries?: number }): string {

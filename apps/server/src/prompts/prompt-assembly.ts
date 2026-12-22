@@ -7,10 +7,18 @@ import { formatReferencesIndex } from './skill-bundle.js'
 const FENCED_CODE_RE = /```[\s\S]*?```/g
 const SLASH_SKILL_RE = /(?:^|[\s(（[【,，;；:：、])\/([a-z0-9][a-z0-9-]{0,47})(?=$|[\s,，.。;；:：!！?？、)）\]】]|[\u4e00-\u9fff])/g
 
+export const CHINESE_THINKING_ANCHOR = [
+  '## 语言与思考链约束（强制）',
+  '- **内部思考与推理过程（thinking / reasoning / thought summaries）和最终回复，全程必须使用简体中文表达**，严禁在思考链中使用英文段落或中英混杂的英文思考句式。',
+  '- 仅工具名称（如 `comfyui_run`）、JSON 参数键名、文件路径、以及写入生图提示词槽位的 Danbooru 标签或英文画面提示词保留英文；对这些内容的分析、取舍、排错与规划必须用简体中文书写。',
+  '- Always conduct and write your internal reasoning, thoughts, and thought summaries strictly in Simplified Chinese (简体中文).',
+].join('\n')
+
 export function assembleFourLayerSystemPrompt(opts: {
   systemPromptL1: string
   generalSkills: readonly PromptSkillDto[]
   mode: ConversationModeSnapshot
+  enforceChineseThinking?: boolean
 }): string {
   const sections: string[] = [buildSystemPrompt()]
 
@@ -18,7 +26,7 @@ export function assembleFourLayerSystemPrompt(opts: {
   if (l1 !== '') {
     sections.push([
       '## 用户自定义画室系统提示词（L1）',
-      '（以下偏好可覆写上文沟通风格与创作倾向，但严禁违背 L0 中的异步提交、安全路径与后台简评护栏）',
+      '（以下偏好适用于最终回复与内部思考规划，可覆写上文沟通风格与创作倾向，但严禁违背 L0 中的异步提交、安全路径与后台简评护栏）',
       l1,
     ].join('\n'))
   }
@@ -54,6 +62,10 @@ export function assembleFourLayerSystemPrompt(opts: {
       opts.mode.body.trim(),
       ...(modeRefIdx ? ['', modeRefIdx] : []),
     ].join('\n'))
+  }
+
+  if (opts.enforceChineseThinking !== false) {
+    sections.push(CHINESE_THINKING_ANCHOR)
   }
 
   return sections.join('\n\n')

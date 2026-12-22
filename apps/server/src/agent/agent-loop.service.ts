@@ -15,8 +15,8 @@ import { conversations, messages } from '../database/schema.js'
 import type { ConversationModeSnapshot } from '../database/schema.js'
 import { ConversationEventBus } from '../events/conversation-event-bus.service.js'
 import { resolveSamplingForStep } from '../llm/llm-sampling.js'
+import { parseThinkingLevel } from '../llm/llm-thinking.js'
 import { LlmRouterService } from '../llm/llm-router.service.js'
-import type { LlmToolDef } from '../llm/llm.types.js'
 import { MaterialsService } from '../materials/materials.service.js'
 import { MemoryService } from '../memory/memory.service.js'
 import { PipelinesService } from '../pipelines/pipelines.service.js'
@@ -45,14 +45,6 @@ import { prepareHistoryInlineImages } from './turn-media-prep.js'
 
 const MAX_TOOL_STEPS = 10
 const REACTIVE_MAX_TOOL_STEPS = 2
-
-interface StepToolResolver {
-  getActiveToolDefs: () => LlmToolDef[]
-  resolveTool: (name: string) => ToolSpec | undefined
-  allowDeliverNotice: boolean
-  onStepComplete?: () => Promise<void>
-  onRunRegistered?: (promptId: string) => void
-}
 
 @Injectable()
 export class AgentLoopService implements OnModuleInit {
@@ -173,6 +165,7 @@ export class AgentLoopService implements OnModuleInit {
       const cfg = await this.settings.resolve()
       const provider: LlmProviderId = input.provider ?? conv.provider ?? cfg.defaultProvider
       const model: string = input.model?.trim() || conv.model || cfg.defaultModel
+      const thinkingLevel = input.thinkingLevel ?? parseThinkingLevel(conv.thinkingLevel ?? cfg.defaultThinkingLevel)
       const resolvedInput = await resolveTurnInputParts(input, {
         workbench: this.workbench,
         ...(this.assets ? { assets: this.assets } : {}),
@@ -199,6 +192,7 @@ export class AgentLoopService implements OnModuleInit {
       await this.db.update(conversations).set({
         provider,
         model,
+        thinkingLevel,
         title: nextTitle,
         ...(conv.modeSnapshot === null && promptCtx.frozenModeSnapshot ? { modeSnapshot: promptCtx.frozenModeSnapshot } : {}),
         updatedAt: new Date(),
@@ -232,6 +226,7 @@ export class AgentLoopService implements OnModuleInit {
         turnKind: 'user',
         provider,
         model,
+        thinkingLevel,
         systemPrompt: promptCtx.systemPrompt,
         rawHistory,
         compactBeforeSeq: nextCompactSeq,
@@ -300,6 +295,7 @@ export class AgentLoopService implements OnModuleInit {
       const cfg = await this.settings.resolve()
       const provider: LlmProviderId = conv.provider ?? cfg.defaultProvider
       const model: string = conv.model || cfg.defaultModel
+      const thinkingLevel = parseThinkingLevel(conv.thinkingLevel ?? cfg.defaultThinkingLevel)
       const remainingRetries = cfg.reactiveFollowup !== 'off' && cfg.autoCritiqueRetry
         ? this.retryTracker.remaining(conversationId)
         : 0
@@ -342,6 +338,7 @@ export class AgentLoopService implements OnModuleInit {
         turnKind: 'reactive',
         provider,
         model,
+        thinkingLevel,
         systemPrompt: reactivePromptCtx.systemPrompt,
         rawHistory,
         compactBeforeSeq: Number(conv.compactBeforeSeq ?? 0),
@@ -399,6 +396,7 @@ export class AgentLoopService implements OnModuleInit {
         turnKind: opts.turnKind,
         step,
         history,
+        thinkingLevel: opts.thinkingLevel,
       })
 
       for await (const chunk of this.llm.streamTurn(provider, {
@@ -408,6 +406,7 @@ export class AgentLoopService implements OnModuleInit {
         tools: toolResolver.getActiveToolDefs(),
         signal,
         ...(sampling ? { sampling } : {}),
+        ...(opts.thinkingLevel ? { thinkingLevel: opts.thinkingLevel } : {}),
         ...(resolvedMaterialImages.size > 0 ? { resolvedMaterialImages } : {}),
         inlineImageMap,
         ...(compactedMessageIds.size > 0 ? { compactedMessageIds } : {}),

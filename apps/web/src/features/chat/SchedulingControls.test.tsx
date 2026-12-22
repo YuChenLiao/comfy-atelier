@@ -52,6 +52,52 @@ describe('Scheduling control disabled states', () => {
     expect(onSend).not.toHaveBeenCalled()
   })
 
+  it('renders provider-aware thinking level selector in Composer and emits changes', () => {
+    const onThinkingLevelChange = vi.fn()
+    const { rerender } = render(
+      <Composer
+        isStreaming={false}
+        onSend={vi.fn()}
+        onStop={vi.fn()}
+        provider="deepseek"
+        thinkingLevel="auto"
+        onThinkingLevelChange={onThinkingLevelChange}
+      />,
+    )
+    const select = screen.getByLabelText('思考等级') as HTMLSelectElement
+    expect([...select.options].map(o => o.value)).toEqual(['auto', 'off', 'low', 'high', 'max'])
+    fireEvent.change(select, { target: { value: 'max' } })
+    expect(onThinkingLevelChange).toHaveBeenCalledWith('max')
+
+    rerender(
+      <Composer
+        isStreaming={false}
+        onSend={vi.fn()}
+        onStop={vi.fn()}
+        provider="gemini"
+        thinkingLevel="medium"
+        onThinkingLevelChange={onThinkingLevelChange}
+      />,
+    )
+    expect([...select.options].map(o => o.value)).toEqual(['auto', 'off', 'low', 'medium', 'high', 'max'])
+    expect(select.value).toBe('medium')
+
+    // DeepSeek normalizes 'medium' display to 'high' and respects disabled
+    rerender(
+      <Composer
+        disabled
+        isStreaming={false}
+        onSend={vi.fn()}
+        onStop={vi.fn()}
+        provider="deepseek"
+        thinkingLevel="medium"
+        onThinkingLevelChange={onThinkingLevelChange}
+      />,
+    )
+    expect(select.value).toBe('high')
+    expect(select).toBeDisabled()
+  })
+
   it('disables GenerationRunCard rerun button when disabled (e.g. streaming)', () => {
     const onRerun = vi.fn()
     render(

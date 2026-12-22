@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Check } from 'lucide-react'
-import type { LlmProviderId, LlmSamplingPreset, ModelInfo, PublicSettings, ReactiveFollowupMode } from '@atelier/shared'
+import type { LlmProviderId, LlmSamplingPreset, LlmThinkingLevel, ModelInfo, PublicSettings, ReactiveFollowupMode } from '@atelier/shared'
 import { api } from '../../api/client.js'
 import { Banner, Modal, ModalHeader } from '../../components/index.js'
 import { CreativeModesTab, PromptsAndSkillsTab } from '../prompts/index.js'
@@ -52,6 +52,8 @@ export function SettingsModal({
   const [autoCritiqueRetry, setAutoCritiqueRetry] = useState<boolean>(Boolean(settings.autoCritiqueRetry))
   const [samplingPreset, setSamplingPreset] = useState<LlmSamplingPreset>(settings.samplingPreset ?? 'auto')
   const [samplingDirty, setSamplingDirty] = useState(false)
+  const [defaultThinkingLevel, setDefaultThinkingLevel] = useState<LlmThinkingLevel>(settings.defaultThinkingLevel ?? 'auto')
+  const [thinkingDirty, setThinkingDirty] = useState(false)
   const [embeddingDraft, setEmbeddingDraft] = useState<EmbeddingDraft>(() => createEmbeddingDraft(settings.embedding))
   const [embeddingDirty, setEmbeddingDirty] = useState(false)
 
@@ -78,6 +80,12 @@ export function SettingsModal({
       setSamplingPreset(settings.samplingPreset ?? 'auto')
     }
   }, [settings.samplingPreset, samplingDirty])
+
+  useEffect(() => {
+    if (!thinkingDirty) {
+      setDefaultThinkingLevel(settings.defaultThinkingLevel ?? 'auto')
+    }
+  }, [settings.defaultThinkingLevel, thinkingDirty])
 
   useEffect(() => {
     mountedRef.current = true
@@ -172,6 +180,7 @@ export function SettingsModal({
         reactiveFollowup,
         autoCritiqueRetry: reactiveFollowup === 'off' ? false : autoCritiqueRetry,
         samplingPreset,
+        defaultThinkingLevel: provider !== 'gemini' && defaultThinkingLevel === 'medium' ? 'high' : defaultThinkingLevel,
         ...(urls.deepseek.trim() ? { deepseekBaseUrl: urls.deepseek.trim() } : {}),
         ...(keys.deepseek.trim() ? { deepseekApiKey: keys.deepseek.trim() } : {}),
         ...(urls.gemini.trim() ? { geminiBaseUrl: urls.gemini.trim() } : {}),
@@ -189,6 +198,15 @@ export function SettingsModal({
   }
 
   const isGlobalSettingsTab = activeTab === 'llm' || activeTab === 'embedding'
+
+  const selectProvider = (next: LlmProviderId): void => {
+    setProvider(next)
+    if (next !== 'gemini' && defaultThinkingLevel === 'medium') {
+      setDefaultThinkingLevel('high')
+      setThinkingDirty(true)
+    }
+    setFetchHint(null)
+  }
 
   return (
     <Modal ariaLabel="模型与环境设置" onClose={onClose} size="2xl">
@@ -226,15 +244,13 @@ export function SettingsModal({
             reactiveFollowup={reactiveFollowup}
             autoCritiqueRetry={autoCritiqueRetry}
             samplingPreset={samplingPreset}
+            defaultThinkingLevel={defaultThinkingLevel}
             fetchedModels={fetchedModels}
             fetching={fetching}
             fetchHint={fetchHint}
             needsFreshKey={needsFreshKey}
             hasUsableKey={hasUsableKey}
-            onChangeProvider={next => {
-              setProvider(next)
-              setFetchHint(null)
-            }}
+            onChangeProvider={selectProvider}
             onChangeUrl={(p, val) => setUrls(prev => ({ ...prev, [p]: val }))}
             onChangeKey={(p, val) => setKeys(prev => ({ ...prev, [p]: val }))}
             onChangeModel={setDefaultModel}
@@ -244,10 +260,13 @@ export function SettingsModal({
               setSamplingPreset(next)
               setSamplingDirty(true)
             }}
+            onChangeDefaultThinkingLevel={next => {
+              setDefaultThinkingLevel(next)
+              setThinkingDirty(true)
+            }}
             onApplyPreset={preset => {
-              setProvider(preset.provider)
+              selectProvider(preset.provider)
               setUrls(prev => ({ ...prev, [preset.provider]: preset.baseUrl }))
-              setFetchHint(null)
             }}
             onDiscover={() => void runDiscover(provider, activeUrl, activeKeyDraft)}
           />

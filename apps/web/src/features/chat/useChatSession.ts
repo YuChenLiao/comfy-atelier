@@ -6,6 +6,7 @@ import type {
   ConversationDto,
   GenerationRunDto,
   LlmProviderId,
+  LlmThinkingLevel,
   MemoryProposalDto,
   MessageDto,
   ModelInfo,
@@ -54,11 +55,13 @@ export function useChatSession(opts?: {
 
   const [provider, setProvider] = useState<LlmProviderId>('deepseek')
   const [model, setModel] = useState('deepseek-chat')
+  const [thinkingLevel, setThinkingLevel] = useState<LlmThinkingLevel>('auto')
   const [isLoadingConversation, setIsLoadingConversation] = useState(false)
   const [errorBanner, setErrorBanner] = useState('')
 
   const activeIdRef = useRef<string | null>(null)
   const loadSeqRef = useRef(0)
+  const thinkingSeqRef = useRef(0)
   const skipNextLoadIdRef = useRef<string | null>(null)
   const isLoadingRef = useRef(false)
   const ownTurnIdsRef = useRef<Set<string>>(new Set())
@@ -96,6 +99,7 @@ export function useChatSession(opts?: {
         setSettings(cfg)
         setProvider(cfg.defaultProvider)
         setModel(cfg.defaultModel)
+        setThinkingLevel(cfg.defaultThinkingLevel ?? 'auto')
         setConversations(convList.conversations)
         setWorkbench(wb)
         void api.listWorkflows().then(r => setWorkflows(r.workflows)).catch(() => {})
@@ -132,6 +136,7 @@ export function useChatSession(opts?: {
         setMessages(detail.messages)
         setProvider(detail.conversation.provider)
         setModel(detail.conversation.model)
+        setThinkingLevel(detail.conversation.thinkingLevel ?? 'auto')
         setRunsByPromptId(new Map(detail.runs.map(r => [r.promptId, r])))
         setPipelines(detail.pipelines ?? [])
         const loadedProposals = detail.memoryProposals ?? []
@@ -223,12 +228,17 @@ export function useChatSession(opts?: {
     skipInitialLoad = false,
     createOpts?: { modeId?: string },
   ): Promise<ConversationDto | null> => {
+    const nextThinking = skipInitialLoad
+      ? thinkingLevel
+      : (settings?.defaultThinkingLevel ?? 'auto')
     const conv = await api.createConversation({
       provider,
       model,
+      thinkingLevel: nextThinking,
       ...(createOpts?.modeId ? { modeId: createOpts.modeId } : {}),
     })
     if (skipInitialLoad) skipNextLoadIdRef.current = conv.id
+    setThinkingLevel(conv.thinkingLevel ?? nextThinking)
     setConversations(prev => [conv, ...prev])
     setActiveId(conv.id)
     setMessages([])
@@ -250,6 +260,21 @@ export function useChatSession(opts?: {
     }
   }
 
+  const updateConversationThinkingLevel = async (id: string, nextLevel: LlmThinkingLevel): Promise<boolean> => {
+    const prevLevel = thinkingLevel
+    const seq = ++thinkingSeqRef.current
+    setThinkingLevel(nextLevel)
+    try {
+      const updated = await api.updateConversation(id, { thinkingLevel: nextLevel })
+      setConversations(prev => prev.map(c => (c.id === id ? updated : c)))
+      return true
+    } catch (err) {
+      if (seq === thinkingSeqRef.current && activeIdRef.current === id) setThinkingLevel(prevLevel)
+      setErrorBanner(err instanceof Error ? err.message : String(err))
+      return false
+    }
+  }
+
   const selectConversation = (id: string): void => {
     if (id === activeIdRef.current) return
     const prevId = activeIdRef.current
@@ -264,7 +289,11 @@ export function useChatSession(opts?: {
       streams.clearStream(id)
       setConversations(prev => {
         const next = prev.filter(c => c.id !== id)
-        if (activeIdRef.current === id) setActiveId(next[0]?.id ?? null)
+        if (activeIdRef.current === id) {
+          const nextId = next[0]?.id ?? null
+          setActiveId(nextId)
+          if (!nextId) setThinkingLevel(settings?.defaultThinkingLevel ?? 'auto')
+        }
         return next
       })
     } catch (err) {
@@ -315,6 +344,7 @@ export function useChatSession(opts?: {
           ...(regionEdits && regionEdits.length > 0 ? { regionEdits } : {}),
           provider,
           model,
+          thinkingLevel,
           clientTurnId,
         },
         ev => {
@@ -425,53 +455,28 @@ export function useChatSession(opts?: {
     }
   }, [])
 
-  const approveMemoryProposal = useCallback(async (
-    proposalId: string,
-    input: ApproveMemoryProposalInput,
-  ): Promise<void> => {
+  const approveMemoryProposal = useCallback(async (proposalId: string, input: ApproveMemoryProposalInput): Promise<void> => {
     const updated = await api.approveMemoryProposal(proposalId, input)
     appliedProposalIdsRef.current.add(updated.id)
-    if (activeIdRef.current === updated.conversationId) {
-      setMemoryProposals(prev => upsertMemoryProposal(prev, updated))
-    }
+    if (activeIdRef.current === updated.conversationId) setMemoryProposals(prev => upsertMemoryProposal(prev, updated))
     onMemoryAppliedRef.current?.(updated)
   }, [])
 
   const rejectMemoryProposal = useCallback(async (proposalId: string): Promise<void> => {
     const updated = await api.rejectMemoryProposal(proposalId)
-    if (activeIdRef.current === updated.conversationId) {
-      setMemoryProposals(prev => upsertMemoryProposal(prev, updated))
-    }
+    if (activeIdRef.current === updated.conversationId) setMemoryProposals(prev => upsertMemoryProposal(prev, updated))
   }, [])
 
-  const pipelineCtx = useMemo(
-    () => ({ pipelines, workflows, onAdvance: advancePipeline, onCancel: cancelPipeline }),
-    [pipelines, workflows, advancePipeline, cancelPipeline],
-  )
-
-  const memoryCtx = useMemo(
-    () => ({ proposals: memoryProposals, onApprove: approveMemoryProposal, onReject: rejectMemoryProposal }),
-    [memoryProposals, approveMemoryProposal, rejectMemoryProposal],
-  )
+  const pipelineCtx = useMemo(() => ({ pipelines, workflows, onAdvance: advancePipeline, onCancel: cancelPipeline }), [pipelines, workflows, advancePipeline, cancelPipeline])
+  const memoryCtx = useMemo(() => ({ proposals: memoryProposals, onApprove: approveMemoryProposal, onReject: rejectMemoryProposal }), [memoryProposals, approveMemoryProposal, rejectMemoryProposal])
 
   return {
-    settings, setSettings,
-    workbench, refreshWorkbench,
-    models, refreshModels,
-    conversations,
-    activeId,
-    messages,
-    runsByPromptId, setRunsByPromptId,
-    pipelines, pipelineCtx,
-    memoryProposals, memoryCtx,
-    jobsVersion,
-    latestAsset,
-    provider, setProvider,
-    model, setModel,
-    errorBanner, setErrorBanner,
-    streams, isBusy,
-    sseConnected, liveStatusByPromptId,
-    createConversation, selectConversation, deleteConversation, updateConversationMode,
+    settings, setSettings, workbench, refreshWorkbench, models, refreshModels,
+    conversations, activeId, messages, runsByPromptId, setRunsByPromptId,
+    pipelines, pipelineCtx, memoryProposals, memoryCtx, jobsVersion, latestAsset,
+    provider, setProvider, model, setModel, thinkingLevel, setThinkingLevel,
+    errorBanner, setErrorBanner, streams, isBusy, sseConnected, liveStatusByPromptId,
+    createConversation, selectConversation, deleteConversation, updateConversationMode, updateConversationThinkingLevel,
     sendMessage, rerunRun, rerunAsset,
   }
 }

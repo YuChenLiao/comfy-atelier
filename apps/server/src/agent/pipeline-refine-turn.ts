@@ -7,6 +7,7 @@ import type { AtelierDb } from '../database/database.module.js'
 import { conversations, messages } from '../database/schema.js'
 import type { ConversationModeSnapshot } from '../database/schema.js'
 import type { ConversationEventBus } from '../events/conversation-event-bus.service.js'
+import { parseThinkingLevel } from '../llm/llm-thinking.js'
 import type { LlmToolDef } from '../llm/llm.types.js'
 import type { PipelineAgentRefineRequest } from '../pipelines/pipelines.service.js'
 import type { PromptsService } from '../prompts/prompts.service.js'
@@ -67,6 +68,7 @@ export async function runPipelineRefineTurn(
     const cfg = await deps.settings.resolve()
     const provider: LlmProviderId = conv.provider ?? cfg.defaultProvider
     const model: string = conv.model || cfg.defaultModel
+    const thinkingLevel = parseThinkingLevel(conv.thinkingLevel ?? cfg.defaultThinkingLevel)
     const promptCtx = await prepareTurnPromptContext({
       prompts: deps.prompts,
       modeId: conv.modeId,
@@ -149,6 +151,7 @@ export async function runPipelineRefineTurn(
       turnKind: 'refine',
       provider,
       model,
+      thinkingLevel,
       systemPrompt: promptCtx.systemPrompt,
       rawHistory,
       compactBeforeSeq: Number(conv.compactBeforeSeq ?? 0),

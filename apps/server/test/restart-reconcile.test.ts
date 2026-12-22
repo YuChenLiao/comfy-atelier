@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS conversations (
   title text NOT NULL DEFAULT '新画室对话',
   provider text NOT NULL DEFAULT 'deepseek',
   model text NOT NULL DEFAULT 'deepseek-chat',
+  thinking_level text NOT NULL DEFAULT 'auto',
   mode_id text NOT NULL DEFAULT 'free',
   mode_snapshot jsonb,
   toolset text NOT NULL DEFAULT 'lite',

@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS conversations (
   title text NOT NULL DEFAULT '新画室对话',
   provider text NOT NULL DEFAULT 'deepseek',
   model text NOT NULL DEFAULT 'deepseek-chat',
+  thinking_level text NOT NULL DEFAULT 'auto',
   mode_id text NOT NULL DEFAULT 'free',
   mode_snapshot jsonb,
   toolset text NOT NULL DEFAULT 'lite',
@@ -41,6 +42,7 @@ CREATE TABLE IF NOT EXISTS conversations (
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS thinking_level text NOT NULL DEFAULT 'auto';
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS mode_id text NOT NULL DEFAULT 'free';
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS mode_snapshot jsonb;
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS enabled_tool_groups jsonb NOT NULL DEFAULT '[]'::jsonb;

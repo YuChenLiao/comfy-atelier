@@ -1,10 +1,11 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import { GoogleGenAI } from '@google/genai'
-import type { Content, Part } from '@google/genai'
+import type { Content, Part, ThinkingConfig } from '@google/genai'
 import type { MessageDto, ModelInfo } from '@atelier/shared'
 import { normalizeCustomGeminiBaseUrl } from '../llm-target.js'
 import { MAX_GEMINI_INLINE_BYTES, mimeFromPath } from '../media-utils.js'
+import { buildGeminiThinkingConfig, isThinkingUnsupportedError } from './llm-thinking.js'
 import {
   formatAssetRefPrompt,
   formatImageRefPrompt,
@@ -151,6 +152,25 @@ export function buildGeminiContents(
 
 export class GeminiAdapter implements LlmAdapter {
   readonly id = 'gemini' as const
+  private readonly thinkingUnsupportedCache = new Set<string>()
+  private readonly maxDowngradeCache = new Set<string>()
+
+  private markBoundedCache(cache: Set<string>, key: string): void {
+    if (cache.size >= 100) {
+      const oldest = cache.keys().next().value
+      if (oldest !== undefined) cache.delete(oldest)
+    }
+    cache.add(key)
+  }
+
+  private isThinkingClientError(err: unknown): boolean {
+    const status = (err as { status?: number })?.status
+    const msg = err instanceof Error ? err.message : String(err)
+    const isClientStatus = typeof status === 'number'
+      ? (status === 400 || status === 422)
+      : /\b(400|422)\b|INVALID_ARGUMENT/i.test(msg)
+    return isClientStatus && isThinkingUnsupportedError(msg)
+  }
 
   async discoverModels(apiKey: string, baseUrl?: string): Promise<{ ok: boolean; models: ModelInfo[]; error?: string }> {
     const cleanKey = apiKey.trim()
@@ -209,14 +229,16 @@ export class GeminiAdapter implements LlmAdapter {
       input.inlineImageMap,
     )
 
-    const config: Record<string, unknown> = {
+    const modelId = input.model || 'gemini-carbon'
+    const cacheKey = `${customBase || 'default'}|${modelId}`
+    const baseConfig: Record<string, unknown> = {
       systemInstruction: input.systemPrompt,
       abortSignal: input.signal,
       ...(input.sampling?.temperature !== undefined ? { temperature: input.sampling.temperature } : {}),
       ...(input.sampling?.topP !== undefined ? { topP: input.sampling.topP } : {}),
     }
     if (input.tools.length > 0) {
-      config.tools = [
+      baseConfig.tools = [
         {
           functionDeclarations: input.tools.map(t => ({
             name: t.name,
@@ -227,11 +249,46 @@ export class GeminiAdapter implements LlmAdapter {
       ]
     }
 
-    const stream = await ai.models.generateContentStream({
-      model: input.model || 'gemini-carbon',
-      contents,
-      config,
-    })
+    const openStream = (tc?: ThinkingConfig) =>
+      ai.models.generateContentStream({
+        model: modelId,
+        contents,
+        config: tc ? { ...baseConfig, thinkingConfig: tc } : baseConfig,
+      })
+
+    const requestedLevel = input.thinkingLevel
+    const effectiveLevel = requestedLevel === 'max' && this.maxDowngradeCache.has(cacheKey)
+      ? 'high'
+      : requestedLevel
+    const levelCacheKey = effectiveLevel ? `${cacheKey}|${effectiveLevel}` : ''
+    const initialThinking = effectiveLevel && !this.thinkingUnsupportedCache.has(levelCacheKey)
+      ? buildGeminiThinkingConfig(effectiveLevel)
+      : undefined
+
+    let stream: Awaited<ReturnType<typeof openStream>>
+    if (!initialThinking) {
+      stream = await openStream()
+    } else {
+      try {
+        stream = await openStream(initialThinking)
+      } catch (err) {
+        if (input.signal.aborted || !this.isThinkingClientError(err)) throw err
+        if (effectiveLevel === 'max' && !this.thinkingUnsupportedCache.has(`${cacheKey}|high`)) {
+          try {
+            stream = await openStream(buildGeminiThinkingConfig('high'))
+            this.markBoundedCache(this.maxDowngradeCache, cacheKey)
+          } catch (fallbackErr) {
+            if (input.signal.aborted || !this.isThinkingClientError(fallbackErr)) throw fallbackErr
+            stream = await openStream()
+            this.markBoundedCache(this.thinkingUnsupportedCache, `${cacheKey}|max`)
+            this.markBoundedCache(this.thinkingUnsupportedCache, `${cacheKey}|high`)
+          }
+        } else {
+          stream = await openStream()
+          this.markBoundedCache(this.thinkingUnsupportedCache, levelCacheKey)
+        }
+      }
+    }
 
     for await (const chunk of stream) {
       if (input.signal.aborted) break

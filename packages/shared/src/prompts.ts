@@ -29,6 +29,7 @@ export interface PromptConfigDto {
   systemPrompt: string
   defaultModeId: string
   showModePicker: boolean
+  enforceChineseThinking: boolean
   effectiveDefaultModeId: string
   corePrinciplesPreview: string
   builtinSkillActivations: Record<string, SkillActivation>
@@ -38,6 +39,7 @@ export interface PromptConfigUpdateInput {
   systemPrompt?: string
   defaultModeId?: string
   showModePicker?: boolean
+  enforceChineseThinking?: boolean
   builtinSkillActivations?: Record<string, SkillActivation>
 }
 

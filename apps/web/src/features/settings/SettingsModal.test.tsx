@@ -72,4 +72,55 @@ describe('SettingsModal model discovery race guard', () => {
       expect(screen.queryByText('stale-deepseek-model')).not.toBeInTheDocument()
     })
   })
+
+  it('renders provider-aware defaultThinkingLevel options and submits selection on save', async () => {
+    vi.spyOn(api, 'discoverModels').mockResolvedValue({ ok: true, models: [] })
+    const updateSpy = vi.spyOn(api, 'updateSettings').mockResolvedValue({
+      ...SETTINGS,
+      defaultProvider: 'gemini',
+      defaultThinkingLevel: 'medium',
+    })
+    const onSaved = vi.fn()
+
+    render(<SettingsModal settings={SETTINGS} onClose={vi.fn()} onSaved={onSaved} />)
+
+    // DeepSeek 4 omits 'medium'
+    const thinkingSelect = screen.getByLabelText('默认思考等级') as HTMLSelectElement
+    expect([...thinkingSelect.options].map(o => o.value)).toEqual(['auto', 'off', 'low', 'high', 'max'])
+
+    // Switching to Gemini 4 exposes 'medium'
+    fireEvent.change(screen.getByLabelText('接口协议'), { target: { value: 'gemini' } })
+    expect([...thinkingSelect.options].map(o => o.value)).toEqual(['auto', 'off', 'low', 'medium', 'high', 'max'])
+
+    fireEvent.change(thinkingSelect, { target: { value: 'medium' } })
+    fireEvent.click(screen.getByRole('button', { name: /保存设置/ }))
+
+    await waitFor(() => {
+      expect(updateSpy).toHaveBeenCalledWith(expect.objectContaining({
+        defaultProvider: 'gemini',
+        defaultThinkingLevel: 'medium',
+      }))
+      expect(onSaved).toHaveBeenCalled()
+    })
+  })
+
+  it('normalizes medium -> high when switching from Gemini to DeepSeek via preset button', () => {
+    vi.spyOn(api, 'discoverModels').mockResolvedValue({ ok: true, models: [] })
+    render(
+      <SettingsModal
+        settings={{ ...SETTINGS, defaultProvider: 'gemini', defaultThinkingLevel: 'medium' }}
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+      />,
+    )
+    const thinkingSelect = screen.getByLabelText('默认思考等级') as HTMLSelectElement
+    expect(thinkingSelect.value).toBe('medium')
+
+    fireEvent.click(screen.getByRole('button', { name: 'DeepSeek' }))
+    expect(thinkingSelect.value).toBe('high')
+
+    // Switching back to Gemini stays 'high' (normalized state, not stale 'medium')
+    fireEvent.click(screen.getByRole('button', { name: 'Gemini' }))
+    expect(thinkingSelect.value).toBe('high')
+  })
 })

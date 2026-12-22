@@ -10,6 +10,8 @@ export type ReactiveFollowupMode = 'off' | 'done-only' | 'all'
 
 export type LlmSamplingPreset = 'auto' | 'precise' | 'balanced' | 'creative' | 'provider_default'
 
+export type LlmThinkingLevel = 'auto' | 'off' | 'low' | 'medium' | 'high' | 'max'
+
 export type LlmSamplingStage = 'orchestrate' | 'prompt_craft' | 'summarize' | 'refine' | 'reactive'
 
 export interface LlmSamplingParams {
@@ -44,6 +46,7 @@ export interface PublicSettings {
   reactiveFollowup: ReactiveFollowupMode
   autoCritiqueRetry?: boolean
   samplingPreset?: LlmSamplingPreset
+  defaultThinkingLevel?: LlmThinkingLevel
   providers: Record<LlmProviderId, ProviderStatus>
   database: {
     driver: 'pglite' | 'postgres'
@@ -59,6 +62,7 @@ export interface UpdateSettingsInput {
   reactiveFollowup?: ReactiveFollowupMode
   autoCritiqueRetry?: boolean
   samplingPreset?: LlmSamplingPreset
+  defaultThinkingLevel?: LlmThinkingLevel
   deepseekApiKey?: string
   deepseekBaseUrl?: string
   geminiApiKey?: string

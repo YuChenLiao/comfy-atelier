@@ -52,6 +52,7 @@ interface StoredPromptsConfig {
   systemPrompt?: string
   defaultModeId?: string
   showModePicker?: boolean
+  enforceChineseThinking?: boolean
   builtinSkillActivations?: Record<string, SkillActivation>
 }
 
@@ -107,6 +108,7 @@ export class PromptsService {
   async getConfig(): Promise<PromptConfigDto> {
     const stored = await this.readStoredConfig()
     const showModePicker = typeof stored.showModePicker === 'boolean' ? stored.showModePicker : true
+    const enforceChineseThinking = typeof stored.enforceChineseThinking === 'boolean' ? stored.enforceChineseThinking : true
     const rawDefault = typeof stored.defaultModeId === 'string' && stored.defaultModeId.trim() !== ''
       ? stored.defaultModeId.trim()
       : DEFAULT_MODE_ID
@@ -115,6 +117,7 @@ export class PromptsService {
       systemPrompt: typeof stored.systemPrompt === 'string' ? stored.systemPrompt : '',
       defaultModeId: resolvedDefault,
       showModePicker,
+      enforceChineseThinking,
       effectiveDefaultModeId: showModePicker ? resolvedDefault : DEFAULT_MODE_ID,
       corePrinciplesPreview: buildSystemPrompt(),
       builtinSkillActivations: this.normalizeBuiltinActivations(stored.builtinSkillActivations),
@@ -148,6 +151,13 @@ export class PromptsService {
         throw new BadRequestException('showModePicker 必须是布尔值')
       }
       next.showModePicker = patch.showModePicker
+    }
+
+    if (patch.enforceChineseThinking !== undefined) {
+      if (typeof patch.enforceChineseThinking !== 'boolean') {
+        throw new BadRequestException('enforceChineseThinking 必须是布尔值')
+      }
+      next.enforceChineseThinking = patch.enforceChineseThinking
     }
 
     if (patch.defaultModeId !== undefined) {
@@ -478,6 +488,7 @@ export class PromptsService {
       systemPromptL1: cfg.systemPrompt,
       generalSkills,
       mode,
+      enforceChineseThinking: cfg.enforceChineseThinking,
     })
   }
 

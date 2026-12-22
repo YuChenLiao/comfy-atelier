@@ -22,6 +22,7 @@ const BASE_CONFIG: PromptConfigDto = {
   systemPrompt: '初始全局提示词',
   defaultModeId: 'free',
   showModePicker: true,
+  enforceChineseThinking: true,
   effectiveDefaultModeId: 'free',
   corePrinciplesPreview: 'L0 CORE PREVIEW',
   builtinSkillActivations: { 'quality-checklist': 'on_demand' },
@@ -239,6 +240,41 @@ describe('M4-E Prompts & Creative Modes UI', () => {
     fireEvent.click(screen.getByRole('button', { name: '自动重命名导入' }))
     await waitFor(() => {
       expect(importSpy).toHaveBeenLastCalledWith(file, { kind: 'mode', conflict: 'rename' })
+    })
+  })
+
+  it('PromptsAndSkillsTab toggles enforceChineseThinking via updatePromptConfig', async () => {
+    vi.spyOn(api, 'getPromptConfig').mockResolvedValue(BASE_CONFIG)
+    vi.spyOn(api, 'listSkills').mockResolvedValue({ skills: SAMPLE_SKILLS })
+    const updateSpy = vi.spyOn(api, 'updatePromptConfig').mockResolvedValue({
+      ...BASE_CONFIG,
+      enforceChineseThinking: false,
+    })
+
+    render(<PromptsAndSkillsTab />)
+    const toggle = await screen.findByLabelText('强制思考链使用简体中文') as HTMLInputElement
+    expect(toggle.checked).toBe(true)
+
+    fireEvent.click(toggle)
+    await waitFor(() => {
+      expect(updateSpy).toHaveBeenCalledWith({ enforceChineseThinking: false })
+      expect(toggle.checked).toBe(false)
+    })
+  })
+
+  it('PromptsAndSkillsTab keeps checkbox state and shows error banner if enforceChineseThinking update fails', async () => {
+    vi.spyOn(api, 'getPromptConfig').mockResolvedValue(BASE_CONFIG)
+    vi.spyOn(api, 'listSkills').mockResolvedValue({ skills: SAMPLE_SKILLS })
+    vi.spyOn(api, 'updatePromptConfig').mockRejectedValue(new Error('保存失败'))
+
+    render(<PromptsAndSkillsTab />)
+    const toggle = await screen.findByLabelText('强制思考链使用简体中文') as HTMLInputElement
+    expect(toggle.checked).toBe(true)
+
+    fireEvent.click(toggle)
+    await waitFor(() => {
+      expect(screen.getByText('保存失败')).toBeInTheDocument()
+      expect(toggle.checked).toBe(true)
     })
   })
 })

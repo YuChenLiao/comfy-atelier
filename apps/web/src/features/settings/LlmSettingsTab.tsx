@@ -1,5 +1,5 @@
 import { Database, Loader2, RefreshCw } from 'lucide-react'
-import type { LlmProviderId, LlmSamplingPreset, ModelInfo, PublicSettings, ReactiveFollowupMode } from '@atelier/shared'
+import type { LlmProviderId, LlmSamplingPreset, LlmThinkingLevel, ModelInfo, PublicSettings, ReactiveFollowupMode } from '@atelier/shared'
 
 const PRESETS: Array<{ label: string; provider: LlmProviderId; baseUrl: string }> = [
   { label: 'DeepSeek', provider: 'deepseek', baseUrl: 'https://api.deepseek.com' },
@@ -17,6 +17,7 @@ interface LlmSettingsTabProps {
   reactiveFollowup: ReactiveFollowupMode
   autoCritiqueRetry: boolean
   samplingPreset: LlmSamplingPreset
+  defaultThinkingLevel: LlmThinkingLevel
   fetchedModels: ModelInfo[]
   fetching: boolean
   fetchHint: { ok: boolean; text: string } | null
@@ -29,6 +30,7 @@ interface LlmSettingsTabProps {
   onChangeReactiveFollowup: (mode: ReactiveFollowupMode) => void
   onChangeAutoCritiqueRetry: (enabled: boolean) => void
   onChangeSamplingPreset: (preset: LlmSamplingPreset) => void
+  onChangeDefaultThinkingLevel: (level: LlmThinkingLevel) => void
   onApplyPreset: (preset: { provider: LlmProviderId; baseUrl: string }) => void
   onDiscover: () => void
 }
@@ -42,6 +44,7 @@ export function LlmSettingsTab({
   reactiveFollowup,
   autoCritiqueRetry,
   samplingPreset,
+  defaultThinkingLevel,
   fetchedModels,
   fetching,
   fetchHint,
@@ -54,6 +57,7 @@ export function LlmSettingsTab({
   onChangeReactiveFollowup,
   onChangeAutoCritiqueRetry,
   onChangeSamplingPreset,
+  onChangeDefaultThinkingLevel,
   onApplyPreset,
   onDiscover,
 }: LlmSettingsTabProps) {
@@ -207,7 +211,27 @@ export function LlmSettingsTab({
             <option value="provider_default">跟随模型默认（不传 temperature / top_p）</option>
           </select>
           <span className="block text-[10px] text-[var(--at-ink-muted)]">
-            推理模型（如 deepseek-reasoner / o1 / o3）会自动跳过采样参数；不改动提示词前缀，保持 KV Cache 命中率。
+            DeepSeek 4 开启思考模式或推理专用模型会自动跳过采样参数；不改动提示词前缀，保持 KV Cache 命中率。
+          </span>
+        </label>
+
+        <label className="block space-y-1">
+          <span className="text-[var(--at-ink-secondary)]">默认思考等级</span>
+          <select
+            aria-label="默认思考等级"
+            value={provider !== 'gemini' && defaultThinkingLevel === 'medium' ? 'high' : defaultThinkingLevel}
+            onChange={e => onChangeDefaultThinkingLevel(e.target.value as LlmThinkingLevel)}
+            className="at-input py-2"
+          >
+            <option value="auto">默认（跟随模型自身策略）</option>
+            <option value="off">关闭思考（快速直出）</option>
+            <option value="low">低思考（轻量推理）</option>
+            {provider === 'gemini' && <option value="medium">中思考（均衡推理）</option>}
+            <option value="high">高思考（深度规划）</option>
+            <option value="max">极高思考（最大推理深度）</option>
+          </select>
+          <span className="block text-[10px] text-[var(--at-ink-muted)]">
+            按 Gemini 4（thinkingLevel）与 DeepSeek 4（thinking + reasoning_effort）原生协议下发；对话输入框可随时按会话覆写。
           </span>
         </label>
 
