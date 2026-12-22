@@ -481,5 +481,6 @@ export function useChatSession(opts?: {
     createConversation, selectConversation, deleteConversation, updateConversationMode, updateConversationThinkingLevel,
     sendMessage, rerunRun: actions.rerunRun, rerunAsset: actions.rerunAsset, handleDirectRunSubmitted: actions.handleDirectRunSubmitted,
     regenerateTurn: actions.regenerateTurn, forkConversation: actions.forkConversation, compactConversation: actions.compactConversation,
+    renameConversation: actions.renameConversation, togglePinConversation: actions.togglePinConversation,
   }
 }

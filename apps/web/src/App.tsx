@@ -139,6 +139,8 @@ export function App() {
         onSelect={session.selectConversation}
         onCreate={() => void session.createConversation(false)}
         onDelete={id => void session.deleteConversation(id)}
+        onRename={(id, title) => session.renameConversation(id, title)}
+        onTogglePin={(id, pinned) => void session.togglePinConversation(id, pinned)}
         onOpenSettings={() => openSettings('llm')}
       />
 

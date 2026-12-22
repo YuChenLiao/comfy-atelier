@@ -1,4 +1,4 @@
-import { CheckSquare, Maximize2, Minimize2, RefreshCw, Search, Star, Trash2 } from 'lucide-react'
+import { CheckSquare, Download, Loader2, Maximize2, Minimize2, RefreshCw, Search, Star, Trash2 } from 'lucide-react'
 import type { AssetAspectFilter } from '@atelier/shared'
 import { PanelHeader } from '../../components/index.js'
 
@@ -14,6 +14,11 @@ interface AssetToolbarProps {
   trashCount: number
   selecting: boolean
   selectedCount: number
+  allSelected: boolean
+  allSelectedFavorited: boolean
+  stripMetadata: boolean
+  batchBusy: boolean
+  exportingZip: boolean
   expanded: boolean
   loading: boolean
   onChangeQ: (q: string) => void
@@ -22,6 +27,10 @@ interface AssetToolbarProps {
   onChangeAspect: (aspect: AssetAspectFilter) => void
   onToggleFavoriteOnly: () => void
   onToggleSelecting: () => void
+  onToggleSelectAll: () => void
+  onBatchFavorite: (favorite: boolean) => void
+  onBatchExportZip: () => void
+  onToggleStripMetadata: () => void
   onBatchTrash: () => void
   onRefresh: () => void
   onOpenTrash: () => void
@@ -47,6 +56,11 @@ export function AssetToolbar({
   trashCount,
   selecting,
   selectedCount,
+  allSelected,
+  allSelectedFavorited,
+  stripMetadata,
+  batchBusy,
+  exportingZip,
   expanded,
   loading,
   onChangeQ,
@@ -55,11 +69,18 @@ export function AssetToolbar({
   onChangeAspect,
   onToggleFavoriteOnly,
   onToggleSelecting,
+  onToggleSelectAll,
+  onBatchFavorite,
+  onBatchExportZip,
+  onToggleStripMetadata,
   onBatchTrash,
   onRefresh,
   onOpenTrash,
   onToggleExpand,
 }: AssetToolbarProps) {
+  const busy = batchBusy || exportingZip
+  const actionsDisabled = selectedCount === 0 || busy
+
   return (
     <div className="space-y-2 border-b border-[var(--at-border)] px-3 py-2.5 text-xs">
       <PanelHeader
@@ -70,31 +91,23 @@ export function AssetToolbar({
           <>
             <button
               type="button"
+              aria-pressed={selecting}
+              disabled={busy}
               title={selecting ? '退出多选' : '多选批量操作'}
               onClick={onToggleSelecting}
-              className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] transition ${
+              className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] transition disabled:opacity-40 ${
                 selecting
                   ? 'border-[var(--at-accent-border)] bg-[var(--at-accent-soft)] text-[var(--at-accent)]'
                   : 'border-[var(--at-border)] bg-[var(--at-surface)] text-[var(--at-ink-secondary)] hover:text-[var(--at-ink)]'
               }`}
             >
               <CheckSquare className="h-3 w-3" />
-              {selecting ? `已选 ${selectedCount}` : '选择'}
+              {selecting ? '完成' : '选择'}
             </button>
-
-            {selecting && selectedCount > 0 && (
-              <button
-                type="button"
-                onClick={onBatchTrash}
-                className="inline-flex items-center gap-1 rounded-md border border-rose-500/35 bg-rose-500/10 px-2 py-1 text-[11px] font-medium text-rose-600 transition hover:bg-rose-500/20 dark:text-rose-200"
-              >
-                <Trash2 className="h-3 w-3" />
-                移入回收站
-              </button>
-            )}
 
             <button
               type="button"
+              aria-label="刷新资产库"
               title="刷新资产库"
               onClick={onRefresh}
               className="rounded-md border border-[var(--at-border)] bg-[var(--at-surface)] p-1 text-[var(--at-ink-secondary)] transition hover:text-[var(--at-ink)]"
@@ -104,6 +117,7 @@ export function AssetToolbar({
 
             <button
               type="button"
+              aria-label={trashCount > 0 ? `回收站 (${trashCount})` : '回收站'}
               title="回收站"
               onClick={onOpenTrash}
               className="relative rounded-md border border-[var(--at-border)] bg-[var(--at-surface)] p-1 text-[var(--at-ink-secondary)] transition hover:text-[var(--at-ink)]"
@@ -119,6 +133,7 @@ export function AssetToolbar({
             {onToggleExpand && (
               <button
                 type="button"
+                aria-label={expanded ? '收起回侧边栏' : '展开宽屏瀑布流'}
                 title={expanded ? '收起回侧边栏' : '展开宽屏瀑布流'}
                 onClick={onToggleExpand}
                 className="rounded-md border border-[var(--at-border)] bg-[var(--at-surface)] p-1 text-[var(--at-ink-secondary)] transition hover:border-[var(--at-accent-border)] hover:text-[var(--at-accent)]"
@@ -129,6 +144,67 @@ export function AssetToolbar({
           </>
         )}
       />
+
+      {/* 多选批量操作条 */}
+      {selecting && (
+        <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-[var(--at-accent-border)]/70 bg-[var(--at-accent-soft)]/50 px-2 py-1.5">
+          <span className="font-mono text-[11px] font-medium text-[var(--at-accent)]">
+            已选 {selectedCount}
+          </span>
+          <button
+            type="button"
+            disabled={loadedCount === 0 || busy}
+            onClick={onToggleSelectAll}
+            className="rounded-md border border-[var(--at-border-strong)] bg-[var(--at-surface)] px-2 py-1 text-[11px] font-medium text-[var(--at-ink)] transition hover:border-[var(--at-accent)] hover:text-[var(--at-accent)] disabled:opacity-40"
+          >
+            {allSelected && loadedCount > 0 ? '取消全选' : '全选当前'}
+          </button>
+
+          <button
+            type="button"
+            disabled={actionsDisabled}
+            onClick={() => onBatchFavorite(!allSelectedFavorited)}
+            className="inline-flex items-center gap-1 rounded-md border border-amber-500/35 bg-amber-500/10 px-2 py-1 text-[11px] font-medium text-amber-700 transition hover:bg-amber-500/20 disabled:opacity-40 dark:text-amber-300"
+          >
+            <Star className={`h-3 w-3 ${allSelectedFavorited ? 'fill-current' : ''}`} />
+            {allSelectedFavorited ? '取消收藏' : '批量收藏'}
+          </button>
+
+          <button
+            type="button"
+            disabled={actionsDisabled}
+            onClick={onBatchExportZip}
+            className="inline-flex items-center gap-1 rounded-md border border-[var(--at-accent-border)] bg-[var(--at-surface)] px-2 py-1 text-[11px] font-medium text-[var(--at-accent)] transition hover:bg-[var(--at-accent-soft)] disabled:opacity-40"
+          >
+            {exportingZip ? <Loader2 className="h-3 w-3 animate-spin" /> : <Download className="h-3 w-3" />}
+            {exportingZip ? '打包中…' : '打包下载'}
+          </button>
+
+          <label
+            className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1 py-0.5 text-[11px] text-[var(--at-ink-secondary)] select-none"
+            title="导出 PNG/图片时自动剥离 ComfyUI 提示词与工作流元数据，适合对外分享"
+          >
+            <input
+              type="checkbox"
+              disabled={busy}
+              checked={stripMetadata}
+              onChange={onToggleStripMetadata}
+              className="h-3 w-3 accent-[var(--at-accent)]"
+            />
+            去元数据
+          </label>
+
+          <button
+            type="button"
+            disabled={actionsDisabled}
+            onClick={onBatchTrash}
+            className="ml-auto inline-flex items-center gap-1 rounded-md border border-rose-500/35 bg-rose-500/10 px-2 py-1 text-[11px] font-medium text-rose-600 transition hover:bg-rose-500/20 disabled:opacity-40 dark:text-rose-200"
+          >
+            <Trash2 className="h-3 w-3" />
+            移入回收站
+          </button>
+        </div>
+      )}
 
       {/* 搜索框 */}
       <div className="relative">

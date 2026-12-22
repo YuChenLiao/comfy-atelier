@@ -65,6 +65,7 @@ const CONV_DDL = `
     compact_before_seq bigint NOT NULL DEFAULT 0,
     context_epoch integer NOT NULL DEFAULT 0,
   compact_summary jsonb,
+  pinned boolean NOT NULL DEFAULT false,
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now()
   );

@@ -135,6 +135,7 @@ export interface ConversationDto {
   modeName?: string
   contextEpoch: number
   compactSummary?: ContextCompactionSummary | null
+  pinned?: boolean
   createdAt: string
   updatedAt: string
 }
@@ -162,6 +163,7 @@ export interface CreateConversationInput {
 
 export interface UpdateConversationInput {
   title?: string
+  pinned?: boolean
   provider?: LlmProviderId
   model?: string
   thinkingLevel?: LlmThinkingLevel

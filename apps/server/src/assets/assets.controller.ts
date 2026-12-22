@@ -9,6 +9,7 @@ import type {
   AssetListResponse,
   GenerationRunDto,
 } from '@atelier/shared'
+import { MAX_BATCH_ASSET_IDS } from './asset-batch-ops.js'
 import { AssetsService } from './assets.service.js'
 
 @Controller('api/assets')
@@ -64,11 +65,56 @@ export class AssetsController {
     if (!body || !Array.isArray(body.ids)) {
       throw new BadRequestException('字段 ids 必须是 UUID 数组')
     }
+    if (body.ids.length > MAX_BATCH_ASSET_IDS) {
+      throw new BadRequestException(`单次最多批量操作 ${MAX_BATCH_ASSET_IDS} 个资产`)
+    }
     const ids = body.ids.filter((x): x is string => typeof x === 'string')
     if (ids.length !== body.ids.length) {
       throw new BadRequestException('字段 ids 包含非字符串元素')
     }
     return this.assets.trashMany(ids)
+  }
+
+  @Post('favorite/batch')
+  favoriteBatch(@Body() body: { ids?: unknown; favorite?: unknown }): Promise<{ updated: number; favorite: boolean }> {
+    if (!body || !Array.isArray(body.ids)) {
+      throw new BadRequestException('字段 ids 必须是 UUID 数组')
+    }
+    if (body.ids.length > MAX_BATCH_ASSET_IDS) {
+      throw new BadRequestException(`单次最多批量操作 ${MAX_BATCH_ASSET_IDS} 个资产`)
+    }
+    const ids = body.ids.filter((x): x is string => typeof x === 'string')
+    if (ids.length !== body.ids.length) {
+      throw new BadRequestException('字段 ids 包含非字符串元素')
+    }
+    if (typeof body.favorite !== 'boolean') {
+      throw new BadRequestException('字段 favorite 必须是布尔值')
+    }
+    return this.assets.setFavoriteMany(ids, body.favorite)
+  }
+
+  @Post('export-zip')
+  async exportZip(
+    @Body() body: { ids?: unknown; stripMetadata?: unknown },
+    @Res() res: Response,
+  ): Promise<void> {
+    if (!body || !Array.isArray(body.ids) || body.ids.length === 0) {
+      throw new BadRequestException('字段 ids 必须是非空 UUID 数组')
+    }
+    const ids = body.ids.filter((x): x is string => typeof x === 'string')
+    if (ids.length !== body.ids.length) {
+      throw new BadRequestException('字段 ids 包含非字符串元素')
+    }
+    if (body.stripMetadata !== undefined && typeof body.stripMetadata !== 'boolean') {
+      throw new BadRequestException('字段 stripMetadata 必须是布尔值')
+    }
+    const stripMetadata = body.stripMetadata === true
+    const result = await this.assets.exportZip(ids, stripMetadata)
+    res.setHeader('Content-Type', 'application/zip')
+    res.setHeader('Content-Disposition', `attachment; filename="${result.filename}"`)
+    res.setHeader('X-Atelier-Exported-Count', String(result.exportedCount))
+    res.setHeader('X-Atelier-Metadata-Stripped', String(stripMetadata))
+    res.send(result.buffer)
   }
 
   @Get('by-prompt/:promptId')
@@ -98,7 +144,7 @@ export class AssetsController {
     const { fileName, workflow } = await this.assets.getWorkflowJson(id)
     const safeName = fileName.replace(/\.[^.]+$/, '') + '.workflow.json'
     res.setHeader('Content-Type', 'application/json; charset=utf-8')
-    res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(safeName)}"`)
+    res.setHeader('Content-Disposition', `attachment; filename="workflow.json"; filename*=UTF-8''${encodeURIComponent(safeName)}`)
     res.send(JSON.stringify(workflow, null, 2))
   }
 

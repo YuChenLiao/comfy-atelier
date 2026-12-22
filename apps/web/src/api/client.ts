@@ -179,6 +179,40 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ ids }),
     }),
+  favoriteAssetsBatch: (ids: string[], favorite: boolean) =>
+    requestJson<{ updated: number; favorite: boolean }>('/api/assets/favorite/batch', {
+      method: 'POST',
+      body: JSON.stringify({ ids, favorite }),
+    }),
+  exportAssetsZip: async (
+    ids: string[],
+    stripMetadata: boolean,
+    signal?: AbortSignal,
+  ): Promise<{ blob: Blob; filename: string; exportedCount: number }> => {
+    const res = await fetch('/api/assets/export-zip', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids, stripMetadata }),
+      ...(signal ? { signal } : {}),
+    })
+    if (!res.ok) {
+      let msg = `打包下载失败 (${res.status})`
+      try {
+        const errBody = (await res.json()) as { message?: string | string[] }
+        if (typeof errBody.message === 'string' && errBody.message) msg = errBody.message
+        else if (Array.isArray(errBody.message) && errBody.message.length > 0) msg = errBody.message.join('; ')
+      } catch {
+        // ignore non-json body
+      }
+      throw new ApiError(res.status, msg)
+    }
+    const blob = await res.blob()
+    const disposition = res.headers.get('Content-Disposition') ?? ''
+    const match = /filename="?([^";\r\n]+)"?/i.exec(disposition)
+    const filename = match?.[1] || 'atelier-assets.zip'
+    const exportedCount = Number.parseInt(res.headers.get('X-Atelier-Exported-Count') ?? '', 10) || ids.length
+    return { blob, filename, exportedCount }
+  },
   restoreAsset: (id: string) =>
     requestJson<AssetItemDto>(`/api/assets/${encodeURIComponent(id)}/restore`, { method: 'POST' }),
   deleteAssetPermanent: (id: string) =>

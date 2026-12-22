@@ -50,11 +50,20 @@ export interface ConversationActionsDeps {
   reloadConversationSnapshot: (conversationId: string) => void
 }
 
+function sortConversations(list: ConversationDto[]): ConversationDto[] {
+  return [...list].sort((a, b) => {
+    const pinDiff = Number(Boolean(b.pinned)) - Number(Boolean(a.pinned))
+    if (pinDiff !== 0) return pinDiff
+    return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+  })
+}
+
 export function useConversationActions(deps: ConversationActionsDeps) {
   const depsRef = useRef(deps)
   depsRef.current = deps
   const [compactingId, setCompactingId] = useState<string | null>(null)
   const compactingIdRef = useRef<string | null>(null)
+  const pinningIdsRef = useRef<Set<string>>(new Set())
 
   const regenerateTurn = useCallback(async (opts?: { messageId?: string; editedText?: string }): Promise<boolean> => {
     const d = depsRef.current
@@ -180,7 +189,7 @@ export function useConversationActions(deps: ConversationActionsDeps) {
     d.setErrorBanner('')
     try {
       const forked = await api.forkConversation(sourceId, { upToMessageId })
-      depsRef.current.setConversations(prev => [forked, ...prev])
+      depsRef.current.setConversations(prev => sortConversations([forked, ...prev]))
       if (depsRef.current.activeIdRef.current === sourceId) {
         depsRef.current.setActiveId(forked.id)
       }
@@ -269,11 +278,45 @@ export function useConversationActions(deps: ConversationActionsDeps) {
     })()
   }, [])
 
+  const renameConversation = useCallback(async (id: string, title: string): Promise<boolean> => {
+    const trimmed = title.trim().slice(0, 120)
+    if (!trimmed) return false
+    const d = depsRef.current
+    try {
+      d.setErrorBanner('')
+      const updated = await api.updateConversation(id, { title: trimmed })
+      depsRef.current.setConversations(prev =>
+        prev.map(c => (c.id === id ? updated : c)),
+      )
+      return true
+    } catch (err) {
+      depsRef.current.setErrorBanner(`重命名会话失败：${err instanceof Error ? err.message : String(err)}`)
+      return false
+    }
+  }, [])
+
+  const togglePinConversation = useCallback(async (id: string, pinned: boolean): Promise<void> => {
+    if (pinningIdsRef.current.has(id)) return
+    pinningIdsRef.current.add(id)
+    const d = depsRef.current
+    try {
+      d.setErrorBanner('')
+      const updated = await api.updateConversation(id, { pinned })
+      depsRef.current.setConversations(prev => sortConversations(prev.map(c => (c.id === id ? updated : c))))
+    } catch (err) {
+      depsRef.current.setErrorBanner(`更新置顶状态失败：${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      pinningIdsRef.current.delete(id)
+    }
+  }, [])
+
   return {
     compactingId,
     regenerateTurn,
     forkConversation,
     compactConversation,
+    renameConversation,
+    togglePinConversation,
     handleDirectRunSubmitted,
     rerunRun,
     rerunAsset,

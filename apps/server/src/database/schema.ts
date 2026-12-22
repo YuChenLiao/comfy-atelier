@@ -55,6 +55,7 @@ export const conversations = pgTable('conversations', {
   compactBeforeSeq: bigint('compact_before_seq', { mode: 'number' }).notNull().default(0),
   contextEpoch: integer('context_epoch').notNull().default(0),
   compactSummary: jsonb('compact_summary').$type<ContextCompactionSummary | null>(),
+  pinned: boolean('pinned').notNull().default(false),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 })

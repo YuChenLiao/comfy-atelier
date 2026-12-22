@@ -19,8 +19,10 @@ import { ConversationEventBus } from '../events/conversation-event-bus.service.j
 import { assertUuid } from '../http-security.js'
 import { RunSyncService } from '../workbench/run-sync.service.js'
 import { WorkbenchService } from '../workbench/workbench.service.js'
+import { setAssetsFavoriteMany } from './asset-batch-ops.js'
 import { extractAssetMetadata, readSidecarExtras } from './asset-meta-extractor.js'
 import { executeRerunFromAsset } from './asset-rerun.js'
+import { exportAssetsToZip, MAX_ZIP_EXPORT_ASSETS } from './asset-zip-export.js'
 
 export interface AssetQueryOptions {
   q?: string
@@ -377,6 +379,22 @@ export class AssetsService implements OnModuleInit {
       .where(and(eq(assets.promptId, promptId), isNull(assets.trashedAt)))
       .returning({ id: assets.id })
     if (updated.length > 0) this.emitChanged()
+  }
+
+  async setFavoriteMany(ids: string[], favorite: boolean): Promise<{ updated: number; favorite: boolean }> {
+    const res = await setAssetsFavoriteMany(this.db, ids, favorite)
+    if (res.updated > 0) this.emitChanged()
+    return res
+  }
+
+  async exportZip(ids: string[], stripMetadata: boolean) {
+    const uniqueIds = [...new Set(ids)].map(id => assertUuid(id, 'ids'))
+    if (uniqueIds.length === 0) throw new BadRequestException('请至少选择一个资产')
+    if (uniqueIds.length > MAX_ZIP_EXPORT_ASSETS) throw new BadRequestException(`单次最多打包下载 ${MAX_ZIP_EXPORT_ASSETS} 个资产`)
+    const rows = await this.db.select().from(assets).where(and(inArray(assets.id, uniqueIds), isNull(assets.trashedAt)))
+    const byId = new Map(rows.map(r => [r.id, toAssetDto(r)]))
+    const ordered = uniqueIds.map(id => byId.get(id)).filter((x): x is AssetItemDto => Boolean(x))
+    return exportAssetsToZip({ assets: ordered, stripMetadata, isAuthorizedPath: p => this.workbench.isAuthorizedPath(p) })
   }
 
   async trashMany(ids: string[]): Promise<{ trashed: number }> {

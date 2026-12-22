@@ -11,6 +11,7 @@ import {
   Param,
   Patch,
   Post,
+  Query,
 } from '@nestjs/common'
 import { asc, desc, eq, inArray, or } from 'drizzle-orm'
 import type {
@@ -58,6 +59,7 @@ function toConversationDto(
     modeName,
     contextEpoch: row.contextEpoch,
     compactSummary: row.compactSummary ?? null,
+    pinned: Boolean(row.pinned),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   }
@@ -84,12 +86,24 @@ export class ConversationsController {
   }
 
   @Get('conversations')
-  async list(): Promise<{ conversations: ConversationDto[] }> {
+  async list(@Query('q') q?: string | string[]): Promise<{ conversations: ConversationDto[] }> {
     const [rows, modeMap] = await Promise.all([
-      this.db.select().from(conversations).orderBy(desc(conversations.updatedAt)),
+      this.db
+        .select()
+        .from(conversations)
+        .orderBy(desc(conversations.pinned), desc(conversations.updatedAt)),
       this.buildModeNameMap(),
     ])
-    return { conversations: rows.map(row => toConversationDto(row, modeMap)) }
+    const all = rows.map(row => toConversationDto(row, modeMap))
+    const rawQ = Array.isArray(q) ? q[0] : q
+    const needle = typeof rawQ === 'string' ? rawQ.trim().toLowerCase() : ''
+    if (!needle) return { conversations: all }
+    return {
+      conversations: all.filter(
+        c => c.title.toLowerCase().includes(needle)
+          || (c.modeName?.toLowerCase().includes(needle) ?? false),
+      ),
+    }
   }
 
   @Post('conversations')
@@ -199,6 +213,9 @@ export class ConversationsController {
   @Patch('conversations/:id')
   async update(@Param('id') id: string, @Body() body: UpdateConversationInput): Promise<ConversationDto> {
     const cleanId = assertUuid(id)
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      throw new BadRequestException('请求体必须是 JSON 对象')
+    }
     const changingMode = body.modeId !== undefined
     let releaseLock: (() => void) | null = null
     if (changingMode) {
@@ -237,16 +254,45 @@ export class ConversationsController {
         }
       }
 
+      let nextTitle: string | undefined
+      if (body.title !== undefined) {
+        if (typeof body.title !== 'string') {
+          throw new BadRequestException('会话标题必须是字符串')
+        }
+        const trimmed = Array.from(body.title.trim()).slice(0, 120).join('')
+        if (!trimmed) {
+          throw new BadRequestException('会话标题不能为空')
+        }
+        nextTitle = trimmed
+      }
+
+      if (body.pinned !== undefined && typeof body.pinned !== 'boolean') {
+        throw new BadRequestException('字段 pinned 必须是布尔值')
+      }
+
+      const touchUpdatedAt = body.provider !== undefined
+        || body.model !== undefined
+        || body.thinkingLevel !== undefined
+        || nextModeId !== undefined
+
+      const patch = {
+        ...(nextTitle !== undefined ? { title: nextTitle } : {}),
+        ...(body.pinned !== undefined ? { pinned: body.pinned } : {}),
+        ...(body.provider !== undefined ? { provider: body.provider } : {}),
+        ...(body.model !== undefined ? { model: body.model } : {}),
+        ...(body.thinkingLevel !== undefined ? { thinkingLevel: body.thinkingLevel } : {}),
+        ...(nextModeId !== undefined ? { modeId: nextModeId } : {}),
+        ...(touchUpdatedAt ? { updatedAt: new Date() } : {}),
+      }
+
+      if (Object.keys(patch).length === 0) {
+        const modeMap = await this.buildModeNameMap()
+        return toConversationDto(existing, modeMap)
+      }
+
       const [row] = await this.db
         .update(conversations)
-        .set({
-          ...(body.title !== undefined ? { title: body.title.trim() || existing.title } : {}),
-          ...(body.provider !== undefined ? { provider: body.provider } : {}),
-          ...(body.model !== undefined ? { model: body.model } : {}),
-          ...(body.thinkingLevel !== undefined ? { thinkingLevel: body.thinkingLevel } : {}),
-          ...(nextModeId !== undefined ? { modeId: nextModeId } : {}),
-          updatedAt: new Date(),
-        })
+        .set(patch)
         .where(eq(conversations.id, cleanId))
         .returning()
       const modeMap = await this.buildModeNameMap()

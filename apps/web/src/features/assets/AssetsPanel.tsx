@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Images } from 'lucide-react'
 import type { AssetAspectFilter, AssetItemDto } from '@atelier/shared'
 import { api } from '../../api/client.js'
@@ -47,10 +47,27 @@ export function AssetsPanel({
   const [favoriteOnly, setFavoriteOnly] = useState(false)
   const [selecting, setSelecting] = useState(false)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
+  const [stripMetadata, setStripMetadata] = useState(false)
+  const [batchBusy, setBatchBusy] = useState(false)
+  const [exportingZip, setExportingZip] = useState(false)
   const [loading, setLoading] = useState(false)
   const { message: toast, show: showToast } = useTransientMessage(2200)
 
+  const fetchSeqRef = useRef(0)
+  const lastHandledAssetIdRef = useRef<string | null>(null)
+  const zipAbortRef = useRef<AbortController | null>(null)
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      zipAbortRef.current?.abort()
+    }
+  }, [])
+
   const fetchAssets = useCallback(async (offset = 0, append = false) => {
+    const seq = ++fetchSeqRef.current
     setLoading(true)
     try {
       const res = await api.listAssets({
@@ -62,20 +79,37 @@ export function AssetsPanel({
         offset,
         limit: PAGE_SIZE,
       })
+      if (seq !== fetchSeqRef.current || !mountedRef.current) return
       setItems(prev => {
         if (!append) return res.items
         const seen = new Set(prev.map(i => i.id))
         return [...prev, ...res.items.filter(i => !seen.has(i.id))]
       })
+      if (!append) {
+        const validSet = new Set(res.items.map(i => i.id))
+        setSelectedIds(prev => {
+          if (prev.size === 0) return prev
+          const pruned = new Set([...prev].filter(id => validSet.has(id)))
+          return pruned.size === prev.size ? prev : pruned
+        })
+      }
       setTotal(res.total)
       setHasMore(res.hasMore)
       setWorkflows(res.workflows)
     } catch (err) {
-      showToast(err instanceof Error ? err.message : '加载资产失败')
+      if (seq === fetchSeqRef.current && mountedRef.current) {
+        showToast(err instanceof Error ? err.message : '加载资产失败')
+      }
     } finally {
-      setLoading(false)
+      if (seq === fetchSeqRef.current && mountedRef.current) setLoading(false)
     }
   }, [q, workflow, checkpoint, aspect, favoriteOnly, showToast])
+
+  const filterStateRef = useRef({ hasFilters: false, fetchAssets })
+  filterStateRef.current = {
+    hasFilters: Boolean(q.trim() || workflow || checkpoint.trim() || aspect || favoriteOnly),
+    fetchAssets,
+  }
 
   const fetchTrash = useCallback(async () => {
     try {
@@ -98,17 +132,20 @@ export function AssetsPanel({
     void fetchTrash()
   }, [fetchTrash])
 
-  // Real-time prepend when a new asset arrives via SSE broadcast.
+  // Real-time prepend once per newly arrived SSE asset (never re-fires on filter edits).
   useEffect(() => {
-    if (!latestAsset) return
-    const hasFilters = Boolean(q.trim() || workflow || checkpoint.trim() || aspect || favoriteOnly)
-    if (hasFilters) {
-      void fetchAssets(0, false)
+    if (!latestAsset || latestAsset.id === lastHandledAssetIdRef.current) return
+    lastHandledAssetIdRef.current = latestAsset.id
+    if (filterStateRef.current.hasFilters) {
+      void filterStateRef.current.fetchAssets(0, false)
       return
     }
-    setItems(prev => (prev.some(i => i.id === latestAsset.id) ? prev : [latestAsset, ...prev]))
-    setTotal(prev => prev + 1)
-  }, [latestAsset, q, workflow, checkpoint, aspect, favoriteOnly, fetchAssets])
+    setItems(prev => {
+      if (prev.some(i => i.id === latestAsset.id)) return prev
+      setTotal(t => t + 1)
+      return [latestAsset, ...prev]
+    })
+  }, [latestAsset])
 
   const handleToggleFavorite = async (asset: AssetItemDto): Promise<void> => {
     try {
@@ -117,6 +154,14 @@ export function AssetsPanel({
         if (favoriteOnly && !updated.favorite) return prev.filter(i => i.id !== updated.id)
         return prev.map(i => (i.id === updated.id ? updated : i))
       })
+      if (favoriteOnly && !updated.favorite) {
+        setSelectedIds(prev => {
+          if (!prev.has(updated.id)) return prev
+          const next = new Set(prev)
+          next.delete(updated.id)
+          return next
+        })
+      }
     } catch (err) {
       showToast(err instanceof Error ? err.message : '收藏更新失败')
     }
@@ -126,6 +171,12 @@ export function AssetsPanel({
     try {
       await api.trashAsset(asset.id)
       setItems(prev => prev.filter(i => i.id !== asset.id))
+      setSelectedIds(prev => {
+        if (!prev.has(asset.id)) return prev
+        const next = new Set(prev)
+        next.delete(asset.id)
+        return next
+      })
       setTotal(prev => Math.max(0, prev - 1))
       void fetchTrash()
       showToast('已移入回收站')
@@ -136,7 +187,8 @@ export function AssetsPanel({
 
   const handleBatchTrash = async (): Promise<void> => {
     const ids = [...selectedIds]
-    if (ids.length === 0) return
+    if (ids.length === 0 || batchBusy || exportingZip) return
+    setBatchBusy(true)
     try {
       const res = await api.trashAssetsBatch(ids)
       const idSet = new Set(ids)
@@ -148,8 +200,83 @@ export function AssetsPanel({
       showToast(`已移入回收站（${res.trashed} 项）`)
     } catch (err) {
       showToast(err instanceof Error ? err.message : '批量删除失败')
+    } finally {
+      if (mountedRef.current) setBatchBusy(false)
     }
   }
+
+  const handleToggleSelectAll = (): void => {
+    if (batchBusy || exportingZip) return
+    const allLoadedSelected = items.length > 0 && items.every(i => selectedIds.has(i.id))
+    if (allLoadedSelected) {
+      setSelectedIds(new Set())
+    } else {
+      setSelectedIds(new Set(items.map(i => i.id)))
+    }
+  }
+
+  const handleBatchFavorite = async (favorite: boolean): Promise<void> => {
+    const ids = [...selectedIds]
+    if (ids.length === 0 || batchBusy || exportingZip) return
+    setBatchBusy(true)
+    try {
+      const res = await api.favoriteAssetsBatch(ids, favorite)
+      const idSet = new Set(ids)
+      setItems(prev => {
+        if (favoriteOnly && !favorite) return prev.filter(i => !idSet.has(i.id))
+        return prev.map(i => (idSet.has(i.id) ? { ...i, favorite } : i))
+      })
+      if (favoriteOnly && !favorite) {
+        setTotal(prev => Math.max(0, prev - res.updated))
+        setSelectedIds(prev => new Set([...prev].filter(id => !idSet.has(id))))
+      }
+      showToast(favorite ? `已收藏 ${res.updated} 项` : `已取消收藏 ${res.updated} 项`)
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '批量收藏更新失败')
+    } finally {
+      if (mountedRef.current) setBatchBusy(false)
+    }
+  }
+
+  const handleBatchExportZip = async (): Promise<void> => {
+    const ids = [...selectedIds]
+    if (ids.length === 0 || batchBusy || exportingZip) return
+    setExportingZip(true)
+    const ac = new AbortController()
+    zipAbortRef.current = ac
+    try {
+      const { blob, filename, exportedCount } = await api.exportAssetsZip(ids, stripMetadata, ac.signal)
+      if (!mountedRef.current || ac.signal.aborted) return
+      const url = URL.createObjectURL(blob)
+      try {
+        const a = document.createElement('a')
+        a.href = url
+        a.download = filename
+        a.style.display = 'none'
+        document.body.appendChild(a)
+        a.click()
+        document.body.removeChild(a)
+      } finally {
+        setTimeout(() => URL.revokeObjectURL(url), 1000)
+      }
+      showToast(
+        stripMetadata
+          ? `已打包下载 ${exportedCount} 个资产（已去除元数据）`
+          : `已打包下载 ${exportedCount} 个资产`,
+      )
+    } catch (err) {
+      if (mountedRef.current && !ac.signal.aborted) {
+        showToast(err instanceof Error ? err.message : '打包下载失败')
+      }
+    } finally {
+      if (zipAbortRef.current === ac) zipAbortRef.current = null
+      if (mountedRef.current) setExportingZip(false)
+    }
+  }
+
+  const selectedItems = items.filter(i => selectedIds.has(i.id))
+  const allSelected = items.length > 0 && selectedItems.length === items.length
+  const allSelectedFavorited = selectedItems.length > 0 && selectedItems.every(i => i.favorite)
 
   return (
     <div className="flex h-full flex-col">
@@ -165,6 +292,11 @@ export function AssetsPanel({
         trashCount={trashTotal}
         selecting={selecting}
         selectedCount={selectedIds.size}
+        allSelected={allSelected}
+        allSelectedFavorited={allSelectedFavorited}
+        stripMetadata={stripMetadata}
+        batchBusy={batchBusy}
+        exportingZip={exportingZip}
         expanded={expanded}
         loading={loading}
         onChangeQ={setQ}
@@ -176,6 +308,10 @@ export function AssetsPanel({
           setSelecting(v => !v)
           setSelectedIds(new Set())
         }}
+        onToggleSelectAll={handleToggleSelectAll}
+        onBatchFavorite={fav => void handleBatchFavorite(fav)}
+        onBatchExportZip={() => void handleBatchExportZip()}
+        onToggleStripMetadata={() => setStripMetadata(v => !v)}
         onBatchTrash={() => void handleBatchTrash()}
         onRefresh={() => {
           void fetchAssets(0, false)
@@ -207,6 +343,7 @@ export function AssetsPanel({
               selectedIds={selectedIds}
               disabled={disabled}
               onToggleSelect={id => {
+                if (batchBusy || exportingZip) return
                 setSelectedIds(prev => {
                   const next = new Set(prev)
                   if (next.has(id)) next.delete(id)
