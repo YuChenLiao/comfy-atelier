@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from 'react'
-import type { AtelierSseEvent } from '@atelier/shared'
+import type { AtelierSseEvent, PendingInteractionDto } from '@atelier/shared'
 
 export interface ActiveToolCallView {
   callId: string
@@ -12,6 +12,7 @@ export interface ConversationStreamState {
   streamingText: string
   streamingReasoning: string
   activeToolCalls: ActiveToolCallView[]
+  pendingInteraction: PendingInteractionDto | null
   abortController: AbortController | null
 }
 
@@ -23,6 +24,7 @@ function emptyStreamState(): ConversationStreamState {
     streamingText: '',
     streamingReasoning: '',
     activeToolCalls: [],
+    pendingInteraction: null,
     abortController: null,
   }
 }
@@ -59,6 +61,7 @@ export function useConversationStreams(activeId: string | null) {
         streamingText: '',
         streamingReasoning: '',
         activeToolCalls: [],
+        pendingInteraction: null,
         abortController,
       }))
     },
@@ -75,9 +78,39 @@ export function useConversationStreams(activeId: string | null) {
               streamingText: '',
               streamingReasoning: '',
               activeToolCalls: [],
+              pendingInteraction: prev.pendingInteraction,
               abortController: null,
             },
       )
+    },
+    [updateStream],
+  )
+
+  const syncRemotePendingInteraction = useCallback(
+    (conversationId: string, interaction: PendingInteractionDto | null) => {
+      updateStream(conversationId, prev => {
+        // Never let a stale remote snapshot/handshake wipe a live interaction owned by this tab's POST /chat.
+        if (!interaction && prev.abortController !== null && prev.pendingInteraction !== null) {
+          return prev
+        }
+        if (!interaction && !prev.isStreaming && !prev.streamingText && !prev.streamingReasoning && prev.activeToolCalls.length === 0) {
+          return null
+        }
+        return { ...prev, pendingInteraction: interaction }
+      })
+    },
+    [updateStream],
+  )
+
+  const clearPendingInteraction = useCallback(
+    (conversationId: string, interactionId: string) => {
+      updateStream(conversationId, prev => {
+        if (prev.pendingInteraction?.id !== interactionId) return prev
+        if (!prev.isStreaming && !prev.streamingText && !prev.streamingReasoning && prev.activeToolCalls.length === 0) {
+          return null
+        }
+        return { ...prev, pendingInteraction: null }
+      })
     },
     [updateStream],
   )
@@ -119,6 +152,20 @@ export function useConversationStreams(activeId: string | null) {
           updateStream(conversationId, prev => ({
             ...prev,
             activeToolCalls: prev.activeToolCalls.filter(tc => tc.callId !== ev.callId),
+            pendingInteraction: prev.pendingInteraction?.callId === ev.callId ? null : prev.pendingInteraction,
+          }))
+          break
+        case 'interaction_required':
+          updateStream(conversationId, prev => ({
+            ...prev,
+            isStreaming: true,
+            pendingInteraction: ev.interaction,
+          }))
+          break
+        case 'interaction_resolved':
+          updateStream(conversationId, prev => ({
+            ...prev,
+            pendingInteraction: prev.pendingInteraction?.id === ev.interactionId ? null : prev.pendingInteraction,
           }))
           break
         case 'message_committed':
@@ -127,7 +174,7 @@ export function useConversationStreams(activeId: string | null) {
           }
           break
         case 'turn_end':
-          updateStream(conversationId, prev => (prev.abortController ? prev : null))
+          updateStream(conversationId, prev => (prev.abortController ? { ...prev, pendingInteraction: null } : null))
           break
         default:
           break
@@ -144,6 +191,7 @@ export function useConversationStreams(activeId: string | null) {
             ...prev,
             isStreaming: false,
             activeToolCalls: [],
+            pendingInteraction: null,
             abortController: null,
           }
         }
@@ -192,9 +240,12 @@ export function useConversationStreams(activeId: string | null) {
     streamingText: active?.streamingText ?? '',
     streamingReasoning: active?.streamingReasoning ?? '',
     activeToolCalls: active?.activeToolCalls ?? EMPTY_TOOL_CALLS,
+    pendingInteraction: active?.pendingInteraction ?? null,
     streamingIds,
     beginStream,
     beginRemoteStream,
+    syncRemotePendingInteraction,
+    clearPendingInteraction,
     applyStreamEvent,
     finishStream,
     clearStream,

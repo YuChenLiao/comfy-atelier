@@ -245,6 +245,8 @@ export function App() {
           streamingText={session.streams.streamingText}
           streamingReasoning={session.streams.streamingReasoning}
           activeToolCalls={session.streams.activeToolCalls}
+          pendingInteraction={session.streams.pendingInteraction}
+          onRespondInteraction={session.respondInteraction}
           isStreaming={session.streams.isStreaming}
           disabled={session.isBusy}
           onOpenLightbox={(artifact, run) => setLightbox({ kind: 'run', items: [{ promptId: run.promptId, artifact, fallbackRun: run }], index: 0 })}
@@ -289,6 +291,7 @@ export function App() {
           models={session.models}
           provider={session.provider}
           thinkingLevel={session.thinkingLevel}
+          approvalMode={session.settings?.approvalMode}
           contextInfo={session.contextInfo}
           compacting={session.compacting}
           onCompactContext={() => void session.compactConversation()}
@@ -309,6 +312,7 @@ export function App() {
             if (session.activeId) void session.updateConversationThinkingLevel(session.activeId, nextLevel)
             else session.setThinkingLevel(nextLevel)
           }}
+          onApprovalModeChange={mode => void session.updateApprovalMode(mode)}
           onSend={(text, attachments, assetIds, materialRefs, regionEdits) => {
             const staged = session.activeId ? null : prompts.pendingModeId
             if (staged) prompts.setPendingModeId(null)
@@ -417,6 +421,7 @@ export function App() {
           onPromptsMutated={() => void prompts.refresh()}
           onDefaultModeApplied={handleDefaultModeApplied}
           onStartModeCreator={() => void session.createConversation(false, { modeId: 'mode-creator' })}
+          activeConversationId={session.activeId}
         />
       )}
 

@@ -148,6 +148,7 @@ export function useChatSession(opts?: {
         } else if (!detail.activeTurn) {
           streams.clearRemoteStream(activeId)
         }
+        streams.syncRemotePendingInteraction(activeId, detail.pendingInteraction ?? null)
       } catch (err) {
         if (ac.signal.aborted || seq !== loadSeqRef.current) return
         setErrorBanner(`加载会话失败：${err instanceof Error ? err.message : String(err)}`)
@@ -173,6 +174,7 @@ export function useChatSession(opts?: {
       } else if (!detail.activeTurn) {
         streams.clearRemoteStream(conversationId)
       }
+      streams.syncRemotePendingInteraction(conversationId, detail.pendingInteraction ?? null)
     }).catch(() => {})
   }, [streams])
 
@@ -181,6 +183,7 @@ export function useChatSession(opts?: {
     ownTurnIdsRef,
     onRemoteTurnActive: convId => streams.beginRemoteStream(convId),
     onRemoteTurnIdle: convId => streams.clearRemoteStream(convId),
+    onPendingInteraction: (convId, interaction) => streams.syncRemotePendingInteraction(convId, interaction),
     onRemoteTurnEvent: (convId, ev) => {
       streams.applyStreamEvent(convId, ev)
       if (ev.type === 'tool_call_end' && !ev.isError) {
@@ -442,7 +445,7 @@ export function useChatSession(opts?: {
     activeIdRef, isLoadingRef, ownTurnIdsRef, onSkillsMutatedRef,
     provider, model, thinkingLevel, streams,
     setMessages, setConversations, setActiveId, setRunsByPromptId,
-    setPipelines, setMemoryProposals, setWorkflows, setWorkbench, setErrorBanner,
+    setPipelines, setMemoryProposals, setWorkflows, setWorkbench, setSettings, setErrorBanner,
     refreshConversations, refreshWorkbench, reloadConversationSnapshot,
   })
 
@@ -482,5 +485,6 @@ export function useChatSession(opts?: {
     sendMessage, rerunRun: actions.rerunRun, rerunAsset: actions.rerunAsset, handleDirectRunSubmitted: actions.handleDirectRunSubmitted,
     regenerateTurn: actions.regenerateTurn, forkConversation: actions.forkConversation, compactConversation: actions.compactConversation,
     renameConversation: actions.renameConversation, togglePinConversation: actions.togglePinConversation,
+    respondInteraction: actions.respondInteraction, updateApprovalMode: actions.updateApprovalMode,
   }
 }

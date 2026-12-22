@@ -1,17 +1,20 @@
 import { useCallback, useRef, useState } from 'react'
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react'
 import type {
+  ApprovalMode,
   AssetItemDto,
   AtelierSseEvent,
   CompactConversationResult,
   ConversationDto,
   DirectRunResult,
   GenerationRunDto,
+  InteractionResponsePayload,
   LlmProviderId,
   LlmThinkingLevel,
   MemoryProposalDto,
   MessageDto,
   PipelineRunDto,
+  PublicSettings,
   RunArtifact,
   WorkbenchStatusDto,
   WorkflowListItemDto,
@@ -44,6 +47,7 @@ export interface ConversationActionsDeps {
   setMemoryProposals: Dispatch<SetStateAction<MemoryProposalDto[]>>
   setWorkflows: Dispatch<SetStateAction<WorkflowListItemDto[]>>
   setWorkbench: Dispatch<SetStateAction<WorkbenchStatusDto | null>>
+  setSettings: Dispatch<SetStateAction<PublicSettings | null>>
   setErrorBanner: Dispatch<SetStateAction<string>>
   refreshConversations: () => Promise<void>
   refreshWorkbench: () => void
@@ -64,6 +68,7 @@ export function useConversationActions(deps: ConversationActionsDeps) {
   const [compactingId, setCompactingId] = useState<string | null>(null)
   const compactingIdRef = useRef<string | null>(null)
   const pinningIdsRef = useRef<Set<string>>(new Set())
+  const approvalSeqRef = useRef(0)
 
   const regenerateTurn = useCallback(async (opts?: { messageId?: string; editedText?: string }): Promise<boolean> => {
     const d = depsRef.current
@@ -310,6 +315,48 @@ export function useConversationActions(deps: ConversationActionsDeps) {
     }
   }, [])
 
+  const respondInteraction = useCallback(async (
+    interactionId: string,
+    payload: InteractionResponsePayload,
+    conversationId?: string,
+  ): Promise<boolean> => {
+    const targetId = conversationId || depsRef.current.activeIdRef.current
+    if (!targetId) return false
+    try {
+      if (depsRef.current.activeIdRef.current === targetId) depsRef.current.setErrorBanner('')
+      await api.respondInteraction(targetId, interactionId, payload)
+      depsRef.current.streams.clearPendingInteraction(targetId, interactionId)
+      return true
+    } catch (err) {
+      if (depsRef.current.activeIdRef.current === targetId) {
+        depsRef.current.setErrorBanner(`提交交互响应失败：${err instanceof Error ? err.message : String(err)}`)
+      }
+      return false
+    }
+  }, [])
+
+  const updateApprovalMode = useCallback(async (approvalMode: ApprovalMode): Promise<void> => {
+    const seq = ++approvalSeqRef.current
+    let previousMode: ApprovalMode | undefined
+    depsRef.current.setSettings(prev => {
+      if (!prev) return prev
+      previousMode = prev.approvalMode
+      return { ...prev, approvalMode }
+    })
+    try {
+      depsRef.current.setErrorBanner('')
+      const next = await api.updateSettings({ approvalMode })
+      if (seq === approvalSeqRef.current) {
+        depsRef.current.setSettings(next)
+      }
+    } catch (err) {
+      if (seq === approvalSeqRef.current) {
+        depsRef.current.setSettings(prev => (prev ? { ...prev, approvalMode: previousMode ?? 'expensive_only' } : prev))
+        depsRef.current.setErrorBanner(`更新审批模式失败：${err instanceof Error ? err.message : String(err)}`)
+      }
+    }
+  }, [])
+
   return {
     compactingId,
     regenerateTurn,
@@ -317,6 +364,8 @@ export function useConversationActions(deps: ConversationActionsDeps) {
     compactConversation,
     renameConversation,
     togglePinConversation,
+    respondInteraction,
+    updateApprovalMode,
     handleDirectRunSubmitted,
     rerunRun,
     rerunAsset,

@@ -16,8 +16,10 @@ import type { RagSearchService } from '../rag/rag-search.service.js'
 import type { VlmCritiqueService } from '../vision/vlm-critique.service.js'
 import type { WorkbenchService } from '../workbench/workbench.service.js'
 import { buildSystemPrompt } from './agent-prompts.js'
+import { createAskUserTool } from './ask-user-tool.js'
 import { createAtelierNativeTools, wrapCoreMaterialTool } from './atelier-tools.js'
 import type { SequencedMessage } from './context-compactor.js'
+import type { InteractionGateService } from './interaction-gate.service.js'
 import { createMemoryTools } from './memory-tools.js'
 import { createPipelineTools } from './pipeline-tools.js'
 import { createReadSkillTool, createSaveCreativeModeTool } from './skill-tools.js'
@@ -67,6 +69,8 @@ export function assembleAgentTools(opts: {
   activeModeSnapshot?: ConversationModeSnapshot | null
   allowMaterialize: boolean
   preferredVisionTarget?: { provider: LlmProviderId; model: string }
+  interactionGate?: InteractionGateService
+  askUserEmit?: (event: AtelierSseEvent) => void
 }): ToolSpec[] {
   const coreTools = opts.workbench
     .getTools()
@@ -80,6 +84,9 @@ export function assembleAgentTools(opts: {
       ...(opts.vision ? { vision: opts.vision, preferredVisionTarget: opts.preferredVisionTarget } : {}),
       allowMaterialize: opts.allowMaterialize,
     }),
+    ...(opts.interactionGate && opts.askUserEmit
+      ? [createAskUserTool({ interactionGate: opts.interactionGate, emit: opts.askUserEmit })]
+      : []),
     ...(opts.prompts
       ? [createReadSkillTool(opts.prompts, opts.activeModeSnapshot), createSaveCreativeModeTool(opts.prompts)]
       : []),

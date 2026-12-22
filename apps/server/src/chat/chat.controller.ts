@@ -1,9 +1,10 @@
-import { Body, Controller, Get, Inject, NotFoundException, Param, Post, Res } from '@nestjs/common'
+import { Body, Controller, Delete, Get, Inject, NotFoundException, Param, Post, Res } from '@nestjs/common'
 import type { Response } from 'express'
 import { eq } from 'drizzle-orm'
 import type { AtelierSseEvent, CompactConversationResult } from '@atelier/shared'
 import { AgentLoopService } from '../agent/agent-loop.service.js'
 import { ConversationTurnLock } from '../agent/conversation-turn-lock.service.js'
+import { InteractionGateService } from '../agent/interaction-gate.service.js'
 import { parseRegenerateRequest } from '../agent/turn-regenerate.js'
 import { DRIZZLE } from '../database/database.module.js'
 import type { AtelierDb } from '../database/database.module.js'
@@ -19,6 +20,7 @@ export class ChatController {
     @Inject(AgentLoopService) private readonly agent: AgentLoopService,
     @Inject(ConversationTurnLock) private readonly turnLock: ConversationTurnLock,
     @Inject(ConversationEventBus) private readonly eventBus: ConversationEventBus,
+    @Inject(InteractionGateService) private readonly interactions: InteractionGateService,
   ) {}
 
   private async runSseTurn(
@@ -81,6 +83,41 @@ export class ChatController {
     return this.agent.compactConversation(assertUuid(id))
   }
 
+  @Post(':id/interactions/:interactionId/respond')
+  respondInteraction(
+    @Param('id') id: string,
+    @Param('interactionId') interactionId: string,
+    @Body() body: unknown,
+  ) {
+    return this.interactions.respond(assertUuid(id), assertUuid(interactionId, 'interactionId'), body)
+  }
+
+  @Get(':id/permissions/session')
+  async getSessionPermissions(@Param('id') id: string): Promise<{ scopes: string[] }> {
+    const convId = assertUuid(id)
+    const [conv] = await this.db
+      .select({ id: conversations.id })
+      .from(conversations)
+      .where(eq(conversations.id, convId))
+    if (!conv) {
+      throw new NotFoundException(`找不到会话：${convId}`)
+    }
+    return { scopes: this.interactions.getSessionAllowedScopes(convId) }
+  }
+
+  @Delete(':id/permissions/session')
+  async clearSessionPermissions(@Param('id') id: string): Promise<{ ok: true; cleared: number }> {
+    const convId = assertUuid(id)
+    const [conv] = await this.db
+      .select({ id: conversations.id })
+      .from(conversations)
+      .where(eq(conversations.id, convId))
+    if (!conv) {
+      throw new NotFoundException(`找不到会话：${convId}`)
+    }
+    return { ok: true, cleared: this.interactions.clearSessionScopes(convId) }
+  }
+
   @Get(':id/events')
   async events(@Param('id') id: string, @Res() res: Response): Promise<void> {
     if (!UUID_RE.test(id)) {
@@ -105,6 +142,7 @@ export class ChatController {
       type: 'connected',
       conversationId: id,
       activeTurn: this.turnLock.getActiveTurn(id),
+      pendingInteraction: this.interactions.getPendingForConversation(id),
     }
     res.write(`data: ${JSON.stringify(handshake)}\n\n`)
     this.eventBus.subscribeSse(id, res)

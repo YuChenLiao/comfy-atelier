@@ -14,6 +14,8 @@ import type {
   DiscoverModelsResult,
   ForkConversationInput,
   GenerationRunDto,
+  InteractionOutcome,
+  InteractionResponsePayload,
   LlmProviderId,
   MaterialCollectionHitDto,
   MaterialHitDto,
@@ -24,6 +26,7 @@ import type {
   MemoryProposalDto,
   MessageDto,
   ModelInfo,
+  PendingInteractionDto,
   PipelineRunDto,
   PublicSettings,
   RunStatusDto,
@@ -71,6 +74,7 @@ export const api = {
       pipelines?: PipelineRunDto[]
       memoryProposals?: MemoryProposalDto[]
       activeTurn?: ActiveTurnInfo | null
+      pendingInteraction?: PendingInteractionDto | null
     }>(
       `/api/conversations/${encodeURIComponent(id)}`,
       signal ? { signal } : undefined,
@@ -96,6 +100,24 @@ export const api = {
     requestJson<CompactConversationResult>(`/api/conversations/${encodeURIComponent(id)}/compact`, {
       method: 'POST',
     }),
+  respondInteraction: (conversationId: string, interactionId: string, payload: InteractionResponsePayload) =>
+    requestJson<{ ok: true; interactionId: string; outcome: InteractionOutcome }>(
+      `/api/conversations/${encodeURIComponent(conversationId)}/interactions/${encodeURIComponent(interactionId)}/respond`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    ),
+  getSessionPermissions: (conversationId: string, signal?: AbortSignal) =>
+    requestJson<{ scopes: string[] }>(
+      `/api/conversations/${encodeURIComponent(conversationId)}/permissions/session`,
+      signal ? { signal } : undefined,
+    ),
+  clearSessionPermissions: (conversationId: string) =>
+    requestJson<{ ok: true; cleared: number }>(
+      `/api/conversations/${encodeURIComponent(conversationId)}/permissions/session`,
+      { method: 'DELETE' },
+    ),
 
   getRunStatus: (promptId: string, signal?: AbortSignal) =>
     requestJson<RunStatusDto>(

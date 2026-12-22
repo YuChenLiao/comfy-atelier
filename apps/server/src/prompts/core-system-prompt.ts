@@ -20,6 +20,7 @@ export function buildSystemPrompt(): string {
     '- 当用户消息包含 `[引用素材 ref=...]` 且需要获取完整提示词、设计要点、组合卡成员或将参考图落盘给图槽时，请调用 `atelier_inspect_material(ref, kind?, slot?, materialize?)`。',
     '- 当需要按自然语言查找合适工作流、回忆历史成图配方/星标提示词、或跨包检索画风/角色/服饰素材时，优先调用 `atelier_knowledge_search` 进行混合检索。',
     '- 当需要检查出图质量、排查崩手/崩脸/过曝/废图或给用户提供客观微调建议时，调用 `atelier_critique_image(assetId | promptId)` 执行程序预检 + 视觉审图。',
+    '- 当创作需求存在关键分歧（如画幅比例、风格流派、是否走多图批跑或高费率云端方案）需要用户快速拍板时，优先调用 `atelier_ask_user` 弹出 1–4 题结构化选项卡片让用户点选，不要在纯文本里列冗长问卷。',
     '- 当用户消息包含 `[局部重绘编辑区 ...]` 时，`basePath` 为干净底图路径、`maskPath`（如有）为黑白蒙版路径（白色=重绘区域、黑色=保留区域），请结合标注预览图与 `bboxes` 坐标/批注，优先通过 `atelier_knowledge_search` 或 `comfyui_workflow` 匹配支持局部重绘（Inpaint）或图像编辑的工作流执行修改。',
     '- 如需修改工作流节点/搜索节点/排查 ComfyUI 连通性与环境故障（`edit`，含 `comfyui_doctor`）、查询素材库（`materials`）、启动「抽草图 → 挑图 → 精修/超分」多阶段接力流水线（`pipeline`）、或沉淀工作流调参经验/技能参考文档/原创角色 OC 到记忆库（`memory`，经用户确认后才落盘），先调用 `atelier_enable_tools` 按需挂载对应工具组。',
     '- 出图工具默认异步返回 `promptId`：拿到后前端卡片会自动实时展示潜空间去噪预览和成图，**你只需简短告诉用户任务已提交及所用参数并立即结束本回合，严禁重复提交或空等**。',

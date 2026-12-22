@@ -1,3 +1,4 @@
+import type { AgentPermissionSettings, ApprovalMode } from './interactions.js'
 import type { EmbeddingPublicSettings, UpdateEmbeddingSettingsRequest } from './rag.js'
 
 export type CloudProviderId = 'comfy-cloud' | 'runninghub' | 'custom-comfy'
@@ -47,6 +48,8 @@ export interface PublicSettings {
   autoCritiqueRetry?: boolean
   samplingPreset?: LlmSamplingPreset
   defaultThinkingLevel?: LlmThinkingLevel
+  approvalMode?: ApprovalMode
+  permissions?: AgentPermissionSettings
   providers: Record<LlmProviderId, ProviderStatus>
   database: {
     driver: 'pglite' | 'postgres'
@@ -63,6 +66,8 @@ export interface UpdateSettingsInput {
   autoCritiqueRetry?: boolean
   samplingPreset?: LlmSamplingPreset
   defaultThinkingLevel?: LlmThinkingLevel
+  approvalMode?: ApprovalMode
+  permissions?: AgentPermissionSettings
   deepseekApiKey?: string
   deepseekBaseUrl?: string
   geminiApiKey?: string

@@ -1,6 +1,6 @@
 import { forwardRef, useImperativeHandle, useRef, useState } from 'react'
 import { Upload } from 'lucide-react'
-import type { AssetItemDto, LlmProviderId, LlmThinkingLevel, ModelInfo, PromptSkillDto, RegionEditInput } from '@atelier/shared'
+import type { ApprovalMode, AssetItemDto, LlmProviderId, LlmThinkingLevel, ModelInfo, PromptSkillDto, RegionEditInput } from '@atelier/shared'
 import { api } from '../../api/client.js'
 import { materialRefKey } from '../materials/index.js'
 import type { MaterialRefSelection } from '../materials/index.js'
@@ -52,8 +52,10 @@ interface ComposerProps {
   models?: ModelInfo[]
   provider?: LlmProviderId
   thinkingLevel?: LlmThinkingLevel
+  approvalMode?: ApprovalMode
   onModelSelect?: (modelId: string, provider?: LlmProviderId) => void
   onThinkingLevelChange?: (level: LlmThinkingLevel) => void
+  onApprovalModeChange?: (mode: ApprovalMode) => void
   contextInfo?: ComposerContextInfo
   compacting?: boolean
   onCompactContext?: () => void
@@ -81,8 +83,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     models = [],
     provider,
     thinkingLevel,
+    approvalMode,
     onModelSelect,
     onThinkingLevelChange,
+    onApprovalModeChange,
     contextInfo,
     compacting,
     onCompactContext,
@@ -414,11 +418,13 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           models={models}
           provider={provider}
           thinkingLevel={thinkingLevel}
+          approvalMode={approvalMode}
           contextInfo={contextInfo}
           compacting={compacting}
           onFilesSelected={files => void handleFiles(files)}
           onModelSelect={onModelSelect}
           onThinkingLevelChange={onThinkingLevelChange}
+          onApprovalModeChange={onApprovalModeChange}
           onCompactContext={onCompactContext}
           onSubmit={submit}
           onStop={onStop}

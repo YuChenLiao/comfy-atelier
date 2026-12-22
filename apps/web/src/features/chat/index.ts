@@ -1,6 +1,7 @@
 export { ChatTimeline } from './ChatTimeline.js'
 export { Composer } from './Composer.js'
 export type { AttachedImage, AttachedMedia, ComposerHandle } from './Composer.js'
+export { InteractionCard } from './InteractionCard.js'
 export { RegionEditBubbleCard } from './RegionEditBubbleCard.js'
 export { extractMemoryProposalFromToolResult } from './session-helpers.js'
 export { useChatSession } from './useChatSession.js'

@@ -13,6 +13,7 @@ export const BASE_TOOL_NAMES = [
   'comfyui_rerun',
   'atelier_knowledge_search',
   'atelier_critique_image',
+  'atelier_ask_user',
 ] as const
 
 const DYNAMIC_GROUPS: readonly DynamicToolGroup[] = ['edit', 'materials', 'pipeline', 'memory']

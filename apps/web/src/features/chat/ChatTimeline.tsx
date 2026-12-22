@@ -7,9 +7,11 @@ import type {
   AssetRefPart,
   ContextCompactionSummary,
   GenerationRunDto,
+  InteractionResponsePayload,
   MaterialRefPart,
   MemoryProposalDto,
   MessageDto,
+  PendingInteractionDto,
   PipelineRunDto,
   PromptSkillDto,
   RunArtifact,
@@ -21,6 +23,7 @@ import { parsePipelineToolResult, PipelineCard } from '../pipelines/index.js'
 import { GenerationRunCard, parseBatchToolResult } from '../runs/index.js'
 import type { BatchAddToChatOutcome, BatchLightboxItem, DirectRunDraft, ParsedBatchResult } from '../runs/index.js'
 import { EmptyWelcomeView, ReasoningBlock } from './EmptyWelcomeView.js'
+import { InteractionCard } from './InteractionCard.js'
 import { ToolMessageBlock } from './ToolMessageBlock.js'
 import { UserMessageBubble } from './UserMessageBubble.js'
 
@@ -33,6 +36,7 @@ function formatToolDisplayName(name: string): string {
   if (name === 'atelier_get_pipeline') return '查询流水线进度'
   if (name === 'atelier_cancel_pipeline') return '取消接力流水线'
   if (name === 'atelier_propose_memory_update') return '提交记忆沉淀提案'
+  if (name === 'atelier_ask_user') return '等待你的选择'
   return name
 }
 
@@ -44,6 +48,8 @@ interface ChatTimelineProps {
   streamingText: string
   streamingReasoning: string
   activeToolCalls: Array<{ callId: string; name: string; progress?: { value: number; max: number } }>
+  pendingInteraction?: PendingInteractionDto | null
+  onRespondInteraction?: (interactionId: string, payload: InteractionResponsePayload, conversationId?: string) => Promise<boolean>
   isStreaming: boolean
   disabled?: boolean
   onOpenLightbox: (artifact: RunArtifact, run: RunStatusDto) => void
@@ -91,6 +97,8 @@ export function ChatTimeline({
   streamingText,
   streamingReasoning,
   activeToolCalls,
+  pendingInteraction,
+  onRespondInteraction,
   isStreaming,
   disabled,
   onOpenLightbox,
@@ -129,7 +137,7 @@ export function ChatTimeline({
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages.length, runsByPromptId.size, streamingText, streamingReasoning, activeToolCalls.length])
+  }, [messages.length, runsByPromptId.size, streamingText, streamingReasoning, activeToolCalls.length, pendingInteraction?.id])
 
   const {
     renderedPromptIds,
@@ -465,6 +473,11 @@ export function ChatTimeline({
                 </div>
               )}
             </div>
+          </div>
+        )}
+        {pendingInteraction && onRespondInteraction && (
+          <div className="pl-10">
+            <InteractionCard key={pendingInteraction.id} interaction={pendingInteraction} onRespond={onRespondInteraction} />
           </div>
         )}
         <div ref={bottomRef} />

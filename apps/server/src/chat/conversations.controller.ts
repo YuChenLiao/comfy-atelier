@@ -22,6 +22,7 @@ import type {
   LlmThinkingLevel,
   MemoryProposalDto,
   MessageDto,
+  PendingInteractionDto,
   PipelineRunDto,
   UpdateConversationInput,
 } from '@atelier/shared'
@@ -32,6 +33,7 @@ import { SettingsService } from '../settings/settings.service.js'
 import { toMessageDto } from '../agent/agent-prompts.js'
 import { ConversationTurnLock } from '../agent/conversation-turn-lock.service.js'
 import { FollowupQueueService } from '../agent/followup-queue.service.js'
+import { InteractionGateService } from '../agent/interaction-gate.service.js'
 import { AssetsService } from '../assets/assets.service.js'
 import { assertUuid } from '../http-security.js'
 import { ALLOWED_THINKING_LEVELS, parseThinkingLevel } from '../llm/llm-thinking.js'
@@ -77,6 +79,7 @@ export class ConversationsController {
     @Optional() @Inject(PromptsService) private readonly prompts?: PromptsService,
     @Optional() @Inject(PipelinesService) private readonly pipelines?: PipelinesService,
     @Optional() @Inject(MemoryService) private readonly memory?: MemoryService,
+    @Optional() @Inject(InteractionGateService) private readonly interactions?: InteractionGateService,
   ) {}
 
   private async buildModeNameMap(): Promise<Map<string, string>> {
@@ -148,6 +151,7 @@ export class ConversationsController {
     pipelines: PipelineRunDto[]
     memoryProposals: MemoryProposalDto[]
     activeTurn: ActiveTurnInfo | null
+    pendingInteraction: PendingInteractionDto | null
   }> {
     const cleanId = assertUuid(id)
     const [conv] = await this.db
@@ -207,6 +211,7 @@ export class ConversationsController {
       pipelines: pipelineList,
       memoryProposals: proposalList,
       activeTurn: this.turnLock.getActiveTurn(cleanId),
+      pendingInteraction: this.interactions?.getPendingForConversation(cleanId) ?? null,
     }
   }
 
@@ -325,6 +330,7 @@ export class ConversationsController {
     try {
       this.followupQueue.discard(cleanId)
       this.pipelines?.discardConversation(cleanId)
+      this.interactions?.clearSessionScopes(cleanId)
       await this.db.delete(conversations).where(eq(conversations.id, cleanId))
       return { ok: true }
     } finally {

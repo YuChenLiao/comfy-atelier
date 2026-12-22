@@ -1,6 +1,8 @@
 import { BadRequestException, Inject, Injectable } from '@nestjs/common'
 import type { OnModuleInit } from '@nestjs/common'
 import type {
+  AgentPermissionSettings,
+  ApprovalMode,
   EmbeddingOnnxDtype,
   EmbeddingProviderKind,
   EmbeddingPublicSettings,
@@ -17,6 +19,24 @@ import { DB_META, DRIZZLE } from '../database/database.module.js'
 import type { AtelierDb, DatabaseMeta } from '../database/database.module.js'
 import { appSettings } from '../database/schema.js'
 import { assertCredentialUrlBinding, normalizeBaseUrl, resolvePairedCredential } from '../llm-target.js'
+import { validateEmbeddingSettingsPatch } from './embedding-settings-validator.js'
+import type { ValidatedEmbeddingPatch } from './embedding-settings-validator.js'
+import {
+  APPROVAL_MODES,
+  DEFAULT_AGENT_PERMISSIONS,
+  defaultEmbeddingModel,
+  maskKey,
+  parseAgentPermissions,
+  parseApprovalMode,
+  parseEmbeddingDtype,
+  parseEmbeddingProvider,
+  parseReactiveFollowup,
+  parseSamplingPreset,
+  parseThinkingLevel,
+  SAMPLING_PRESETS,
+  THINKING_LEVELS,
+  validateAgentPermissionsInput,
+} from './settings-parsers.js'
 
 export interface ResolvedEmbeddingSettings {
   provider: EmbeddingProviderKind
@@ -36,51 +56,12 @@ export interface ResolvedRuntimeSettings {
   autoCritiqueRetry: boolean
   samplingPreset: LlmSamplingPreset
   defaultThinkingLevel: LlmThinkingLevel
+  approvalMode: ApprovalMode
+  permissions: AgentPermissionSettings
   deepseekApiKey: string
   deepseekBaseUrl: string
   geminiApiKey: string
   geminiBaseUrl: string
-}
-
-const EMBEDDING_PROVIDERS = new Set<EmbeddingProviderKind>(['local-onnx', 'gemini', 'openai-compat', 'lexical-only'])
-const EMBEDDING_DTYPES = new Set<EmbeddingOnnxDtype>(['q8', 'fp16', 'fp32', 'q4'])
-
-function parseEmbeddingProvider(raw: string): EmbeddingProviderKind {
-  return EMBEDDING_PROVIDERS.has(raw as EmbeddingProviderKind) ? (raw as EmbeddingProviderKind) : 'local-onnx'
-}
-
-function parseEmbeddingDtype(raw: string): EmbeddingOnnxDtype {
-  return EMBEDDING_DTYPES.has(raw as EmbeddingOnnxDtype) ? (raw as EmbeddingOnnxDtype) : 'q8'
-}
-
-function defaultEmbeddingModel(provider: EmbeddingProviderKind): string {
-  if (provider === 'gemini') return 'gemini-embedding-001'
-  if (provider === 'openai-compat') return 'text-embedding-3-small'
-  if (provider === 'lexical-only') return ''
-  return 'Xenova/bge-base-zh-v1.5'
-}
-
-function parseReactiveFollowup(raw: unknown): ReactiveFollowupMode {
-  if (raw === 'off' || raw === 'done-only' || raw === 'all') return raw
-  return 'done-only'
-}
-
-const SAMPLING_PRESETS = new Set<LlmSamplingPreset>(['auto', 'precise', 'balanced', 'creative', 'provider_default'])
-const THINKING_LEVELS = new Set<LlmThinkingLevel>(['auto', 'off', 'low', 'medium', 'high', 'max'])
-
-function parseSamplingPreset(raw: unknown): LlmSamplingPreset {
-  return SAMPLING_PRESETS.has(raw as LlmSamplingPreset) ? (raw as LlmSamplingPreset) : 'auto'
-}
-
-function parseThinkingLevel(raw: unknown): LlmThinkingLevel {
-  return THINKING_LEVELS.has(raw as LlmThinkingLevel) ? (raw as LlmThinkingLevel) : 'auto'
-}
-
-function maskKey(key: string): string {
-  const trimmed = key.trim()
-  if (trimmed === '') return ''
-  if (trimmed.length <= 6) return '••••'
-  return `••••${trimmed.slice(-4)}`
 }
 
 @Injectable()
@@ -94,6 +75,10 @@ export class SettingsService implements OnModuleInit {
   private cachedThinkingLevel: LlmThinkingLevel = parseThinkingLevel(
     process.env.ATELIER_THINKING_LEVEL?.trim(),
   )
+  private cachedApprovalMode: ApprovalMode = parseApprovalMode(
+    process.env.ATELIER_APPROVAL_MODE?.trim(),
+  )
+  private cachedPermissions: AgentPermissionSettings = DEFAULT_AGENT_PERMISSIONS
 
   constructor(
     @Inject(DRIZZLE) private readonly db: AtelierDb,
@@ -114,6 +99,14 @@ export class SettingsService implements OnModuleInit {
 
   getDefaultThinkingLevelSync(): LlmThinkingLevel {
     return this.cachedThinkingLevel
+  }
+
+  getApprovalModeSync(): ApprovalMode {
+    return this.cachedApprovalMode
+  }
+
+  getPermissionsSync(): AgentPermissionSettings {
+    return this.cachedPermissions
   }
 
   private async readDbMap(): Promise<Map<string, unknown>> {
@@ -182,6 +175,14 @@ export class SettingsService implements OnModuleInit {
     )
     this.cachedThinkingLevel = defaultThinkingLevel
 
+    const approvalMode = parseApprovalMode(
+      str('approvalMode') || process.env.ATELIER_APPROVAL_MODE?.trim() || 'expensive_only',
+    )
+    this.cachedApprovalMode = approvalMode
+
+    const permissions = parseAgentPermissions(dbMap.get('agentPermissions'))
+    this.cachedPermissions = permissions
+
     const defaultModel = str('defaultModel')
       || process.env.DEFAULT_MODEL?.trim()
       || (defaultProvider === 'gemini' ? 'gemini-carbon' : 'deepseek-chat')
@@ -193,6 +194,8 @@ export class SettingsService implements OnModuleInit {
       autoCritiqueRetry,
       samplingPreset,
       defaultThinkingLevel,
+      approvalMode,
+      permissions,
       deepseekApiKey,
       deepseekBaseUrl,
       geminiApiKey,
@@ -285,6 +288,8 @@ export class SettingsService implements OnModuleInit {
       autoCritiqueRetry: resolved.autoCritiqueRetry,
       samplingPreset: resolved.samplingPreset,
       defaultThinkingLevel: resolved.defaultThinkingLevel,
+      approvalMode: resolved.approvalMode,
+      permissions: resolved.permissions,
       providers: {
         deepseek: dsStatus,
         gemini: gmStatus,
@@ -350,9 +355,18 @@ export class SettingsService implements OnModuleInit {
       }
     }
 
-    // Validate embedding patch BEFORE writing any settings to DB so a 400 error never leaves partial state.
+    // Validate all enum & embedding patches BEFORE writing any settings to DB so a 400 error never leaves partial state.
+    if (input.defaultThinkingLevel !== undefined && !THINKING_LEVELS.has(input.defaultThinkingLevel)) {
+      throw new BadRequestException(`无效的默认思考等级：${String(input.defaultThinkingLevel)}`)
+    }
+    if (input.approvalMode !== undefined && !APPROVAL_MODES.has(input.approvalMode)) {
+      throw new BadRequestException(`无效的审批模式：${String(input.approvalMode)}`)
+    }
+    const validatedPermissions = input.permissions !== undefined
+      ? validateAgentPermissionsInput(input.permissions)
+      : null
     const embeddingPatch = input.embedding
-      ? await this.validateEmbeddingPatch(input.embedding)
+      ? validateEmbeddingSettingsPatch(input.embedding, await this.resolveEmbedding())
       : null
 
     if (input.defaultProvider === 'deepseek' || input.defaultProvider === 'gemini') {
@@ -373,11 +387,16 @@ export class SettingsService implements OnModuleInit {
       this.cachedSamplingPreset = input.samplingPreset
     }
     if (input.defaultThinkingLevel !== undefined) {
-      if (!THINKING_LEVELS.has(input.defaultThinkingLevel)) {
-        throw new BadRequestException(`无效的默认思考等级：${String(input.defaultThinkingLevel)}`)
-      }
       await this.upsert('defaultThinkingLevel', input.defaultThinkingLevel)
       this.cachedThinkingLevel = input.defaultThinkingLevel
+    }
+    if (input.approvalMode !== undefined) {
+      await this.upsert('approvalMode', input.approvalMode)
+      this.cachedApprovalMode = input.approvalMode
+    }
+    if (validatedPermissions !== null) {
+      await this.upsert('agentPermissions', validatedPermissions)
+      this.cachedPermissions = validatedPermissions
     }
     // 空字符串表示保留旧值，只有显式传入非空字符串才更新密钥
     if (typeof input.deepseekApiKey === 'string' && input.deepseekApiKey.trim() !== '') {
@@ -398,92 +417,7 @@ export class SettingsService implements OnModuleInit {
     return this.getPublic()
   }
 
-  private async validateEmbeddingPatch(emb: UpdateEmbeddingSettingsRequest): Promise<{
-    provider?: EmbeddingProviderKind
-    model?: string
-    dtype?: EmbeddingOnnxDtype
-    hfMirror?: string | null
-    baseUrl?: string | null
-    apiKey?: string | null
-  }> {
-    const current = await this.resolveEmbedding()
-    // 只有显式 null 才清空密钥；空字符串表示保留旧值（与 DeepSeek/Gemini 一致）
-    const clearingKey = emb.apiKey === null
-    const hasNewKey = typeof emb.apiKey === 'string' && emb.apiKey.trim() !== ''
-    let normalizedUrl: string | null | undefined
-
-    if (emb.baseUrl === null) {
-      normalizedUrl = null
-    } else if (typeof emb.baseUrl === 'string' && emb.baseUrl.trim() !== '') {
-      try {
-        normalizedUrl = normalizeBaseUrl(emb.baseUrl)
-      } catch (err) {
-        throw new BadRequestException(err instanceof Error ? err.message : String(err))
-      }
-    }
-
-    // P0 URL+Key paired binding: saving a new key MUST explicitly include baseUrl in the same request.
-    if (hasNewKey && typeof normalizedUrl !== 'string') {
-      throw new BadRequestException('Embedding 保存 API Key 时必须同时提交 Base URL')
-    }
-    if (normalizedUrl === null && current.apiKey !== '' && !clearingKey) {
-      throw new BadRequestException('Embedding 清空 Base URL 时必须同时清除 API Key')
-    }
-    if (typeof normalizedUrl === 'string') {
-      let currentNormalized = ''
-      try {
-        currentNormalized = current.baseUrl ? normalizeBaseUrl(current.baseUrl) : ''
-      } catch {
-        currentNormalized = ''
-      }
-      try {
-        assertCredentialUrlBinding({
-          hasSavedKey: current.apiKey !== '',
-          savedUrl: currentNormalized,
-          nextUrl: normalizedUrl,
-          providedKey: typeof emb.apiKey === 'string' ? emb.apiKey : undefined,
-          allowEmptyKey: clearingKey,
-          errorMessage: 'Embedding 更换 Base URL 时必须同时填写新的 API Key',
-        })
-      } catch (err) {
-        throw new BadRequestException(err instanceof Error ? err.message : String(err))
-      }
-    }
-
-    let normalizedMirror: string | null | undefined
-    if (emb.hfMirror === null) {
-      normalizedMirror = null
-    } else if (typeof emb.hfMirror === 'string') {
-      const trimmed = emb.hfMirror.trim()
-      if (trimmed !== '') {
-        try {
-          normalizedMirror = normalizeBaseUrl(trimmed)
-        } catch (err) {
-          throw new BadRequestException(err instanceof Error ? err.message : String(err))
-        }
-      } else {
-        normalizedMirror = null
-      }
-    }
-
-    return {
-      ...(emb.provider && EMBEDDING_PROVIDERS.has(emb.provider) ? { provider: emb.provider } : {}),
-      ...(typeof emb.model === 'string' ? { model: emb.model.trim() } : {}),
-      ...(emb.dtype && EMBEDDING_DTYPES.has(emb.dtype) ? { dtype: emb.dtype } : {}),
-      ...(normalizedMirror !== undefined ? { hfMirror: normalizedMirror } : {}),
-      ...(normalizedUrl !== undefined ? { baseUrl: normalizedUrl } : {}),
-      ...(clearingKey ? { apiKey: null } : hasNewKey ? { apiKey: emb.apiKey!.trim() } : {}),
-    }
-  }
-
-  private async applyEmbeddingPatch(patch: {
-    provider?: EmbeddingProviderKind
-    model?: string
-    dtype?: EmbeddingOnnxDtype
-    hfMirror?: string | null
-    baseUrl?: string | null
-    apiKey?: string | null
-  }): Promise<void> {
+  private async applyEmbeddingPatch(patch: ValidatedEmbeddingPatch): Promise<void> {
     if (patch.provider !== undefined) await this.upsert('embedding_provider', patch.provider)
     if (patch.model !== undefined) await this.upsert('embedding_model', patch.model)
     if (patch.dtype !== undefined) await this.upsert('embedding_dtype', patch.dtype)

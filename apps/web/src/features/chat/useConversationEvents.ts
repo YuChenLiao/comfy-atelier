@@ -1,6 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import type { RefObject } from 'react'
-import type { AssetItemDto, AtelierSseEvent, BackgroundJobDto, GenerationRunDto, MemoryProposalDto, PipelineRunDto, RunStatusDto } from '@atelier/shared'
+import type {
+  AssetItemDto,
+  AtelierSseEvent,
+  BackgroundJobDto,
+  GenerationRunDto,
+  MemoryProposalDto,
+  PendingInteractionDto,
+  PipelineRunDto,
+  RunStatusDto,
+} from '@atelier/shared'
 import { api } from '../../api/client.js'
 
 const RECONNECT_DELAYS_MS = [1000, 2000, 4000, 8000, 15_000]
@@ -10,6 +19,7 @@ export interface UseConversationEventsOptions {
   ownTurnIdsRef: RefObject<Set<string>>
   onRemoteTurnActive: (conversationId: string) => void
   onRemoteTurnIdle?: (conversationId: string) => void
+  onPendingInteraction?: (conversationId: string, interaction: PendingInteractionDto | null) => void
   onRemoteTurnEvent: (conversationId: string, event: AtelierSseEvent) => void
   onRunRegistered: (run: GenerationRunDto) => void
   onRunUpdated: (run: RunStatusDto, previewDropped?: boolean) => void
@@ -72,10 +82,14 @@ export function useConversationEvents(opts: UseConversationEventsOptions): {
           hasConnectedOnce = true
           attempt = 0
           setSseConnected(true)
-          if (parsed.activeTurn && !ownTurnIdsRef.current?.has(parsed.activeTurn.turnId)) {
+          const isOwnActiveTurn = Boolean(parsed.activeTurn && ownTurnIdsRef.current?.has(parsed.activeTurn.turnId))
+          if (parsed.activeTurn && !isOwnActiveTurn) {
             cb.onRemoteTurnActive(activeId)
           } else if (!parsed.activeTurn) {
             cb.onRemoteTurnIdle?.(activeId)
+          }
+          if (parsed.pendingInteraction !== undefined && (parsed.pendingInteraction !== null || !isOwnActiveTurn)) {
+            cb.onPendingInteraction?.(activeId, parsed.pendingInteraction ?? null)
           }
           if (isReconnect) {
             setLiveStatusByPromptId(new Map())

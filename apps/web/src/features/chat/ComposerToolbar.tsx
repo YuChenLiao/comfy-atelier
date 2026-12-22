@@ -1,6 +1,6 @@
 import type { RefObject } from 'react'
-import { ArrowUp, Loader2, Minimize2, Paperclip, Square } from 'lucide-react'
-import type { LlmProviderId, LlmThinkingLevel, ModelInfo } from '@atelier/shared'
+import { ArrowUp, Loader2, Minimize2, Paperclip, ShieldCheck, Square } from 'lucide-react'
+import type { ApprovalMode, LlmProviderId, LlmThinkingLevel, ModelInfo } from '@atelier/shared'
 
 export interface ComposerContextInfo {
   latestPromptTokens: number
@@ -25,11 +25,13 @@ interface ComposerToolbarProps {
   models: ModelInfo[]
   provider?: LlmProviderId
   thinkingLevel?: LlmThinkingLevel
+  approvalMode?: ApprovalMode
   contextInfo?: ComposerContextInfo
   compacting?: boolean
   onFilesSelected: (files: FileList | null) => void
   onModelSelect?: (modelId: string, provider?: LlmProviderId) => void
   onThinkingLevelChange?: (level: LlmThinkingLevel) => void
+  onApprovalModeChange?: (mode: ApprovalMode) => void
   onCompactContext?: () => void
   onSubmit: () => void
   onStop: () => void
@@ -45,11 +47,13 @@ export function ComposerToolbar({
   models,
   provider,
   thinkingLevel,
+  approvalMode,
   contextInfo,
   compacting,
   onFilesSelected,
   onModelSelect,
   onThinkingLevelChange,
+  onApprovalModeChange,
   onCompactContext,
   onSubmit,
   onStop,
@@ -136,6 +140,23 @@ export function ComposerToolbar({
             <option value="high">思考：高</option>
             <option value="max">思考：极高</option>
           </select>
+        )}
+
+        {approvalMode && onApprovalModeChange && (
+          <div className="inline-flex items-center gap-1 rounded-lg border border-[var(--at-border)] bg-[var(--at-elevated)] px-2 py-1 text-xs text-[var(--at-ink)] focus-within:border-[var(--at-accent)]">
+            <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[var(--at-ink-muted)]" />
+            <select
+              aria-label="审批模式"
+              value={approvalMode}
+              onChange={e => onApprovalModeChange(e.target.value as ApprovalMode)}
+              title="控制批量生图、云端算力或写操作是否需要人工审批确认"
+              className="bg-[var(--at-elevated)] text-xs text-[var(--at-ink)] outline-none"
+            >
+              <option value="expensive_only">审批：高开销</option>
+              <option value="auto">审批：全自动</option>
+              <option value="strict">审批：严格</option>
+            </select>
+          </div>
         )}
 
         {showContextPill && contextInfo && (

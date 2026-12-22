@@ -35,6 +35,7 @@ import type { SequencedMessage } from './context-compactor.js'
 import { executeStructuredCompaction } from './conversation-compactor.js'
 import { ConversationTurnLock } from './conversation-turn-lock.service.js'
 import { FollowupQueueService } from './followup-queue.service.js'
+import { InteractionGateService } from './interaction-gate.service.js'
 import { runPipelineRefineTurn } from './pipeline-refine-turn.js'
 import { executeReactiveTurn, ReactiveRetryTracker } from './reactive-retry.js'
 import { createSessionToolLoader, detectRequiredGroupsFromHistory, parseStoredToolGroups } from './tool-loader.js'
@@ -72,12 +73,14 @@ export class AgentLoopService implements OnModuleInit {
     @Optional() @Inject(PromptsService) private readonly prompts?: PromptsService,
     @Optional() @Inject(PipelinesService) private readonly pipelines?: PipelinesService,
     @Optional() @Inject(MemoryService) private readonly memory?: MemoryService,
+    @Optional() @Inject(InteractionGateService) private readonly interactions?: InteractionGateService,
   ) {}
 
   private getAllTools(
     allowMaterialize = true,
     preferredVisionTarget?: { provider: LlmProviderId; model: string },
     activeModeSnapshot?: ConversationModeSnapshot | null,
+    askUserEmit?: (event: AtelierSseEvent) => void,
   ): ToolSpec[] {
     return assembleAgentTools({
       workbench: this.workbench,
@@ -91,6 +94,7 @@ export class AgentLoopService implements OnModuleInit {
       activeModeSnapshot,
       allowMaterialize,
       preferredVisionTarget,
+      ...(this.interactions && askUserEmit ? { interactionGate: this.interactions, askUserEmit } : {}),
     })
   }
 
@@ -208,7 +212,7 @@ export class AgentLoopService implements OnModuleInit {
 
       const rawHistory = await this.loadRawHistory(conversationId)
       const toolSession = createSessionToolLoader(
-        this.getAllTools(true, { provider, model }, promptCtx.frozenModeSnapshot),
+        this.getAllTools(true, { provider, model }, promptCtx.frozenModeSnapshot, send),
         parseStoredToolGroups(conv.enabledToolGroups),
       )
       toolSession.enableGroups([...detectRequiredGroupsFromHistory(rawHistory), ...promptCtx.extraGroups])
@@ -224,6 +228,7 @@ export class AgentLoopService implements OnModuleInit {
         })
       }
 
+      const maxToolSteps = this.settings.getPermissionsSync?.().guardrails.maxToolStepsPerTurn ?? MAX_TOOL_STEPS
       const completedNaturally = await this.executeModelLoop({
         conversationId,
         contextEpoch: nextContextEpoch,
@@ -236,7 +241,7 @@ export class AgentLoopService implements OnModuleInit {
         compactBeforeSeq: nextCompactSeq,
         compactSummary: conv.compactSummary ?? null,
         placeholderAssistantId,
-        maxSteps: MAX_TOOL_STEPS,
+        maxSteps: maxToolSteps,
         toolResolver: {
           getActiveToolDefs: () => toolSession.getActiveToolDefs(),
           resolveTool: name => toolSession.resolveToolForExecution(name),
@@ -254,7 +259,7 @@ export class AgentLoopService implements OnModuleInit {
         send({
           type: 'turn_error',
           code: 'max_tool_steps',
-          message: `本回合已达到最大工具调用步数上限（${MAX_TOOL_STEPS} 步），已停止继续执行。`,
+          message: `本回合已达到最大工具调用步数上限（${maxToolSteps} 步），已停止继续执行。`,
         })
       }
       emitTerminal(signal.aborted)
@@ -292,10 +297,10 @@ export class AgentLoopService implements OnModuleInit {
       db: this.db, settings: this.settings, turnLock: this.turnLock,
       ...(this.eventBus ? { eventBus: this.eventBus } : {}),
       prompts: this.prompts, pipelines: this.pipelines, memory: this.memory,
-      maxSteps: MAX_TOOL_STEPS,
+      maxSteps: this.settings.getPermissionsSync?.().guardrails.maxToolStepsPerTurn ?? MAX_TOOL_STEPS,
       resetRetryTracker: cid => this.retryTracker.reset(cid),
       discardFollowup: cid => this.followupQueue?.discard(cid),
-      getAllTools: (a, p, m) => this.getAllTools(a, p, m),
+      getAllTools: (a, p, m, askEmit) => this.getAllTools(a, p, m, askEmit),
       loadRawHistory: cid => this.loadRawHistory(cid),
       persistPatch: (cid, patch) => this.persistConversationPatch(cid, patch),
       executeModelLoop: opts => this.executeModelLoop(opts),
@@ -318,6 +323,7 @@ export class AgentLoopService implements OnModuleInit {
 
   private async executeModelLoop(opts: ExecuteModelLoopOpts): Promise<boolean> {
     const { conversationId, provider, model, systemPrompt, maxSteps, toolResolver, emit, signal } = opts
+    const turnCloudRunCounter = { count: 0 }
 
     const { history: projected, compactedMessageIds } = projectHistoryForLlm(
       opts.rawHistory,
@@ -419,6 +425,11 @@ export class AgentLoopService implements OnModuleInit {
         workbench: this.workbench,
         ...(this.runSync ? { runSync: this.runSync } : {}),
         ...(this.followupQueue ? { followupQueue: this.followupQueue } : {}),
+        ...(this.interactions ? { interactionGate: this.interactions } : {}),
+        approvalMode: this.settings.getApprovalModeSync?.() ?? 'expensive_only',
+        permissions: this.settings.getPermissionsSync?.(),
+        turnCloudRunCounter,
+        turnKind: opts.turnKind,
         conversationId,
         assistantId,
         contextEpoch: opts.contextEpoch,

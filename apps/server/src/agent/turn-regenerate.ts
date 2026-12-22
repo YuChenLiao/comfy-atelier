@@ -190,6 +190,7 @@ export interface RegenerateTurnDeps {
     allowMaterialize: boolean,
     preferredVisionTarget?: { provider: LlmProviderId; model: string },
     activeModeSnapshot?: ConversationModeSnapshot | null,
+    askUserEmit?: (event: AtelierSseEvent) => void,
   ) => ToolSpec[]
   loadRawHistory: (conversationId: string) => Promise<SequencedMessage[]>
   persistPatch: (conversationId: string, patch: { enabledToolGroups?: SessionToolGroup[] }) => Promise<void>
@@ -236,6 +237,7 @@ export async function executeRegenerateTurn(
       return
     }
     const cfg = await deps.settings.resolve()
+    const effectiveMaxSteps = cfg.permissions?.guardrails.maxToolStepsPerTurn ?? deps.maxSteps
     const provider: LlmProviderId = input.provider ?? conv.provider ?? cfg.defaultProvider
     const model: string = input.model?.trim() || conv.model || cfg.defaultModel
     const thinkingLevel = input.thinkingLevel ?? parseThinkingLevel(conv.thinkingLevel ?? cfg.defaultThinkingLevel)
@@ -289,7 +291,7 @@ export async function executeRegenerateTurn(
     send({ type: 'turn_start', conversationId, source: 'user', userMessage: prep.userMessage, assistantMessageId: placeholderAssistantId })
     const rawHistory = await deps.loadRawHistory(conversationId)
     const toolSession = createSessionToolLoader(
-      deps.getAllTools(true, { provider, model }, promptCtx.frozenModeSnapshot),
+      deps.getAllTools(true, { provider, model }, promptCtx.frozenModeSnapshot, send),
       parseStoredToolGroups(conv.enabledToolGroups),
     )
     toolSession.enableGroups([...detectRequiredGroupsFromHistory(rawHistory), ...promptCtx.extraGroups])
@@ -308,7 +310,7 @@ export async function executeRegenerateTurn(
       compactBeforeSeq: prep.nextCompactBeforeSeq,
       compactSummary: prep.nextCompactSummary,
       placeholderAssistantId,
-      maxSteps: deps.maxSteps,
+      maxSteps: effectiveMaxSteps,
       toolResolver: {
         getActiveToolDefs: () => toolSession.getActiveToolDefs(),
         resolveTool: name => toolSession.resolveToolForExecution(name),
@@ -322,7 +324,7 @@ export async function executeRegenerateTurn(
       signal,
     })
     if (!signal.aborted && !completedNaturally) {
-      send({ type: 'turn_error', code: 'max_tool_steps', message: `本回合已达到最大工具调用步数上限（${deps.maxSteps} 步），已停止继续执行。` })
+      send({ type: 'turn_error', code: 'max_tool_steps', message: `本回合已达到最大工具调用步数上限（${effectiveMaxSteps} 步），已停止继续执行。` })
     }
     emitTerminal(signal.aborted)
   } catch (err) {
