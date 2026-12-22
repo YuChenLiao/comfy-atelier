@@ -1,4 +1,5 @@
-import { Film, Layers, Music, Sparkles } from 'lucide-react'
+import { useState } from 'react'
+import { Check, Film, GitFork, Layers, Music, Pencil, RotateCcw, Sparkles, X } from 'lucide-react'
 import type {
   AssetRefPart,
   MaterialRefPart,
@@ -13,15 +14,25 @@ import { RegionEditBubbleCard } from './RegionEditBubbleCard.js'
 
 interface UserMessageBubbleProps {
   message: MessageDto
+  disabled?: boolean
   onOpenAssetRef?: (refPart: AssetRefPart) => void
   onOpenMaterialRef?: (refPart: MaterialRefPart) => void
+  onEditResend?: (messageId: string, editedText: string) => void
+  onRegenerate?: (messageId: string) => void
+  onFork?: (messageId: string) => void
 }
 
 export function UserMessageBubble({
   message,
+  disabled,
   onOpenAssetRef,
   onOpenMaterialRef,
+  onEditResend,
+  onRegenerate,
+  onFork,
 }: UserMessageBubbleProps) {
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState('')
   const notices = message.parts.filter(p => p.type === 'notice')
   const texts = message.parts.filter(p => p.type === 'text')
   const mediaParts = message.parts.filter(p => p.type === 'image')
@@ -49,8 +60,25 @@ export function UserMessageBubble({
     )
   }
 
+  const joinedText = texts.map(t => t.text).join('\n')
+  const hasNonText = mediaParts.length > 0 || assetRefParts.length > 0 || materialRefParts.length > 0 || regionEditParts.length > 0
+  const showActions = Boolean(!editing && (onEditResend || onRegenerate || onFork))
+
+  const beginEdit = (): void => {
+    setDraft(joinedText)
+    setEditing(true)
+  }
+
+  const submitEdit = (): void => {
+    if (disabled) return
+    const trimmed = draft.trim()
+    if (!trimmed && !hasNonText) return
+    setEditing(false)
+    onEditResend?.(message.id, trimmed)
+  }
+
   return (
-    <div className="flex justify-end">
+    <div className="group flex flex-col items-end">
       <div className="max-w-[82%] space-y-2 rounded-2xl rounded-tr-sm border border-[var(--at-user-border)] bg-[var(--at-user-bg)] px-4 py-2.5 text-sm text-[var(--at-ink)]">
         {assetRefParts.length > 0 && (
           <div className="flex flex-wrap gap-2">
@@ -183,11 +211,54 @@ export function UserMessageBubble({
             })}
           </div>
         )}
-        {texts.map((t, i) => (
-          <div key={i} className="whitespace-pre-wrap leading-relaxed">
-            {t.text}
+        {editing ? (
+          <div className="min-w-[260px] space-y-2">
+            <textarea
+              rows={3}
+              autoFocus
+              aria-label="编辑消息内容"
+              value={draft}
+              disabled={disabled}
+              onChange={e => setDraft(e.target.value)}
+              onKeyDown={e => {
+                if (e.nativeEvent.isComposing) return
+                if (e.key === 'Escape') {
+                  e.preventDefault()
+                  setEditing(false)
+                } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                  e.preventDefault()
+                  submitEdit()
+                }
+              }}
+              className="at-input w-full py-1.5 text-sm leading-relaxed"
+            />
+            <div className="flex items-center justify-end gap-1.5 text-xs">
+              <button
+                type="button"
+                onClick={() => setEditing(false)}
+                className="inline-flex items-center gap-1 rounded-md border border-[var(--at-border-strong)] bg-[var(--at-surface)] px-2 py-1 text-[var(--at-ink-secondary)] hover:bg-[var(--at-hover)]"
+              >
+                <X className="h-3 w-3" />
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={disabled || (!draft.trim() && !hasNonText)}
+                onClick={submitEdit}
+                className="inline-flex items-center gap-1 rounded-md bg-[var(--at-accent)] px-2.5 py-1 font-medium text-[var(--at-accent-fg)] hover:bg-[var(--at-accent-hover)] disabled:opacity-45"
+              >
+                <Check className="h-3 w-3" />
+                保存重发
+              </button>
+            </div>
           </div>
-        ))}
+        ) : (
+          texts.map((t, i) => (
+            <div key={i} className="whitespace-pre-wrap leading-relaxed">
+              {t.text}
+            </div>
+          ))
+        )}
         {skillInvokeParts.length > 0 && (
           <div className="space-y-1.5 pt-0.5">
             {skillInvokeParts.map(sp => (
@@ -196,6 +267,49 @@ export function UserMessageBubble({
           </div>
         )}
       </div>
+      {showActions && (
+        <div className="mt-1 flex items-center gap-1 opacity-0 transition group-hover:opacity-100 focus-within:opacity-100">
+          {onEditResend && (
+            <button
+              type="button"
+              disabled={disabled}
+              aria-label="编辑重发"
+              title="编辑并从此处重新生成（保留资产库已有成图）"
+              onClick={beginEdit}
+              className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-[var(--at-ink-muted)] hover:bg-[var(--at-hover)] hover:text-[var(--at-ink)] disabled:opacity-40"
+            >
+              <Pencil className="h-3 w-3" />
+              编辑
+            </button>
+          )}
+          {onRegenerate && (
+            <button
+              type="button"
+              disabled={disabled}
+              aria-label="重试此轮"
+              title="用当前模型与思考等级重试本轮"
+              onClick={() => onRegenerate(message.id)}
+              className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-[var(--at-ink-muted)] hover:bg-[var(--at-hover)] hover:text-[var(--at-ink)] disabled:opacity-40"
+            >
+              <RotateCcw className="h-3 w-3" />
+              重试
+            </button>
+          )}
+          {onFork && (
+            <button
+              type="button"
+              disabled={disabled}
+              aria-label="从此分叉"
+              title="从这条消息创建独立分支会话"
+              onClick={() => onFork(message.id)}
+              className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-[var(--at-ink-muted)] hover:bg-[var(--at-hover)] hover:text-[var(--at-accent)] disabled:opacity-40"
+            >
+              <GitFork className="h-3 w-3" />
+              分叉
+            </button>
+          )}
+        </div>
+      )}
     </div>
   )
 }

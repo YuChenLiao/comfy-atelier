@@ -1,5 +1,5 @@
 import { PERSONAL_PACK_ID } from 'agent-comfyui-workbench-core/materials'
-import type { MessageDto, MessagePart } from '@atelier/shared'
+import type { ContextCompactionSummary, MessageDto, MessagePart } from '@atelier/shared'
 
 export type SequencedMessage = MessageDto & { seq: number }
 
@@ -166,21 +166,57 @@ function summarizeToolResult(
   return summary
 }
 
+export function findManualCompactCutoffSeq(
+  rows: ReadonlyArray<SequencedMessage>,
+  keepRecentUserTurns = 1,
+): { upToSeq: number; compactedCount: number } | null {
+  const keepStart = findKeepWindowStartIndex(rows, keepRecentUserTurns)
+  if (keepStart <= 0) return null
+  const upToSeq = Number(rows[keepStart - 1]!.seq)
+  if (!Number.isFinite(upToSeq) || upToSeq <= 0) return null
+  return { upToSeq, compactedCount: keepStart }
+}
+
 export function projectHistoryForLlm(
   rows: ReadonlyArray<SequencedMessage>,
   compactBeforeSeq: number,
-  opts?: Pick<CompactionOptions, 'toolResultCompactChars'>,
+  opts?: Pick<CompactionOptions, 'toolResultCompactChars'> & {
+    compactSummary?: ContextCompactionSummary | null
+  },
 ): {
   history: MessageDto[]
   compactedMessageIds: Set<string>
 } {
   const toolResultCompactChars = opts?.toolResultCompactChars ?? DEFAULT_COMPACTION_OPTIONS.toolResultCompactChars
+  const summary = opts?.compactSummary && opts.compactSummary.upToSeq > 0 ? opts.compactSummary : null
   const compactedMessageIds = new Set<string>()
   const history: MessageDto[] = []
 
+  if (summary && rows.length > 0) {
+    const convId = rows[0]!.conversationId
+    history.push({
+      id: `compact-summary-${summary.upToSeq}`,
+      conversationId: convId,
+      role: 'user',
+      parts: [
+        {
+          type: 'text',
+          text: `[早期对话结构化总结 · 已压缩前 ${summary.compactedMessageCount} 条历史消息]\n\n${summary.summary}`,
+        },
+      ],
+      tokenUsage: null,
+      createdAt: summary.createdAt,
+    })
+  }
+
   for (const row of rows) {
     const { seq, ...dto } = row
-    if (compactBeforeSeq > 0 && Number(seq) <= compactBeforeSeq) {
+    const numSeq = Number(seq)
+    if (summary && numSeq <= summary.upToSeq) {
+      compactedMessageIds.add(dto.id)
+      continue
+    }
+    if (compactBeforeSeq > 0 && numSeq <= compactBeforeSeq) {
       compactedMessageIds.add(dto.id)
       const projectedParts = dto.parts.map((part): MessagePart => {
         if (part.type === 'skill_invoke' && part.body.length > toolResultCompactChars) {

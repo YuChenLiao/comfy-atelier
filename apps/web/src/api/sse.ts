@@ -1,4 +1,4 @@
-import type { AtelierSseEvent, ChatRequestInput } from '@atelier/shared'
+import type { AtelierSseEvent, ChatRequestInput, RegenerateTurnInput } from '@atelier/shared'
 
 export class StreamInterruptedError extends Error {
   constructor(message = '流式响应提前中断，未收到回合结束信号') {
@@ -7,16 +7,16 @@ export class StreamInterruptedError extends Error {
   }
 }
 
-export async function streamChatTurn(
-  conversationId: string,
-  input: ChatRequestInput,
+async function readSseTurnStream(
+  url: string,
+  payload: unknown,
   onEvent: (event: AtelierSseEvent) => void,
   signal: AbortSignal,
 ): Promise<void> {
-  const res = await fetch(`/api/conversations/${encodeURIComponent(conversationId)}/chat`, {
+  const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(input),
+    body: JSON.stringify(payload),
     signal,
   })
   if (!res.ok || !res.body) {
@@ -67,4 +67,32 @@ export async function streamChatTurn(
   if (!sawTurnEnd && !signal.aborted) {
     throw new StreamInterruptedError()
   }
+}
+
+export function streamChatTurn(
+  conversationId: string,
+  input: ChatRequestInput,
+  onEvent: (event: AtelierSseEvent) => void,
+  signal: AbortSignal,
+): Promise<void> {
+  return readSseTurnStream(
+    `/api/conversations/${encodeURIComponent(conversationId)}/chat`,
+    input,
+    onEvent,
+    signal,
+  )
+}
+
+export function streamRegenerateTurn(
+  conversationId: string,
+  input: RegenerateTurnInput,
+  onEvent: (event: AtelierSseEvent) => void,
+  signal: AbortSignal,
+): Promise<void> {
+  return readSseTurnStream(
+    `/api/conversations/${encodeURIComponent(conversationId)}/regenerate`,
+    input,
+    onEvent,
+    signal,
+  )
 }

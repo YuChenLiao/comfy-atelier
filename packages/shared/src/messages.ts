@@ -118,6 +118,13 @@ export type MessagePart =
   | RegionEditPart
   | SkillInvokePart
 
+export interface ContextCompactionSummary {
+  upToSeq: number
+  compactedMessageCount: number
+  summary: string
+  createdAt: string
+}
+
 export interface ConversationDto {
   id: string
   title: string
@@ -127,6 +134,7 @@ export interface ConversationDto {
   modeId: string
   modeName?: string
   contextEpoch: number
+  compactSummary?: ContextCompactionSummary | null
   createdAt: string
   updatedAt: string
 }
@@ -187,6 +195,27 @@ export interface ChatRequestInput {
   thinkingLevel?: LlmThinkingLevel
   /** Client-generated turn UUID used to deduplicate POST /chat against GET /events. */
   clientTurnId?: string
+}
+
+export interface RegenerateTurnInput {
+  messageId?: string
+  editedText?: string
+  provider?: LlmProviderId
+  model?: string
+  thinkingLevel?: LlmThinkingLevel
+  clientTurnId?: string
+}
+
+export interface ForkConversationInput {
+  upToMessageId: string
+  title?: string
+}
+
+export interface CompactConversationResult {
+  compacted: boolean
+  conversation: ConversationDto
+  summary?: ContextCompactionSummary
+  reason?: string
 }
 
 export interface UploadedMediaDto {

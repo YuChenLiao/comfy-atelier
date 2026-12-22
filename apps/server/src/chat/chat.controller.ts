@@ -1,14 +1,15 @@
 import { Body, Controller, Get, Inject, NotFoundException, Param, Post, Res } from '@nestjs/common'
 import type { Response } from 'express'
 import { eq } from 'drizzle-orm'
-import type { AtelierSseEvent } from '@atelier/shared'
+import type { AtelierSseEvent, CompactConversationResult } from '@atelier/shared'
 import { AgentLoopService } from '../agent/agent-loop.service.js'
 import { ConversationTurnLock } from '../agent/conversation-turn-lock.service.js'
+import { parseRegenerateRequest } from '../agent/turn-regenerate.js'
 import { DRIZZLE } from '../database/database.module.js'
 import type { AtelierDb } from '../database/database.module.js'
 import { conversations } from '../database/schema.js'
 import { ConversationEventBus } from '../events/conversation-event-bus.service.js'
-import { UUID_RE } from '../http-security.js'
+import { assertUuid, UUID_RE } from '../http-security.js'
 import { parseChatRequest } from './chat-request.js'
 
 @Controller('api/conversations')
@@ -20,14 +21,10 @@ export class ChatController {
     @Inject(ConversationEventBus) private readonly eventBus: ConversationEventBus,
   ) {}
 
-  @Post(':id/chat')
-  async chat(
-    @Param('id') id: string,
-    @Body() body: unknown,
-    @Res() res: Response,
+  private async runSseTurn(
+    res: Response,
+    runner: (emit: (event: AtelierSseEvent) => void, signal: AbortSignal, ac: AbortController) => Promise<void>,
   ): Promise<void> {
-    const input = parseChatRequest(body)
-
     res.status(200)
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
     res.setHeader('Cache-Control', 'no-cache, no-transform')
@@ -49,11 +46,39 @@ export class ChatController {
     }
 
     try {
-      await this.agent.runTurn(id, input, emit, abortController.signal, abortController)
+      await runner(emit, abortController.signal, abortController)
     } finally {
       res.off('close', onClose)
       if (!res.writableEnded) res.end()
     }
+  }
+
+  @Post(':id/chat')
+  async chat(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Res() res: Response,
+  ): Promise<void> {
+    const input = parseChatRequest(body)
+    await this.runSseTurn(res, (emit, signal, ac) =>
+      this.agent.runTurn(id, input, emit, signal, ac))
+  }
+
+  @Post(':id/regenerate')
+  async regenerate(
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Res() res: Response,
+  ): Promise<void> {
+    const cleanId = assertUuid(id)
+    const input = parseRegenerateRequest(body)
+    await this.runSseTurn(res, (emit, signal, ac) =>
+      this.agent.runRegenerateTurn(cleanId, input, emit, signal, ac))
+  }
+
+  @Post(':id/compact')
+  compact(@Param('id') id: string): Promise<CompactConversationResult> {
+    return this.agent.compactConversation(assertUuid(id))
   }
 
   @Get(':id/events')

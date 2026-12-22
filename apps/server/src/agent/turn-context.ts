@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm'
 import type { ToolSpec } from 'agent-comfyui-workbench-core'
-import type { AtelierSseEvent, LlmProviderId, LlmThinkingLevel } from '@atelier/shared'
+import type { AtelierSseEvent, ContextCompactionSummary, LlmProviderId, LlmThinkingLevel } from '@atelier/shared'
 import type { AssetsService } from '../assets/assets.service.js'
 import type { AtelierDb } from '../database/database.module.js'
 import { conversations } from '../database/schema.js'
@@ -41,6 +41,7 @@ export interface ExecuteModelLoopOpts {
   systemPrompt: string
   rawHistory: SequencedMessage[]
   compactBeforeSeq: number
+  compactSummary?: ContextCompactionSummary | null
   placeholderAssistantId: string
   maxSteps: number
   toolResolver: StepToolResolver

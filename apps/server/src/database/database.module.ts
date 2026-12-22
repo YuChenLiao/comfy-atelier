@@ -39,6 +39,7 @@ CREATE TABLE IF NOT EXISTS conversations (
   enabled_tool_groups jsonb NOT NULL DEFAULT '[]'::jsonb,
   compact_before_seq bigint NOT NULL DEFAULT 0,
   context_epoch integer NOT NULL DEFAULT 0,
+  compact_summary jsonb,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
@@ -47,6 +48,7 @@ ALTER TABLE conversations ADD COLUMN IF NOT EXISTS mode_id text NOT NULL DEFAULT
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS mode_snapshot jsonb;
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS enabled_tool_groups jsonb NOT NULL DEFAULT '[]'::jsonb;
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS compact_before_seq bigint NOT NULL DEFAULT 0;
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS compact_summary jsonb;
 
 CREATE TABLE IF NOT EXISTS messages (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

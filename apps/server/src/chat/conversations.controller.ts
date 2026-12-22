@@ -12,7 +12,7 @@ import {
   Patch,
   Post,
 } from '@nestjs/common'
-import { asc, desc, eq } from 'drizzle-orm'
+import { asc, desc, eq, inArray, or } from 'drizzle-orm'
 import type {
   ActiveTurnInfo,
   ConversationDto,
@@ -40,6 +40,7 @@ import { PipelinesService } from '../pipelines/pipelines.service.js'
 import { PromptsService } from '../prompts/prompts.service.js'
 import { toGenerationRunDto } from '../workbench/run-persistence.js'
 import { WorkbenchService } from '../workbench/workbench.service.js'
+import { executeForkConversation } from './conversation-fork.js'
 
 function toConversationDto(
   row: typeof conversations.$inferSelect,
@@ -56,6 +57,7 @@ function toConversationDto(
     modeId,
     modeName,
     contextEpoch: row.contextEpoch,
+    compactSummary: row.compactSummary ?? null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   }
@@ -146,10 +148,24 @@ export class ConversationsController {
       .where(eq(messages.conversationId, cleanId))
       .orderBy(asc(messages.seq))
 
+    const referencedPromptIds = new Set<string>()
+    for (const msg of msgRows) {
+      if (msg.role !== 'tool') continue
+      for (const p of msg.parts) {
+        if (p.type === 'tool_result' && Array.isArray(p.promptIds)) {
+          for (const pid of p.promptIds) {
+            if (typeof pid === 'string' && pid !== '') referencedPromptIds.add(pid)
+          }
+        }
+      }
+    }
+    const runWhere = referencedPromptIds.size > 0
+      ? or(eq(generationRuns.conversationId, cleanId), inArray(generationRuns.promptId, [...referencedPromptIds]))
+      : eq(generationRuns.conversationId, cleanId)
     const runRows = await this.db
       .select()
       .from(generationRuns)
-      .where(eq(generationRuns.conversationId, cleanId))
+      .where(runWhere)
       .orderBy(desc(generationRuns.submittedAt))
 
     const runsOps = this.workbench.runtime?.driver?.runs
@@ -238,6 +254,19 @@ export class ConversationsController {
     } finally {
       releaseLock?.()
     }
+  }
+
+  @Post('conversations/:id/fork')
+  async fork(@Param('id') id: string, @Body() body: unknown): Promise<ConversationDto> {
+    return executeForkConversation(
+      {
+        db: this.db,
+        turnLock: this.turnLock,
+        toDto: async row => toConversationDto(row, await this.buildModeNameMap()),
+      },
+      id,
+      body,
+    )
   }
 
   @Delete('conversations/:id')

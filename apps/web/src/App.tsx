@@ -48,11 +48,9 @@ export function App() {
   const [computeRefreshVersion, setComputeRefreshVersion] = useState(0)
   const [saveAssetTarget, setSaveAssetTarget] = useState<AssetItemDto | null>(null)
   const [directRunDraft, setDirectRunDraft] = useState<DirectRunDraft | null>(null)
-  const [materialDetail, setMaterialDetail] = useState<{
-    entry?: MaterialHitDto
-    collection?: MaterialCollectionHitDto
-  } | null>(null)
+  const [materialDetail, setMaterialDetail] = useState<{ entry?: MaterialHitDto; collection?: MaterialCollectionHitDto } | null>(null)
   const [isDraggingFiles, setIsDraggingFiles] = useState(false)
+  const openSettings = (tab: SettingsModalTab): void => { setSettingsTab(tab); setSettingsOpen(true) }
 
   const handleMemoryApplied = (proposal: MemoryProposalDto): void => {
     if (proposal.targetType === 'workflow_skill') {
@@ -89,21 +87,7 @@ export function App() {
     setLightbox(prev => (prev?.kind === 'run' ? null : prev))
   }, [session.activeId])
 
-  const {
-    handleStarToggle,
-    handleAssetFavoriteToggle,
-    handleAddAssetToChat,
-    handleApplyRegionEdit,
-    handleAddMaterialToChat,
-    handleUseWorkflowInChat,
-    handleOpenMaterialByRef,
-    handleOpenMaterialRef,
-    handleAddRunArtifactsToChat,
-    handleAddRunArtifactToChat,
-    handleSaveRunArtifactAsMaterial,
-    handleOpenAssetById,
-    handleOpenAssetRef,
-  } = useAppMediaHandlers({
+  const media = useAppMediaHandlers({
     activeId: session.activeId,
     galleryExpanded,
     lightboxRef,
@@ -155,10 +139,7 @@ export function App() {
         onSelect={session.selectConversation}
         onCreate={() => void session.createConversation(false)}
         onDelete={id => void session.deleteConversation(id)}
-        onOpenSettings={() => {
-          setSettingsTab('llm')
-          setSettingsOpen(true)
-        }}
+        onOpenSettings={() => openSettings('llm')}
       />
 
       <main
@@ -222,17 +203,35 @@ export function App() {
             activePipelines: session.pipelines.filter(p => p.status === 'drafting' || p.status === 'scoring' || p.status === 'awaiting_pick' || p.status === 'refining').length,
             pendingProposals: session.memoryProposals.filter(p => p.status === 'pending').length,
             samplingPreset: session.settings?.samplingPreset ?? 'auto',
+            contextTokens: session.contextInfo.latestPromptTokens || session.contextInfo.totalTokens,
+            compactedCount: session.contextInfo.compactedCount,
           }}
           jobsVersion={session.jobsVersion}
-          onOpenLlmSettings={() => {
-            setSettingsTab('llm')
-            setSettingsOpen(true)
-          }}
+          onOpenLlmSettings={() => openSettings('llm')}
         />
 
         {session.errorBanner && (
-          <div className="border-b border-rose-500/25 bg-rose-500/10 px-4 py-2 text-xs text-rose-700 dark:text-rose-200">
-            {session.errorBanner}
+          <div className="flex items-center justify-between gap-2 border-b border-rose-500/25 bg-rose-500/10 px-4 py-2 text-xs text-rose-700 dark:text-rose-200">
+            <span className="min-w-0 flex-1">{session.errorBanner}</span>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {!session.isBusy && session.messages.some(m => m.role === 'user' && m.parts.some(p => p.type !== 'notice')) && (
+                <button
+                  type="button"
+                  onClick={() => void session.regenerateTurn()}
+                  className="rounded-md border border-rose-500/35 bg-rose-500/15 px-2 py-0.5 text-[11px] font-medium hover:bg-rose-500/25"
+                >
+                  重试本轮
+                </button>
+              )}
+              <button
+                type="button"
+                aria-label="关闭提示"
+                onClick={() => session.setErrorBanner('')}
+                className="rounded-md px-1.5 py-0.5 text-[11px] opacity-75 hover:bg-rose-500/20 hover:opacity-100"
+              >
+                ×
+              </button>
+            </div>
           </div>
         )}
 
@@ -248,16 +247,16 @@ export function App() {
           disabled={session.isBusy}
           onOpenLightbox={(artifact, run) => setLightbox({ kind: 'run', items: [{ promptId: run.promptId, artifact, fallbackRun: run }], index: 0 })}
           onOpenBatchLightbox={(items, index) => setLightbox({ kind: 'run', items, index })}
-          onOpenAssetRef={handleOpenAssetRef}
-          onOpenAssetById={handleOpenAssetById}
-          onOpenMaterialRef={handleOpenMaterialRef}
-          onOpenMaterialByRef={handleOpenMaterialByRef}
-          onUseWorkflow={handleUseWorkflowInChat}
-          onAddRunArtifactToChat={handleAddRunArtifactToChat}
-          onAddBatchToChat={handleAddRunArtifactsToChat}
+          onOpenAssetRef={media.handleOpenAssetRef}
+          onOpenAssetById={media.handleOpenAssetById}
+          onOpenMaterialRef={media.handleOpenMaterialRef}
+          onOpenMaterialByRef={media.handleOpenMaterialByRef}
+          onUseWorkflow={media.handleUseWorkflowInChat}
+          onAddRunArtifactToChat={media.handleAddRunArtifactToChat}
+          onAddBatchToChat={media.handleAddRunArtifactsToChat}
           onRerun={session.rerunRun}
           onDirectRun={setDirectRunDraft}
-          onStarToggle={handleStarToggle}
+          onStarToggle={media.handleStarToggle}
           onSuggestionClick={text => {
             if (!session.isBusy) {
               const staged = session.activeId ? null : prompts.pendingModeId
@@ -270,8 +269,12 @@ export function App() {
           selectableModes={prompts.selectableModes}
           defaultModeId={prompts.config?.effectiveDefaultModeId}
           onSelectMode={handleSelectMode}
-          onManageModes={() => { setSettingsTab('modes'); setSettingsOpen(true) }}
+          onManageModes={() => openSettings('modes')}
           onStartConversationWithMode={modeId => void session.createConversation(false, { modeId })}
+          compactSummary={session.contextInfo.compactSummary}
+          onEditResend={(messageId, editedText) => void session.regenerateTurn({ messageId, editedText })}
+          onRegenerate={messageId => void session.regenerateTurn(messageId ? { messageId } : undefined)}
+          onFork={upToMessageId => void session.forkConversation(upToMessageId)}
           pipelineCtx={session.pipelineCtx}
           memoryCtx={session.memoryCtx}
         />
@@ -284,6 +287,9 @@ export function App() {
           models={session.models}
           provider={session.provider}
           thinkingLevel={session.thinkingLevel}
+          contextInfo={session.contextInfo}
+          compacting={session.compacting}
+          onCompactContext={() => void session.compactConversation()}
           slashSkills={prompts.enabledGeneralSkills}
           onModelSelect={(nextModel, nextProvider) => {
             if (session.isBusy) return
@@ -334,7 +340,7 @@ export function App() {
               onOpenLightbox={asset => setLightbox({ kind: 'asset', asset })}
               onRerunAsset={session.rerunAsset}
               onDirectRunAsset={asset => setDirectRunDraft({ workflowId: asset.workflowId, initialVars: asset.vars, sourceAssetId: asset.id })}
-              onAddToChat={handleAddAssetToChat}
+              onAddToChat={media.handleAddAssetToChat}
               onSaveAsMaterial={asset => setSaveAssetTarget(asset)}
             />
           )}
@@ -343,7 +349,7 @@ export function App() {
               expanded={galleryExpanded}
               refreshVersion={materialsRefreshVersion}
               onToggleExpand={() => setGalleryExpanded(v => !v)}
-              onAddMaterialToChat={handleAddMaterialToChat}
+              onAddMaterialToChat={media.handleAddMaterialToChat}
             />
           )}
           workflowsSlot={(
@@ -353,7 +359,7 @@ export function App() {
               workflowBundleCap={session.workbench?.capabilities.workflowBundle !== false}
               runninghubMode={runninghubMode}
               onToggleExpand={() => setGalleryExpanded(v => !v)}
-              onUseInChat={handleUseWorkflowInChat}
+              onUseInChat={media.handleUseWorkflowInChat}
               onDirectRun={(workflowId, title) => setDirectRunDraft({ workflowId, title })}
               onWorkflowsChanged={session.refreshWorkbench}
             />
@@ -364,13 +370,10 @@ export function App() {
               expanded={galleryExpanded}
               refreshVersion={ragRefreshVersion}
               onToggleExpand={() => setGalleryExpanded(v => !v)}
-              onOpenEmbeddingSettings={() => {
-                setSettingsTab('embedding')
-                setSettingsOpen(true)
-              }}
-              onUseWorkflow={handleUseWorkflowInChat}
-              onOpenAssetById={handleOpenAssetById}
-              onOpenMaterialByRef={handleOpenMaterialByRef}
+              onOpenEmbeddingSettings={() => openSettings('embedding')}
+              onUseWorkflow={media.handleUseWorkflowInChat}
+              onOpenAssetById={media.handleOpenAssetById}
+              onOpenMaterialByRef={media.handleOpenMaterialByRef}
             />
           )}
           computeSlot={(
@@ -422,19 +425,19 @@ export function App() {
         disabled={session.isBusy}
         onClose={() => setLightbox(null)}
         onNavigateRun={nextIndex => setLightbox(prev => (prev?.kind === 'run' ? { ...prev, index: nextIndex } : prev))}
-        onStarToggle={(pid, s) => void handleStarToggle(pid, s)}
+        onStarToggle={(pid, s) => void media.handleStarToggle(pid, s)}
         onRerunRun={session.rerunRun}
         onDirectRun={setDirectRunDraft}
-        onAddRunArtifactToChat={handleAddRunArtifactToChat}
-        onAssetFavoriteToggle={asset => void handleAssetFavoriteToggle(asset)}
+        onAddRunArtifactToChat={media.handleAddRunArtifactToChat}
+        onAssetFavoriteToggle={asset => void media.handleAssetFavoriteToggle(asset)}
         onAssetRerun={session.rerunAsset}
-        onAddAssetToChat={handleAddAssetToChat}
-        onApplyRegionEdit={handleApplyRegionEdit}
+        onAddAssetToChat={media.handleAddAssetToChat}
+        onApplyRegionEdit={media.handleApplyRegionEdit}
         onSaveAssetAsMaterial={asset => {
           setLightbox(null)
           setSaveAssetTarget(asset)
         }}
-        onSaveRunArtifactAsMaterial={handleSaveRunArtifactAsMaterial}
+        onSaveRunArtifactAsMaterial={media.handleSaveRunArtifactAsMaterial}
       />
       {directRunDraft && (
         <DirectRunModal
@@ -468,11 +471,11 @@ export function App() {
           collection={materialDetail.collection}
           onClose={() => setMaterialDetail(null)}
           onAddEntryToChat={(entry, slot) => {
-            handleAddMaterialToChat(entryToRefSelection(entry, slot))
+            media.handleAddMaterialToChat(entryToRefSelection(entry, slot))
             setMaterialDetail(null)
           }}
           onAddCollectionToChat={col => {
-            handleAddMaterialToChat(collectionToRefSelection(col))
+            media.handleAddMaterialToChat(collectionToRefSelection(col))
             setMaterialDetail(null)
           }}
         />

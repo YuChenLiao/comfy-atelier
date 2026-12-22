@@ -1,11 +1,24 @@
+import crypto from 'node:crypto'
 import { and, desc, eq } from 'drizzle-orm'
 import type { ToolSpec } from 'agent-comfyui-workbench-core'
+import type { AtelierSseEvent, LlmProviderId } from '@atelier/shared'
 import type { AtelierDb } from '../database/database.module.js'
-import { generationRuns } from '../database/schema.js'
+import { conversations, generationRuns, messages } from '../database/schema.js'
+import type { ConversationModeSnapshot } from '../database/schema.js'
+import type { ConversationEventBus } from '../events/conversation-event-bus.service.js'
+import { parseThinkingLevel } from '../llm/llm-thinking.js'
 import type { LlmToolDef } from '../llm/llm.types.js'
-import { REACTIVE_ALLOWED_TOOLS } from './agent-prompts.js'
+import type { PromptsService } from '../prompts/prompts.service.js'
+import type { SettingsService } from '../settings/settings.service.js'
+import { REACTIVE_ALLOWED_TOOLS, stampTurnId, toMessageDto } from './agent-prompts.js'
+import type { SequencedMessage } from './context-compactor.js'
+import type { ConversationTurnLock } from './conversation-turn-lock.service.js'
 import { CRITIQUE_IMAGE_TOOL_NAME } from './critique-tool.js'
+import type { FollowupQueueService } from './followup-queue.service.js'
+import { createSessionToolLoader, detectRequiredGroupsFromHistory, parseStoredToolGroups } from './tool-loader.js'
 import type { SessionToolLoader } from './tool-loader.js'
+import { prepareTurnPromptContext } from './turn-context.js'
+import type { ExecuteModelLoopOpts } from './turn-context.js'
 
 export const MAX_AUTO_CRITIQUE_RETRIES = 2
 export const REACTIVE_RETRY_MAX_STEPS = 4
@@ -148,5 +161,126 @@ export function buildReactiveToolResolver(opts: {
 
       return undefined
     },
+  }
+}
+
+
+export interface ReactiveTurnDeps {
+  db: AtelierDb
+  settings: SettingsService
+  turnLock: ConversationTurnLock
+  eventBus?: ConversationEventBus
+  followupQueue?: FollowupQueueService
+  prompts?: PromptsService
+  retryTracker: ReactiveRetryTracker
+  defaultMaxSteps: number
+  getAllTools: (
+    allowMaterialize: boolean,
+    preferredVisionTarget?: { provider: LlmProviderId; model: string },
+    activeModeSnapshot?: ConversationModeSnapshot | null,
+  ) => ToolSpec[]
+  loadRawHistory: (conversationId: string) => Promise<SequencedMessage[]>
+  executeModelLoop: (opts: ExecuteModelLoopOpts) => Promise<boolean>
+  onWarnLog: (message: string) => void
+}
+
+export async function executeReactiveTurn(
+  deps: ReactiveTurnDeps,
+  conversationId: string,
+  noticeText: string,
+): Promise<void> {
+  const turnId = crypto.randomUUID()
+  const abortController = new AbortController()
+  const signal = abortController.signal
+  const send = (event: AtelierSseEvent): void => {
+    deps.eventBus?.publish(conversationId, stampTurnId(event, turnId))
+  }
+
+  let terminalSent = false
+  const emitTerminal = (aborted?: boolean): void => {
+    if (terminalSent) return
+    terminalSent = true
+    send({ type: 'turn_end', conversationId, ...(aborted ? { aborted: true } : {}) })
+  }
+
+  const releaseLock = deps.turnLock.tryAcquire(conversationId, { turnId, source: 'reactive', abortController })
+  if (!releaseLock) {
+    deps.followupQueue?.enqueue(conversationId, noticeText)
+    return
+  }
+
+  try {
+    const [conv] = await deps.db.select().from(conversations).where(eq(conversations.id, conversationId))
+    if (!conv) return
+    const cfg = await deps.settings.resolve()
+    const provider: LlmProviderId = conv.provider ?? cfg.defaultProvider
+    const model: string = conv.model || cfg.defaultModel
+    const thinkingLevel = parseThinkingLevel(conv.thinkingLevel ?? cfg.defaultThinkingLevel)
+    const remainingRetries = cfg.reactiveFollowup !== 'off' && cfg.autoCritiqueRetry
+      ? deps.retryTracker.remaining(conversationId)
+      : 0
+    const allowAutoRetry = remainingRetries > 0
+    const storedNoticeText = await formatReactiveNoticeText(deps.db, conversationId, noticeText, remainingRetries)
+
+    const [noticeRow] = await deps.db
+      .insert(messages)
+      .values({ conversationId, role: 'user', parts: [{ type: 'notice', text: storedNoticeText }] })
+      .returning()
+    const noticeMessage = toMessageDto(noticeRow!)
+
+    const placeholderAssistantId = crypto.randomUUID()
+    send({ type: 'turn_start', conversationId, source: 'reactive', userMessage: noticeMessage, assistantMessageId: placeholderAssistantId })
+
+    const rawHistory = await deps.loadRawHistory(conversationId)
+    const reactivePromptCtx = await prepareTurnPromptContext({
+      prompts: deps.prompts,
+      modeId: conv.modeId,
+      existingSnapshot: conv.modeSnapshot,
+      freezeSnapshot: false,
+    })
+    const reactiveAllTools = deps.getAllTools(false, { provider, model }, reactivePromptCtx.frozenModeSnapshot)
+    const reactiveToolSession = createSessionToolLoader(
+      reactiveAllTools,
+      parseStoredToolGroups(conv.enabledToolGroups),
+    )
+    reactiveToolSession.enableGroups([...detectRequiredGroupsFromHistory(rawHistory), ...reactivePromptCtx.extraGroups])
+    const reactiveResolver = buildReactiveToolResolver({
+      reactiveAllTools,
+      reactiveToolSession,
+      allowAutoRetry,
+      onGenerationCommitted: () => { deps.retryTracker.consume(conversationId) },
+    })
+
+    await deps.executeModelLoop({
+      conversationId,
+      contextEpoch: conv.contextEpoch,
+      turnKind: 'reactive',
+      provider,
+      model,
+      thinkingLevel,
+      systemPrompt: reactivePromptCtx.systemPrompt,
+      rawHistory,
+      compactBeforeSeq: Number(conv.compactBeforeSeq ?? 0),
+      compactSummary: conv.compactSummary ?? null,
+      placeholderAssistantId,
+      maxSteps: allowAutoRetry ? REACTIVE_RETRY_MAX_STEPS : deps.defaultMaxSteps,
+      toolResolver: reactiveResolver,
+      emit: send,
+      signal,
+    })
+
+    emitTerminal(signal.aborted)
+  } catch (err) {
+    if (signal.aborted) {
+      emitTerminal(true)
+      return
+    }
+    const message = err instanceof Error ? err.message : String(err)
+    deps.onWarnLog(`Reactive turn failed (${conversationId}): ${message}`)
+    send({ type: 'turn_error', message })
+    emitTerminal(false)
+  } finally {
+    emitTerminal(signal.aborted)
+    releaseLock()
   }
 }

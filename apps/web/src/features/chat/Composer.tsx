@@ -1,5 +1,5 @@
 import { forwardRef, useImperativeHandle, useRef, useState } from 'react'
-import { ArrowUp, Paperclip, Square, Upload } from 'lucide-react'
+import { Upload } from 'lucide-react'
 import type { AssetItemDto, LlmProviderId, LlmThinkingLevel, ModelInfo, PromptSkillDto, RegionEditInput } from '@atelier/shared'
 import { api } from '../../api/client.js'
 import { materialRefKey } from '../materials/index.js'
@@ -9,6 +9,8 @@ import type { SlashTriggerMatch } from '../prompts/index.js'
 import type { RegionEditDraft } from '../runs/index.js'
 import { ComposerRefChips } from './ComposerRefChips.js'
 import type { AttachedMediaItem } from './ComposerRefChips.js'
+import { ComposerToolbar } from './ComposerToolbar.js'
+import type { ComposerContextInfo } from './ComposerToolbar.js'
 
 export type AttachedMedia = AttachedMediaItem
 /** @deprecated Alias kept for backward compatibility */
@@ -52,6 +54,9 @@ interface ComposerProps {
   thinkingLevel?: LlmThinkingLevel
   onModelSelect?: (modelId: string, provider?: LlmProviderId) => void
   onThinkingLevelChange?: (level: LlmThinkingLevel) => void
+  contextInfo?: ComposerContextInfo
+  compacting?: boolean
+  onCompactContext?: () => void
   slashSkills?: PromptSkillDto[]
 }
 
@@ -78,6 +83,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     thinkingLevel,
     onModelSelect,
     onThinkingLevelChange,
+    contextInfo,
+    compacting,
+    onCompactContext,
     slashSkills = [],
   },
   ref,
@@ -289,13 +297,6 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     })
   }
 
-  const showModelSelector = Boolean(model && onModelSelect)
-  const showThinkingSelector = Boolean(thinkingLevel && onThinkingLevelChange)
-  const isGeminiProvider = provider === 'gemini'
-  const effectiveThinkingValue: LlmThinkingLevel = !isGeminiProvider && thinkingLevel === 'medium'
-    ? 'high'
-    : (thinkingLevel ?? 'auto')
-
   return (
     <div className="border-t border-[var(--at-border)] bg-[var(--at-canvas)]/95 px-4 py-3 backdrop-blur">
       <div
@@ -403,97 +404,25 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           className="w-full resize-none bg-transparent px-1.5 text-sm text-[var(--at-ink)] placeholder:text-[var(--at-ink-muted)] outline-none"
         />
 
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--at-border)] px-1 pt-2">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <input
-              ref={fileRef}
-              type="file"
-              accept="image/*,video/*,audio/*"
-              multiple
-              className="hidden"
-              onChange={e => {
-                void handleFiles(e.target.files)
-                e.target.value = ''
-              }}
-            />
-            <button
-              type="button"
-              aria-label="添加附件"
-              onClick={() => fileRef.current?.click()}
-              disabled={uploading}
-              title="添加附件（支持图片、视频、音频，也可直接拖入对话框）"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--at-border)] bg-[var(--at-elevated)] text-[var(--at-ink-secondary)] transition hover:border-[var(--at-accent-border)] hover:text-[var(--at-accent)] disabled:opacity-45"
-            >
-              <Paperclip className={`h-4 w-4 ${uploading ? 'animate-pulse' : ''}`} />
-            </button>
-
-            {showModelSelector && (
-              <select
-                aria-label="模型选择"
-                value={model}
-                disabled={disabled}
-                onChange={e => {
-                  const selectedId = e.target.value
-                  const matched = models.find(m => m.id === selectedId)
-                  onModelSelect!(selectedId, matched?.provider)
-                }}
-                className="max-w-[220px] rounded-lg border border-[var(--at-border)] bg-[var(--at-elevated)] px-2.5 py-1.5 text-xs text-[var(--at-ink)] outline-none focus:border-[var(--at-accent)] disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {models.length === 0 ? (
-                  <option value={model}>{model}</option>
-                ) : (
-                  <>
-                    {!models.some(m => m.id === model) && <option value={model}>{model}</option>}
-                    {models.map(m => (
-                      <option key={`${m.provider}:${m.id}`} value={m.id}>
-                        {m.label}
-                      </option>
-                    ))}
-                  </>
-                )}
-              </select>
-            )}
-
-            {showThinkingSelector && (
-              <select
-                aria-label="思考等级"
-                value={effectiveThinkingValue}
-                disabled={disabled}
-                onChange={e => onThinkingLevelChange!(e.target.value as LlmThinkingLevel)}
-                title={isGeminiProvider ? 'Gemini 4 思考深度（thinkingLevel）' : 'DeepSeek 4 思考模式与深度（thinking / reasoning_effort）'}
-                className="rounded-lg border border-[var(--at-border)] bg-[var(--at-elevated)] px-2 py-1.5 text-xs text-[var(--at-ink)] outline-none focus:border-[var(--at-accent)] disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <option value="auto">思考：默认</option>
-                <option value="off">思考：关闭</option>
-                <option value="low">思考：低</option>
-                {isGeminiProvider && <option value="medium">思考：中</option>}
-                <option value="high">思考：高</option>
-                <option value="max">思考：极高</option>
-              </select>
-            )}
-          </div>
-
-          {isStreaming ? (
-            <button
-              type="button"
-              onClick={onStop}
-              className="inline-flex items-center gap-1 rounded-lg bg-rose-500/15 px-3 py-1.5 text-xs font-medium text-rose-600 ring-1 ring-rose-500/35 transition hover:bg-rose-500/25 dark:text-rose-200"
-            >
-              <Square className="h-3 w-3 fill-current" />
-              停止
-            </button>
-          ) : (
-            <button
-              type="button"
-              aria-label="发送"
-              onClick={submit}
-              disabled={disabled || !hasAnyContent}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--at-accent)] text-[var(--at-accent-fg)] shadow-xs transition hover:bg-[var(--at-accent-hover)] disabled:cursor-not-allowed disabled:opacity-35"
-            >
-              <ArrowUp className="h-4 w-4" />
-            </button>
-          )}
-        </div>
+        <ComposerToolbar
+          fileRef={fileRef}
+          uploading={uploading}
+          disabled={disabled}
+          isStreaming={isStreaming}
+          hasAnyContent={hasAnyContent}
+          model={model}
+          models={models}
+          provider={provider}
+          thinkingLevel={thinkingLevel}
+          contextInfo={contextInfo}
+          compacting={compacting}
+          onFilesSelected={files => void handleFiles(files)}
+          onModelSelect={onModelSelect}
+          onThinkingLevelChange={onThinkingLevelChange}
+          onCompactContext={onCompactContext}
+          onSubmit={submit}
+          onStop={onStop}
+        />
       </div>
     </div>
   )

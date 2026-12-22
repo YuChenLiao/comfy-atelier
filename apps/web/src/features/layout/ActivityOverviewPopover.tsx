@@ -24,6 +24,8 @@ export interface SessionOverviewMetrics {
   activePipelines: number
   pendingProposals: number
   samplingPreset: LlmSamplingPreset
+  contextTokens?: number
+  compactedCount?: number
 }
 
 const SAMPLING_LABELS: Record<LlmSamplingPreset, string> = {
@@ -244,6 +246,18 @@ export function ActivityOverviewPopover({
           <div className="mt-0.5 font-mono text-sm font-semibold text-[var(--at-ink)]">{overview.pendingProposals}</div>
         </div>
       </div>
+
+      {((overview.contextTokens !== undefined && overview.contextTokens > 0) || (overview.compactedCount ?? 0) > 0) && (
+        <div className="mt-2 flex items-center justify-between rounded-lg border border-[var(--at-border)] bg-[var(--at-elevated)]/60 px-2.5 py-1.5 text-[11px] text-[var(--at-ink-secondary)]">
+          <span>上下文占用</span>
+          <span className="font-mono text-[var(--at-ink)]">
+            {overview.contextTokens
+              ? (overview.contextTokens >= 1000 ? `${(overview.contextTokens / 1000).toFixed(1)}k tok` : `${overview.contextTokens} tok`)
+              : '0 tok'}
+            {(overview.compactedCount ?? 0) > 0 ? ` · 已压 ${overview.compactedCount} 条` : ''}
+          </span>
+        </div>
+      )}
 
       {/* 采样策略快捷入口 */}
       <div className="mt-2 flex items-center justify-between rounded-lg border border-[var(--at-border)] bg-[var(--at-elevated)]/60 px-2.5 py-1.5">

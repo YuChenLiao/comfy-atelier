@@ -5,12 +5,14 @@ import type {
   AssetItemDto,
   AssetKind,
   AssetListResponse,
+  CompactConversationResult,
   ConversationDto,
   CreateConversationInput,
   DirectRunInput,
   DirectRunResult,
   DiscoverModelsInput,
   DiscoverModelsResult,
+  ForkConversationInput,
   GenerationRunDto,
   LlmProviderId,
   MaterialCollectionHitDto,
@@ -85,6 +87,15 @@ export const api = {
     }),
   deleteConversation: (id: string) =>
     requestJson<{ ok: boolean }>(`/api/conversations/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  forkConversation: (id: string, input: ForkConversationInput) =>
+    requestJson<ConversationDto>(`/api/conversations/${encodeURIComponent(id)}/fork`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  compactConversation: (id: string) =>
+    requestJson<CompactConversationResult>(`/api/conversations/${encodeURIComponent(id)}/compact`, {
+      method: 'POST',
+    }),
 
   getRunStatus: (promptId: string, signal?: AbortSignal) =>
     requestJson<RunStatusDto>(

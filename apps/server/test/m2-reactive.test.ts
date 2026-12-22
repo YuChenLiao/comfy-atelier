@@ -33,6 +33,7 @@ CREATE TABLE conversations (
   enabled_tool_groups jsonb NOT NULL DEFAULT '[]'::jsonb,
   compact_before_seq bigint NOT NULL DEFAULT 0,
   context_epoch integer NOT NULL DEFAULT 0,
+  compact_summary jsonb,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );

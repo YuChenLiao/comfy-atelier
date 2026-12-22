@@ -155,6 +155,7 @@ export async function runPipelineRefineTurn(
       systemPrompt: promptCtx.systemPrompt,
       rawHistory,
       compactBeforeSeq: Number(conv.compactBeforeSeq ?? 0),
+      compactSummary: conv.compactSummary ?? null,
       placeholderAssistantId,
       maxSteps: 6,
       toolResolver: {

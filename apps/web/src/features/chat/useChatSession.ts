@@ -4,7 +4,6 @@ import type {
   ApproveMemoryProposalInput,
   AssetItemDto,
   ConversationDto,
-  DirectRunResult,
   GenerationRunDto,
   LlmProviderId,
   LlmThinkingLevel,
@@ -14,7 +13,6 @@ import type {
   PipelineRunDto,
   PublicSettings,
   RegionEditInput,
-  RunArtifact,
   RunStatusDto,
   WorkbenchStatusDto,
   WorkflowListItemDto,
@@ -30,6 +28,7 @@ import {
   upsertMemoryProposal,
   upsertPipeline,
 } from './session-helpers.js'
+import { useConversationActions } from './useConversationActions.js'
 import { useConversationEvents } from './useConversationEvents.js'
 import { useConversationStreams } from './useConversationStreams.js'
 
@@ -135,6 +134,7 @@ export function useChatSession(opts?: {
         const detail = await api.getConversation(activeId, ac.signal)
         if (ac.signal.aborted || seq !== loadSeqRef.current || activeIdRef.current !== activeId) return
         setMessages(detail.messages)
+        setConversations(prev => prev.map(c => (c.id === detail.conversation.id ? detail.conversation : c)))
         setProvider(detail.conversation.provider)
         setModel(detail.conversation.model)
         setThinkingLevel(detail.conversation.thinkingLevel ?? 'auto')
@@ -162,6 +162,7 @@ export function useChatSession(opts?: {
     void api.getConversation(conversationId).then(detail => {
       if (activeIdRef.current !== conversationId) return
       setMessages(detail.messages)
+      setConversations(prev => prev.map(c => (c.id === detail.conversation.id ? detail.conversation : c)))
       setRunsByPromptId(new Map(detail.runs.map(r => [r.promptId, r])))
       setPipelines(detail.pipelines ?? [])
       const loadedProposals = detail.memoryProposals ?? []
@@ -284,7 +285,7 @@ export function useChatSession(opts?: {
   }
 
   const deleteConversation = async (id: string): Promise<void> => {
-    if (streams.isConversationStreaming(id)) return
+    if (streams.isConversationStreaming(id) || actions.compactingId === id) return
     try {
       await api.deleteConversation(id)
       streams.clearStream(id)
@@ -404,52 +405,6 @@ export function useChatSession(opts?: {
     }
   }
 
-  const handleDirectRunSubmitted = useCallback((res: DirectRunResult): void => {
-    setErrorBanner(res.partialError ? `部分直出任务失败：${res.partialError}` : '')
-    if (res.createdConversation) {
-      setActiveId(res.conversationId)
-      void refreshConversations()
-    } else if (activeIdRef.current === res.conversationId) {
-      setRunsByPromptId(prev => {
-        const next = new Map(prev)
-        for (const r of res.runs) next.set(r.promptId, r)
-        return next
-      })
-    }
-    void api.getWorkbenchStatus().then(setWorkbench).catch(() => {})
-  }, [refreshConversations])
-
-  const rerunRun = (artifact: RunArtifact, promptId: string): void => {
-    void (async () => {
-      try {
-        setErrorBanner('')
-        const nextRun = await api.rerunRun(promptId, artifact.path)
-        setRunsByPromptId(prev => new Map(prev).set(nextRun.promptId, nextRun))
-        void api.getWorkbenchStatus().then(setWorkbench).catch(() => {})
-      } catch (err) {
-        setErrorBanner(`重跑失败：${err instanceof Error ? err.message : String(err)}`)
-      }
-    })()
-  }
-
-  const rerunAsset = (asset: AssetItemDto): void => {
-    void (async () => {
-      try {
-        setErrorBanner('')
-        const res = await api.rerunAsset(asset.id, activeIdRef.current ?? undefined)
-        if (res.createdConversation) {
-          await refreshConversations()
-          setActiveId(res.conversationId)
-        } else if (activeIdRef.current === res.conversationId) {
-          setRunsByPromptId(prev => new Map(prev).set(res.run.promptId, res.run))
-        }
-        void api.getWorkbenchStatus().then(setWorkbench).catch(() => {})
-      } catch (err) {
-        setErrorBanner(`资产重跑失败：${err instanceof Error ? err.message : String(err)}`)
-      }
-    })()
-  }
-
   const advancePipeline = useCallback(async (pipelineId: string, input: AdvancePipelineInput): Promise<void> => {
     setErrorBanner('')
     const updated = await api.advancePipeline(pipelineId, input)
@@ -483,16 +438,48 @@ export function useChatSession(opts?: {
     if (activeIdRef.current === updated.conversationId) setMemoryProposals(prev => upsertMemoryProposal(prev, updated))
   }, [])
 
+  const actions = useConversationActions({
+    activeIdRef, isLoadingRef, ownTurnIdsRef, onSkillsMutatedRef,
+    provider, model, thinkingLevel, streams,
+    setMessages, setConversations, setActiveId, setRunsByPromptId,
+    setPipelines, setMemoryProposals, setWorkflows, setWorkbench, setErrorBanner,
+    refreshConversations, refreshWorkbench, reloadConversationSnapshot,
+  })
+
+  const contextInfo = useMemo(() => {
+    let latestPromptTokens = 0
+    let totalTokens = 0
+    let realUserTurns = 0
+    for (const m of messages) {
+      if (m.role === 'user' && m.parts.some(p => p.type !== 'notice')) realUserTurns += 1
+      if (m.tokenUsage?.promptTokens) latestPromptTokens = m.tokenUsage.promptTokens
+      if (m.tokenUsage?.totalTokens) totalTokens += m.tokenUsage.totalTokens
+    }
+    const activeConv = conversations.find(c => c.id === activeId) ?? null
+    const compactSummary = activeConv?.compactSummary ?? null
+    return {
+      latestPromptTokens,
+      totalTokens,
+      messageCount: messages.length,
+      compactedCount: compactSummary?.compactedMessageCount ?? 0,
+      canCompact: realUserTurns >= 2,
+      compactSummary,
+    }
+  }, [messages, conversations, activeId])
+
   const pipelineCtx = useMemo(() => ({ pipelines, workflows, onAdvance: advancePipeline, onCancel: cancelPipeline }), [pipelines, workflows, advancePipeline, cancelPipeline])
   const memoryCtx = useMemo(() => ({ proposals: memoryProposals, onApprove: approveMemoryProposal, onReject: rejectMemoryProposal }), [memoryProposals, approveMemoryProposal, rejectMemoryProposal])
 
+  const isCompactingActive = Boolean(activeId && actions.compactingId === activeId)
   return {
     settings, setSettings, workbench, refreshWorkbench, models, refreshModels,
     conversations, activeId, messages, runsByPromptId, setRunsByPromptId,
     pipelines, pipelineCtx, memoryProposals, memoryCtx, jobsVersion, latestAsset,
     provider, setProvider, model, setModel, thinkingLevel, setThinkingLevel,
-    errorBanner, setErrorBanner, streams, isBusy, sseConnected, liveStatusByPromptId,
+    errorBanner, setErrorBanner, streams, isBusy: isBusy || isCompactingActive,
+    sseConnected, liveStatusByPromptId, contextInfo, compacting: isCompactingActive,
     createConversation, selectConversation, deleteConversation, updateConversationMode, updateConversationThinkingLevel,
-    sendMessage, rerunRun, rerunAsset, handleDirectRunSubmitted,
+    sendMessage, rerunRun: actions.rerunRun, rerunAsset: actions.rerunAsset, handleDirectRunSubmitted: actions.handleDirectRunSubmitted,
+    regenerateTurn: actions.regenerateTurn, forkConversation: actions.forkConversation, compactConversation: actions.compactConversation,
   }
 }

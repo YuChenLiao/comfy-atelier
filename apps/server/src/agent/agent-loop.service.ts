@@ -6,7 +6,9 @@ import type { ToolSpec } from 'agent-comfyui-workbench-core'
 import type {
   AtelierSseEvent,
   ChatRequestInput,
+  CompactConversationResult,
   LlmProviderId,
+  RegenerateTurnInput,
 } from '@atelier/shared'
 import { AssetsService } from '../assets/assets.service.js'
 import { DRIZZLE } from '../database/database.module.js'
@@ -30,10 +32,11 @@ import { WorkbenchService } from '../workbench/workbench.service.js'
 import { buildAssistantMessageParts, deriveTitle, sanitizeHistoryMedia, stampTurnId, toMessageDto } from './agent-prompts.js'
 import { computeNextCompactWatermark, projectHistoryForLlm } from './context-compactor.js'
 import type { SequencedMessage } from './context-compactor.js'
+import { executeStructuredCompaction } from './conversation-compactor.js'
 import { ConversationTurnLock } from './conversation-turn-lock.service.js'
 import { FollowupQueueService } from './followup-queue.service.js'
 import { runPipelineRefineTurn } from './pipeline-refine-turn.js'
-import { buildReactiveToolResolver, formatReactiveNoticeText, REACTIVE_RETRY_MAX_STEPS, ReactiveRetryTracker } from './reactive-retry.js'
+import { executeReactiveTurn, ReactiveRetryTracker } from './reactive-retry.js'
 import { createSessionToolLoader, detectRequiredGroupsFromHistory, parseStoredToolGroups } from './tool-loader.js'
 import type { SessionToolGroup } from './tool-loader.js'
 import { executeToolBatchStep } from './tool-step-runner.js'
@@ -42,6 +45,7 @@ import { assembleAgentTools, persistConversationStatePatch, prepareTurnPromptCon
 import type { ExecuteModelLoopOpts } from './turn-context.js'
 import { prepareHistoryMaterialRefs, resolveTurnInputParts } from './turn-input-resolver.js'
 import { prepareHistoryInlineImages } from './turn-media-prep.js'
+import { executeRegenerateTurn } from './turn-regenerate.js'
 
 const MAX_TOOL_STEPS = 10
 const REACTIVE_MAX_TOOL_STEPS = 2
@@ -230,6 +234,7 @@ export class AgentLoopService implements OnModuleInit {
         systemPrompt: promptCtx.systemPrompt,
         rawHistory,
         compactBeforeSeq: nextCompactSeq,
+        compactSummary: conv.compactSummary ?? null,
         placeholderAssistantId,
         maxSteps: MAX_TOOL_STEPS,
         toolResolver: {
@@ -268,107 +273,57 @@ export class AgentLoopService implements OnModuleInit {
     }
   }
 
+  async compactConversation(conversationId: string): Promise<CompactConversationResult> {
+    return executeStructuredCompaction({
+      db: this.db, llm: this.llm, settings: this.settings, turnLock: this.turnLock,
+      ...(this.eventBus ? { eventBus: this.eventBus } : {}),
+      loadRawHistory: cid => this.loadRawHistory(cid),
+    }, conversationId)
+  }
+
+  async runRegenerateTurn(
+    conversationId: string,
+    input: RegenerateTurnInput,
+    emit: (event: AtelierSseEvent) => void,
+    signal: AbortSignal,
+    abortController?: AbortController,
+  ): Promise<void> {
+    return executeRegenerateTurn({
+      db: this.db, settings: this.settings, turnLock: this.turnLock,
+      ...(this.eventBus ? { eventBus: this.eventBus } : {}),
+      prompts: this.prompts, pipelines: this.pipelines, memory: this.memory,
+      maxSteps: MAX_TOOL_STEPS,
+      resetRetryTracker: cid => this.retryTracker.reset(cid),
+      discardFollowup: cid => this.followupQueue?.discard(cid),
+      getAllTools: (a, p, m) => this.getAllTools(a, p, m),
+      loadRawHistory: cid => this.loadRawHistory(cid),
+      persistPatch: (cid, patch) => this.persistConversationPatch(cid, patch),
+      executeModelLoop: opts => this.executeModelLoop(opts),
+      onErrorLog: msg => this.logger.error(msg),
+    }, conversationId, input, emit, signal, abortController)
+  }
+
   async runReactiveTurn(conversationId: string, noticeText: string): Promise<void> {
-    const turnId = crypto.randomUUID()
-    const abortController = new AbortController()
-    const signal = abortController.signal
-    const send = (event: AtelierSseEvent): void => {
-      this.eventBus?.publish(conversationId, stampTurnId(event, turnId))
-    }
-
-    let terminalSent = false
-    const emitTerminal = (aborted?: boolean): void => {
-      if (terminalSent) return
-      terminalSent = true
-      send({ type: 'turn_end', conversationId, ...(aborted ? { aborted: true } : {}) })
-    }
-
-    const releaseLock = this.turnLock.tryAcquire(conversationId, { turnId, source: 'reactive', abortController })
-    if (!releaseLock) {
-      this.followupQueue?.enqueue(conversationId, noticeText)
-      return
-    }
-
-    try {
-      const [conv] = await this.db.select().from(conversations).where(eq(conversations.id, conversationId))
-      if (!conv) return
-      const cfg = await this.settings.resolve()
-      const provider: LlmProviderId = conv.provider ?? cfg.defaultProvider
-      const model: string = conv.model || cfg.defaultModel
-      const thinkingLevel = parseThinkingLevel(conv.thinkingLevel ?? cfg.defaultThinkingLevel)
-      const remainingRetries = cfg.reactiveFollowup !== 'off' && cfg.autoCritiqueRetry
-        ? this.retryTracker.remaining(conversationId)
-        : 0
-      const allowAutoRetry = remainingRetries > 0
-      const storedNoticeText = await formatReactiveNoticeText(this.db, conversationId, noticeText, remainingRetries)
-
-      const [noticeRow] = await this.db
-        .insert(messages)
-        .values({ conversationId, role: 'user', parts: [{ type: 'notice', text: storedNoticeText }] })
-        .returning()
-      const noticeMessage = toMessageDto(noticeRow!)
-
-      const placeholderAssistantId = crypto.randomUUID()
-      send({ type: 'turn_start', conversationId, source: 'reactive', userMessage: noticeMessage, assistantMessageId: placeholderAssistantId })
-
-      const rawHistory = await this.loadRawHistory(conversationId)
-      const reactivePromptCtx = await prepareTurnPromptContext({
-        prompts: this.prompts,
-        modeId: conv.modeId,
-        existingSnapshot: conv.modeSnapshot,
-        freezeSnapshot: false,
-      })
-      const reactiveAllTools = this.getAllTools(false, { provider, model }, reactivePromptCtx.frozenModeSnapshot)
-      // Prefix-aligned tool list (never mutates enabled_tool_groups or watermark).
-      const reactiveToolSession = createSessionToolLoader(
-        reactiveAllTools,
-        parseStoredToolGroups(conv.enabledToolGroups),
-      )
-      reactiveToolSession.enableGroups([...detectRequiredGroupsFromHistory(rawHistory), ...reactivePromptCtx.extraGroups])
-      const reactiveResolver = buildReactiveToolResolver({
-        reactiveAllTools,
-        reactiveToolSession,
-        allowAutoRetry,
-        onGenerationCommitted: () => { this.retryTracker.consume(conversationId) },
-      })
-
-      await this.executeModelLoop({
-        conversationId,
-        contextEpoch: conv.contextEpoch,
-        turnKind: 'reactive',
-        provider,
-        model,
-        thinkingLevel,
-        systemPrompt: reactivePromptCtx.systemPrompt,
-        rawHistory,
-        compactBeforeSeq: Number(conv.compactBeforeSeq ?? 0),
-        placeholderAssistantId,
-        maxSteps: allowAutoRetry ? REACTIVE_RETRY_MAX_STEPS : REACTIVE_MAX_TOOL_STEPS,
-        toolResolver: reactiveResolver,
-        emit: send,
-        signal,
-      })
-
-      emitTerminal(signal.aborted)
-    } catch (err) {
-      if (signal.aborted) {
-        emitTerminal(true)
-        return
-      }
-      const message = err instanceof Error ? err.message : String(err)
-      this.logger.warn(`Reactive turn failed (${conversationId}): ${message}`)
-      send({ type: 'turn_error', message })
-      emitTerminal(false)
-    } finally {
-      emitTerminal(signal.aborted)
-      releaseLock()
-    }
+    return executeReactiveTurn({
+      db: this.db, settings: this.settings, turnLock: this.turnLock,
+      ...(this.eventBus ? { eventBus: this.eventBus } : {}),
+      ...(this.followupQueue ? { followupQueue: this.followupQueue } : {}),
+      prompts: this.prompts, retryTracker: this.retryTracker, defaultMaxSteps: REACTIVE_MAX_TOOL_STEPS,
+      getAllTools: (a, p, m) => this.getAllTools(a, p, m),
+      loadRawHistory: cid => this.loadRawHistory(cid),
+      executeModelLoop: opts => this.executeModelLoop(opts),
+      onWarnLog: msg => this.logger.warn(msg),
+    }, conversationId, noticeText)
   }
 
   private async executeModelLoop(opts: ExecuteModelLoopOpts): Promise<boolean> {
     const { conversationId, provider, model, systemPrompt, maxSteps, toolResolver, emit, signal } = opts
 
-    const { history: projected, compactedMessageIds } = projectHistoryForLlm(opts.rawHistory, opts.compactBeforeSeq)
+    const { history: projected, compactedMessageIds } = projectHistoryForLlm(
+      opts.rawHistory,
+      opts.compactBeforeSeq,
+      { compactSummary: opts.compactSummary ?? null },
+    )
     const mediaSafeHistory = sanitizeHistoryMedia(
       projected,
       filePath => this.workbench.isAuthorizedPath(filePath),

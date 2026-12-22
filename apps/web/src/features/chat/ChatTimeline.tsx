@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
-import { Sparkles, Wrench } from 'lucide-react'
+import { ChevronDown, ChevronRight, GitFork, Minimize2, RotateCcw, Sparkles, Wrench } from 'lucide-react'
 import type {
   AdvancePipelineInput,
   ApproveMemoryProposalInput,
   AssetRefPart,
+  ContextCompactionSummary,
   GenerationRunDto,
   MaterialRefPart,
   MemoryProposalDto,
@@ -65,6 +66,10 @@ interface ChatTimelineProps {
   onSelectMode?: (modeId: string) => void
   onManageModes?: () => void
   onStartConversationWithMode?: (modeId: string) => void
+  compactSummary?: ContextCompactionSummary | null
+  onEditResend?: (messageId: string, editedText: string) => void
+  onRegenerate?: (messageId?: string) => void
+  onFork?: (upToMessageId: string) => void
   pipelineCtx?: {
     pipelines: PipelineRunDto[]
     workflows: WorkflowListItemDto[]
@@ -108,10 +113,19 @@ export function ChatTimeline({
   onSelectMode,
   onManageModes,
   onStartConversationWithMode,
+  compactSummary,
+  onEditResend,
+  onRegenerate,
+  onFork,
   pipelineCtx,
   memoryCtx,
 }: ChatTimelineProps) {
   const bottomRef = useRef<HTMLDivElement>(null)
+  const [summaryOpen, setSummaryOpen] = useState(false)
+
+  useEffect(() => {
+    setSummaryOpen(false)
+  }, [compactSummary?.upToSeq, compactSummary?.createdAt])
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
@@ -187,8 +201,19 @@ export function ChatTimeline({
   const standalonePipelines = (pipelineCtx?.pipelines ?? []).filter(p => !renderedPipelineIds.has(p.id))
   const standaloneProposals = (memoryCtx?.proposals ?? []).filter(p => !renderedProposalIds.has(p.id))
   const standaloneRuns = [...runsByPromptId.values()]
-    .filter(run => !renderedPromptIds.has(run.promptId) && !run.toolCallId?.startsWith('pipeline:'))
+    .filter(run => {
+      if (renderedPromptIds.has(run.promptId)) return false
+      if (!run.toolCallId) return true
+      return run.toolCallId.startsWith('rerun:') || run.toolCallId.startsWith('direct:')
+    })
     .sort((a, b) => a.submittedAt.localeCompare(b.submittedAt))
+
+  const lastAssistantId = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      if (messages[i]!.role === 'assistant') return messages[i]!.id
+    }
+    return null
+  }, [messages])
 
   if (
     messages.length === 0
@@ -216,14 +241,43 @@ export function ChatTimeline({
   return (
     <div className="flex-1 overflow-y-auto px-4 py-6">
       <div className="mx-auto max-w-3xl space-y-5">
+        {compactSummary && (
+          <div className="rounded-xl border border-[var(--at-border)] bg-[var(--at-elevated)]/70 px-3 py-2 text-xs">
+            <button
+              type="button"
+              aria-expanded={summaryOpen}
+              aria-controls="compact-summary-panel"
+              onClick={() => setSummaryOpen(v => !v)}
+              className="flex w-full items-center justify-between gap-2 text-left text-[var(--at-ink-secondary)] hover:text-[var(--at-ink)]"
+            >
+              <span className="inline-flex items-center gap-1.5 font-medium">
+                <Minimize2 className="h-3.5 w-3.5 text-[var(--at-accent)]" />
+                已通过 LLM 结构化压缩前 {compactSummary.compactedMessageCount} 条历史消息
+              </span>
+              <span className="inline-flex items-center gap-1 text-[11px] text-[var(--at-ink-muted)]">
+                {summaryOpen ? '收起总结' : '查看总结'}
+                {summaryOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+              </span>
+            </button>
+            {summaryOpen && (
+              <div id="compact-summary-panel" className="atelier-markdown mt-2 border-t border-[var(--at-border)] pt-2 text-xs text-[var(--at-ink-secondary)]">
+                <ReactMarkdown>{compactSummary.summary}</ReactMarkdown>
+              </div>
+            )}
+          </div>
+        )}
         {messages.map(msg => {
           if (msg.role === 'user') {
             return (
               <UserMessageBubble
                 key={msg.id}
                 message={msg}
+                disabled={disabled}
                 onOpenAssetRef={onOpenAssetRef}
                 onOpenMaterialRef={onOpenMaterialRef}
+                onEditResend={onEditResend}
+                onRegenerate={onRegenerate}
+                onFork={onFork}
               />
             )
           }
@@ -232,8 +286,9 @@ export function ChatTimeline({
             const reasonings = msg.parts.filter(p => p.type === 'reasoning')
             const texts = msg.parts.filter(p => p.type === 'text')
             const calls = msg.parts.filter(p => p.type === 'tool_call')
+            const isLastAssistant = msg.id === lastAssistantId
             return (
-              <div key={msg.id} className="flex gap-3">
+              <div key={msg.id} className="group flex gap-3">
                 <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--at-accent-soft)] text-[var(--at-accent)] ring-1 ring-[var(--at-accent-border)]">
                   <Sparkles className="h-3.5 w-3.5" />
                 </div>
@@ -260,6 +315,36 @@ export function ChatTimeline({
                       <ReactMarkdown>{t.text}</ReactMarkdown>
                     </div>
                   ))}
+                  {!isStreaming && (onFork || (isLastAssistant && onRegenerate)) && (
+                    <div className="flex items-center gap-1 pt-0.5 opacity-0 transition group-hover:opacity-100 focus-within:opacity-100">
+                      {isLastAssistant && onRegenerate && (
+                        <button
+                          type="button"
+                          disabled={disabled}
+                          aria-label="重新生成"
+                          title="使用当前模型与思考等级重新生成本轮回复"
+                          onClick={() => onRegenerate()}
+                          className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-[var(--at-ink-muted)] hover:bg-[var(--at-hover)] hover:text-[var(--at-ink)] disabled:opacity-40"
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                          重新生成
+                        </button>
+                      )}
+                      {onFork && (
+                        <button
+                          type="button"
+                          disabled={disabled}
+                          aria-label="从此分叉"
+                          title="保留至此条回复并创建分支会话"
+                          onClick={() => onFork(msg.id)}
+                          className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-[var(--at-ink-muted)] hover:bg-[var(--at-hover)] hover:text-[var(--at-accent)] disabled:opacity-40"
+                        >
+                          <GitFork className="h-3 w-3" />
+                          从此分叉
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
             )

@@ -12,6 +12,7 @@ import {
 import type {
   AssetKind,
   BackgroundJobStatus,
+  ContextCompactionSummary,
   LlmProviderId,
   LlmThinkingLevel,
   MaterialMediaDto,
@@ -53,6 +54,7 @@ export const conversations = pgTable('conversations', {
   enabledToolGroups: jsonb('enabled_tool_groups').$type<string[]>().notNull().default([]),
   compactBeforeSeq: bigint('compact_before_seq', { mode: 'number' }).notNull().default(0),
   contextEpoch: integer('context_epoch').notNull().default(0),
+  compactSummary: jsonb('compact_summary').$type<ContextCompactionSummary | null>(),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 })
