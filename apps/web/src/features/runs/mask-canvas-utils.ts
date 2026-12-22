@@ -72,7 +72,9 @@ export function normalizeDragRect(
 }
 
 export function hasActiveMaskCommands(commands: readonly MaskCommand[]): boolean {
-  return commands.some(cmd => (cmd.kind === 'stroke' && cmd.mode === 'brush') || cmd.kind === 'fill_boxes')
+  return commands.some(
+    cmd => (cmd.kind === 'stroke' && cmd.mode === 'brush') || cmd.kind === 'fill_boxes' || cmd.kind === 'invert',
+  )
 }
 
 export function renderMaskCommandsToCtx(

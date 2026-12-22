@@ -22,6 +22,7 @@ describe('mask-canvas-utils', () => {
     expect(hasActiveMaskCommands([{ kind: 'stroke', mode: 'eraser', radiusRatio: 0.05, points: [{ x: 0.5, y: 0.5 }] }])).toBe(false)
     expect(hasActiveMaskCommands([{ kind: 'stroke', mode: 'brush', radiusRatio: 0.05, points: [{ x: 0.5, y: 0.5 }] }])).toBe(true)
     expect(hasActiveMaskCommands([{ kind: 'fill_boxes', boxes: [{ x: 0.1, y: 0.1, w: 0.2, h: 0.2 }] }])).toBe(true)
+    expect(hasActiveMaskCommands([{ kind: 'invert' }])).toBe(true)
   })
 
   it('replays brush, xor invert, eraser, and fill_boxes commands in exact order onto CanvasRenderingContext2D', () => {

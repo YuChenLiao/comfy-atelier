@@ -1,9 +1,10 @@
-import { useMemo } from 'react'
-import { MessageSquarePlus } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { Columns2, LayoutGrid, MessageSquarePlus } from 'lucide-react'
 import { api } from '../../api/client.js'
 import { Modal, ModalHeader } from '../../components/index.js'
 import type { BatchArtifactTarget } from './batch-grid.js'
 import { formatAxisValue } from './batch-grid.js'
+import { ImageCompareViewer } from './ImageCompareViewer.js'
 import { RUN_PARAM_LABELS } from './run-params.js'
 
 interface BatchCompareModalProps {
@@ -67,30 +68,74 @@ export function BatchCompareModal({
   onClose,
   onPickItems,
 }: BatchCompareModalProps) {
+  const [viewMode, setViewMode] = useState<'side' | 'split'>('side')
+  const [failedPaths, setFailedPaths] = useState<Set<string>>(() => new Set())
   const diffRows = useMemo(() => buildCompareDiffRows(left, right), [left, right])
 
   return (
     <Modal
       ariaLabel="双图并排对比"
       onClose={onClose}
-      closeOnBackdrop
+      closeOnBackdrop={viewMode === 'side'}
       size="6xl"
       backdropTone="dark"
       panelClassName="max-h-[92vh]"
     >
       <ModalHeader
-        title="双图并排对比"
+        title="双图对比"
         closeLabel="关闭对比"
         onClose={onClose}
         className="bg-[var(--at-elevated)]/70 py-2.5"
         badge={(
-          <span className="font-mono text-[11px] font-normal text-[var(--at-ink-muted)]">
-            #{left.slotIndex + 1} vs #{right.slotIndex + 1}
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-mono text-[11px] font-normal text-[var(--at-ink-muted)]">
+              #{left.slotIndex + 1} vs #{right.slotIndex + 1}
+            </span>
+            <div className="inline-flex rounded-lg border border-[var(--at-border)] bg-[var(--at-surface)] p-0.5 text-[11px]">
+              <button
+                type="button"
+                aria-pressed={viewMode === 'side'}
+                onClick={() => setViewMode('side')}
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition ${
+                  viewMode === 'side'
+                    ? 'bg-[var(--at-accent-soft)] text-[var(--at-accent)]'
+                    : 'text-[var(--at-ink-secondary)] hover:text-[var(--at-ink)]'
+                }`}
+              >
+                <LayoutGrid className="h-3 w-3" />
+                并排对比
+              </button>
+              <button
+                type="button"
+                aria-pressed={viewMode === 'split'}
+                onClick={() => setViewMode('split')}
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition ${
+                  viewMode === 'split'
+                    ? 'bg-[var(--at-accent-soft)] text-[var(--at-accent)]'
+                    : 'text-[var(--at-ink-secondary)] hover:text-[var(--at-ink)]'
+                }`}
+              >
+                <Columns2 className="h-3 w-3" />
+                A/B 卷帘
+              </button>
+            </div>
+          </div>
         )}
       />
 
-        {/* 并排图片区 */}
+        {/* 图片对比区 */}
+        {viewMode === 'split' ? (
+          <div className="flex-1 overflow-hidden bg-neutral-100/75 p-4 dark:bg-[#090a0d]">
+            <ImageCompareViewer
+              beforeUrl={api.mediaUrl(left.artifact.path)}
+              afterUrl={api.mediaUrl(right.artifact.path)}
+              beforeLabel={`A · 左图 #${left.slotIndex + 1}`}
+              afterLabel={`B · 右图 #${right.slotIndex + 1}`}
+              resetKey={`${left.artifact.path}::${right.artifact.path}`}
+              maxHeightClass="h-[46vh] w-full md:h-[54vh]"
+            />
+          </div>
+        ) : (
         <div className="grid flex-1 grid-cols-1 gap-3 overflow-y-auto bg-neutral-100/75 p-4 dark:bg-[#090a0d] md:grid-cols-2">
           {[
             { label: `左图 #${left.slotIndex + 1}`, target: left },
@@ -107,15 +152,23 @@ export function BatchCompareModal({
                 </span>
               </div>
               <div className="flex flex-1 items-center justify-center bg-neutral-100/60 p-2 dark:bg-black/40">
-                <img
-                  src={api.mediaUrl(target.artifact.path)}
-                  alt={label}
-                  className="max-h-[54vh] w-full rounded object-contain"
-                />
+                {failedPaths.has(target.artifact.path) ? (
+                  <div role="alert" className="rounded-lg border border-rose-500/40 bg-rose-500/15 px-3 py-2 text-xs text-rose-700 dark:text-rose-200">
+                    图片加载失败
+                  </div>
+                ) : (
+                  <img
+                    src={api.mediaUrl(target.artifact.path)}
+                    alt={label}
+                    onError={() => setFailedPaths(prev => new Set(prev).add(target.artifact.path))}
+                    className="max-h-[54vh] w-full rounded object-contain"
+                  />
+                )}
               </div>
             </div>
           ))}
         </div>
+        )}
 
         {/* 参数差异对照表 */}
         <div className="max-h-44 overflow-y-auto border-t border-[var(--at-border)] bg-[var(--at-elevated)]/40 px-4 py-2.5 text-xs">

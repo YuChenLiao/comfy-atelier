@@ -6,6 +6,7 @@ import type { RegionEditPart, RunStatusDto } from '@atelier/shared'
 import { Composer, RegionEditBubbleCard } from '../chat/index.js'
 import type { ComposerHandle } from '../chat/index.js'
 import { ArtifactLightbox } from './ArtifactLightbox.js'
+import { MaskEditorCanvas } from './MaskEditorCanvas.js'
 import type { RegionEditDraft } from './mask-canvas-utils.js'
 
 afterEach(() => {
@@ -132,5 +133,75 @@ describe('M4-C Lightbox edit-mode guards, Composer regionEdits & RegionEditBubbl
     expect(screen.getByRole('dialog', { name: '局部重绘标注大图' })).toBeInTheDocument()
     fireEvent.keyDown(window, { key: 'Escape' })
     expect(screen.queryByRole('dialog', { name: '局部重绘标注大图' })).not.toBeInTheDocument()
+  })
+
+  it('supports MaskEditorCanvas zoom controls, tool/brush/invert/visibility shortcuts, and Space-drag pan without drawing', () => {
+    render(
+      <MaskEditorCanvas
+        imageUrl="/api/media/file?path=/out/base.png"
+        baseAssetId="asset-1"
+        onCancel={() => {}}
+        onConfirm={() => {}}
+      />,
+    )
+
+    // Simulate image loaded so naturalSize > 0
+    const img = screen.getByAltText('局部重绘底图')
+    Object.defineProperty(img, 'naturalWidth', { value: 1024, configurable: true })
+    Object.defineProperty(img, 'naturalHeight', { value: 1024, configurable: true })
+    fireEvent.load(img)
+
+    // Zoom controls & 0 shortcut
+    fireEvent.click(screen.getByRole('button', { name: '放大画布' }))
+    expect(screen.getByRole('button', { name: '重置画布缩放' })).toHaveTextContent('125%')
+    fireEvent.keyDown(window, { key: '0' })
+    expect(screen.getByRole('button', { name: '重置画布缩放' })).toHaveTextContent('100%')
+
+    // Tool & brush shortcuts
+    fireEvent.keyDown(window, { key: 'e' })
+    expect(screen.getByRole('button', { name: /橡皮/ })).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.keyDown(window, { key: 'r' })
+    expect(screen.getByRole('button', { name: /红框/ })).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.keyDown(window, { key: 'b' })
+    expect(screen.getByRole('button', { name: /涂抹/ })).toHaveAttribute('aria-pressed', 'true')
+
+    fireEvent.keyDown(window, { key: ']' })
+    expect(screen.getByText('52px')).toBeInTheDocument()
+    fireEvent.keyDown(window, { key: '[' })
+    expect(screen.getByText('44px')).toBeInTheDocument()
+
+    // Mask visibility toggle (H)
+    fireEvent.keyDown(window, { key: 'h' })
+    expect(screen.getByRole('button', { name: '显示蒙版' })).toBeInTheDocument()
+    fireEvent.keyDown(window, { key: 'h' })
+    expect(screen.getByRole('button', { name: '隐藏蒙版' })).toBeInTheDocument()
+
+    // Space hold + pointer drag on canvas should pan (not draw a stroke or enable undo)
+    const canvas = screen.getByLabelText('局部重绘蒙版画布')
+    fireEvent.keyDown(window, { code: 'Space', key: ' ' })
+    expect(screen.getByText('平移中')).toBeInTheDocument()
+    fireEvent.pointerDown(canvas, { button: 0, pointerId: 1, clientX: 50, clientY: 50 })
+    fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 80, clientY: 80 })
+    fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 80, clientY: 80 })
+    fireEvent.keyUp(window, { code: 'Space', key: ' ' })
+    expect(screen.getByRole('button', { name: '撤销' })).toBeDisabled()
+
+    // Invert empty mask via 'i' shortcut enables Undo, and Ctrl+Z / Ctrl+Y undo/redo it; repeated 'i' is ignored
+    fireEvent.keyDown(window, { key: 'i' })
+    fireEvent.keyDown(window, { key: 'i', repeat: true })
+    expect(screen.getByRole('button', { name: '撤销' })).toBeEnabled()
+    fireEvent.keyDown(window, { key: 'z', ctrlKey: true })
+    expect(screen.getByRole('button', { name: '撤销' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '重做' })).toBeEnabled()
+    fireEvent.keyDown(window, { key: 'y', ctrlKey: true })
+    expect(screen.getByRole('button', { name: '撤销' })).toBeEnabled()
+
+    // Shortcuts do not fire when typing inside textarea or when Space is pressed on a focused button
+    const textarea = screen.getByPlaceholderText(/樱花飘落/)
+    fireEvent.keyDown(textarea, { key: 'e' })
+    expect(screen.getByRole('button', { name: /涂抹/ })).toHaveAttribute('aria-pressed', 'true')
+    const undoBtn = screen.getByRole('button', { name: '撤销' })
+    fireEvent.keyDown(undoBtn, { code: 'Space', key: ' ' })
+    expect(screen.queryByText('平移中')).not.toBeInTheDocument()
   })
 })

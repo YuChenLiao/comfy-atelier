@@ -1,18 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import {
-  ArrowLeft,
-  Check,
-  Eraser,
-  FlipHorizontal2,
-  Loader2,
-  Paintbrush,
-  Redo2,
-  SquareDashed,
-  Trash2,
-  Undo2,
-  X,
-} from 'lucide-react'
+import { Hand } from 'lucide-react'
 import { api } from '../../api/client.js'
+import { MAX_ZOOM, MIN_ZOOM } from './image-viewport.js'
+import { FloatingZoomBar } from './ImageCompareViewer.js'
 import {
   computeMaskCoverage,
   drawWorkingOverlay,
@@ -20,8 +10,9 @@ import {
   normalizeDragRect,
 } from './mask-canvas-utils.js'
 import type { MaskCommand, MaskPoint, RegionBoxItem, RegionEditDraft } from './mask-canvas-utils.js'
-
-type EditorTool = 'brush' | 'eraser' | 'box'
+import { MaskEditorSidebar } from './MaskEditorSidebar.js'
+import type { EditorTool } from './MaskEditorSidebar.js'
+import { useZoomPanViewport } from './useZoomPanViewport.js'
 
 interface HistoryState {
   commands: MaskCommand[]
@@ -34,11 +25,24 @@ interface MaskEditorCanvasProps {
   basePromptId?: string
   baseArtifactIndex?: number
   baseUploadId?: string
+  onSubmittingChange?: (submitting: boolean) => void
   onCancel: () => void
   onConfirm: (draft: RegionEditDraft, instruction?: string) => void
 }
 
 const MAX_HISTORY = 100
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null
+  if (!el) return false
+  return ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) || el.isContentEditable || Boolean(el.closest?.('[contenteditable="true"]'))
+}
+
+function isInteractiveControl(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null
+  if (!el) return false
+  return ['BUTTON', 'A', 'SUMMARY'].includes(el.tagName) || Boolean(el.closest?.('button, a, [role="button"]'))
+}
 
 export function MaskEditorCanvas({
   imageUrl,
@@ -46,11 +50,15 @@ export function MaskEditorCanvas({
   basePromptId,
   baseArtifactIndex,
   baseUploadId,
+  onSubmittingChange,
   onCancel,
   onConfirm,
 }: MaskEditorCanvasProps) {
   const [tool, setTool] = useState<EditorTool>('brush')
   const [brushPx, setBrushPx] = useState(44)
+  const [maskVisible, setMaskVisible] = useState(true)
+  const [spacePressed, setSpacePressed] = useState(false)
+  const [hoverPos, setHoverPos] = useState<{ x: number; y: number } | null>(null)
   const [histState, setHistState] = useState<{ entries: HistoryState[]; idx: number }>({
     entries: [{ commands: [], boxes: [] }],
     idx: 0,
@@ -68,12 +76,29 @@ export function MaskEditorCanvas({
   const pointerIdRef = useRef<number | null>(null)
   const mountedRef = useRef(true)
 
+  const {
+    containerRef,
+    viewport,
+    isPanning,
+    zoomPercent,
+    transformStyle,
+    zoomIn,
+    zoomOut,
+    resetZoom,
+    panHandlers,
+  } = useZoomPanViewport({ resetKey: imageUrl, dragEnabled: false })
+
   useEffect(() => {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
     }
   }, [])
+
+  useEffect(() => {
+    onSubmittingChange?.(submitting)
+    return () => onSubmittingChange?.(false)
+  }, [submitting, onSubmittingChange])
 
   useEffect(() => {
     const el = imgRef.current
@@ -94,6 +119,7 @@ export function MaskEditorCanvas({
   const hasEffectiveMask = coverageInfo.coverage > 0
   const canUndo = histState.idx > 0
   const canRedo = histState.idx < histState.entries.length - 1
+  const canInvert = naturalSize.w > 0
   const canSubmit = (hasEffectiveMask || current.boxes.length > 0) && naturalSize.w > 0 && !submitting
 
   const pushState = useCallback((next: HistoryState) => {
@@ -113,24 +139,70 @@ export function MaskEditorCanvas({
     setHistState(prev => ({ ...prev, idx: Math.min(prev.entries.length - 1, prev.idx + 1) }))
   }, [])
 
-  // Keyboard shortcuts: Ctrl+Z / Ctrl+Shift+Z, [ / ] brush size (skipped in inputs)
+  const handleInvert = useCallback(() => {
+    if (naturalSize.w <= 0) return
+    setMaskVisible(true)
+    setHistState(prev => {
+      const cur = prev.entries[prev.idx] ?? { commands: [], boxes: [] }
+      const sliced = prev.entries.slice(0, prev.idx + 1)
+      const appended = [...sliced, { commands: [...cur.commands, { kind: 'invert' as const }], boxes: cur.boxes }]
+      const entries = appended.length > MAX_HISTORY ? appended.slice(appended.length - MAX_HISTORY) : appended
+      return { entries, idx: entries.length - 1 }
+    })
+  }, [naturalSize.w])
+
+  // Keyboard shortcuts & Space-to-pan (skipped in editable targets & IME composition)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent): void => {
-      const tag = (e.target as HTMLElement | null)?.tagName
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+      if (e.isComposing || e.keyCode === 229 || isEditableTarget(e.target)) return
+      const key = e.key.toLowerCase()
+      if (e.code === 'Space' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (isInteractiveControl(e.target) || pointerIdRef.current !== null) return
+        e.preventDefault()
+        if (!e.repeat) setSpacePressed(true)
+        return
+      }
+      if ((e.ctrlKey || e.metaKey) && key === 'z') {
         e.preventDefault()
         if (e.shiftKey) redo()
         else undo()
-      } else if (e.key === '[') {
-        setBrushPx(v => Math.max(12, v - 8))
-      } else if (e.key === ']') {
-        setBrushPx(v => Math.min(120, v + 8))
+      } else if ((e.ctrlKey || e.metaKey) && key === 'y') {
+        e.preventDefault()
+        redo()
+      } else if ((e.ctrlKey || e.metaKey) && e.key === '0') {
+        e.preventDefault()
+        if (!e.repeat) resetZoom()
+      } else if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (e.key === '[') setBrushPx(v => Math.max(12, v - 8))
+        else if (e.key === ']') setBrushPx(v => Math.min(120, v + 8))
+        else if (e.key === '+' || e.key === '=') zoomIn()
+        else if (e.key === '-') zoomOut()
+        else if (!e.repeat) {
+          if (key === 'b' && pointerIdRef.current === null) setTool('brush')
+          else if (key === 'e' && pointerIdRef.current === null) setTool('eraser')
+          else if (key === 'r' && pointerIdRef.current === null) setTool('box')
+          else if (key === 'i') { e.preventDefault(); handleInvert() }
+          else if (key === 'h') setMaskVisible(v => !v)
+          else if (e.key === '0') resetZoom()
+        }
       }
     }
+    const onKeyUp = (e: KeyboardEvent): void => {
+      if (e.code === 'Space') setSpacePressed(false)
+    }
+    const onBlur = (): void => {
+      setSpacePressed(false)
+      panHandlers.cancelPan()
+    }
     window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [undo, redo])
+    window.addEventListener('keyup', onKeyUp)
+    window.addEventListener('blur', onBlur)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('keyup', onKeyUp)
+      window.removeEventListener('blur', onBlur)
+    }
+  }, [undo, redo, handleInvert, resetZoom, zoomIn, zoomOut, panHandlers])
 
   // Redraw working overlay canvas (capped at <=1024px)
   useEffect(() => {
@@ -153,10 +225,24 @@ export function MaskEditorCanvas({
     return { x, y }
   }
 
+  const updateHoverPos = (e: React.PointerEvent<HTMLCanvasElement>): void => {
+    const stage = containerRef.current
+    if (!stage || naturalSize.w <= 0 || tool === 'box' || spacePressed || isPanning) {
+      setHoverPos(null)
+      return
+    }
+    const stageRect = stage.getBoundingClientRect()
+    setHoverPos({ x: e.clientX - stageRect.left, y: e.clientY - stageRect.top })
+  }
+
+  // Pan events are owned exclusively by containerRef; canvas only handles drawing when not panning.
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>): void => {
+    if (spacePressed || e.button === 1 || isPanning) return
     if (e.button !== 0 || naturalSize.w <= 0) return
+    e.stopPropagation()
     e.currentTarget.setPointerCapture?.(e.pointerId)
     pointerIdRef.current = e.pointerId
+    if (!maskVisible) setMaskVisible(true)
     const pt = pointFromEvent(e)
     setError('')
 
@@ -169,9 +255,12 @@ export function MaskEditorCanvas({
   }
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>): void => {
+    if (isPanning) return
+    updateHoverPos(e)
     if (pointerIdRef.current !== e.pointerId) return
+    e.stopPropagation()
     const pt = pointFromEvent(e)
-    if (tool === 'box') {
+    if (dragBox) {
       setDragBox(prev => (prev ? { ...prev, end: pt } : null))
       return
     }
@@ -182,8 +271,9 @@ export function MaskEditorCanvas({
 
   const finishPointer = (e: React.PointerEvent<HTMLCanvasElement>): void => {
     if (pointerIdRef.current !== e.pointerId) return
+    e.stopPropagation()
     pointerIdRef.current = null
-    if (tool === 'box' && dragBox) {
+    if (dragBox) {
       const rect = normalizeDragRect(dragBox.start, dragBox.end)
       setDragBox(null)
       if (rect && current.boxes.length < 16) {
@@ -201,13 +291,17 @@ export function MaskEditorCanvas({
     }
   }
 
-  const handleInvert = (): void => {
-    if (!hasEffectiveMask) return
-    pushState({ commands: [...current.commands, { kind: 'invert' }], boxes: current.boxes })
+  const cancelPointer = (e: React.PointerEvent<HTMLCanvasElement>): void => {
+    if (pointerIdRef.current !== e.pointerId) return
+    e.stopPropagation()
+    pointerIdRef.current = null
+    setDragBox(null)
+    setActiveStroke(null)
   }
 
   const handleBoxesToMask = (): void => {
     if (current.boxes.length === 0) return
+    setMaskVisible(true)
     const fillCmd: MaskCommand = {
       kind: 'fill_boxes',
       boxes: current.boxes.map(b => ({ x: b.x, y: b.y, w: b.w, h: b.h })),
@@ -219,14 +313,6 @@ export function MaskEditorCanvas({
     if (current.commands.length === 0 && current.boxes.length === 0) return
     setNotesByBoxId({})
     pushState({ commands: [], boxes: [] })
-  }
-
-  const updateBoxNote = (id: string, note: string): void => {
-    setNotesByBoxId(prev => ({ ...prev, [id]: note }))
-  }
-
-  const removeBox = (id: string): void => {
-    pushState({ commands: current.commands, boxes: current.boxes.filter(b => b.id !== id) })
   }
 
   const handleConfirm = async (): Promise<void> => {
@@ -276,11 +362,45 @@ export function MaskEditorCanvas({
     }
   }
 
+  // Derive live brush ring diameter so wheel-zoom or [/] updates it even when cursor is still.
+  let brushDiameter = brushPx
+  if (hoverPos && canvasRef.current && naturalSize.w > 0) {
+    const canvasRect = canvasRef.current.getBoundingClientRect()
+    const maxNat = Math.max(naturalSize.w, naturalSize.h)
+    const maxDisp = Math.max(canvasRect.width, canvasRect.height)
+    if (maxNat > 0 && maxDisp > 0) {
+      brushDiameter = Math.max(6, (brushPx / maxNat) * maxDisp)
+    }
+  }
+
+  const canvasCursor = isPanning
+    ? 'grabbing'
+    : spacePressed
+      ? 'grab'
+      : tool === 'box'
+        ? 'crosshair'
+        : 'none'
+
   return (
     <div className="flex max-h-[90vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-[var(--at-border-strong)] bg-[var(--at-surface)] text-[var(--at-ink)] shadow-2xl md:flex-row">
-      {/* 左侧画布区：tight wrapper 确保 canvas 与 img 1:1 重合 */}
-      <div className="flex flex-1 items-center justify-center overflow-auto bg-neutral-100 p-4 dark:bg-[#090a0d]">
-        <div className="relative inline-block max-h-[78vh] max-w-full select-none leading-none">
+      {/* 左侧画布区：支持缩放/平移，tight wrapper 确保 canvas 与 img 1:1 重合 */}
+      <div
+        ref={containerRef}
+        onPointerDown={e => {
+          if (spacePressed || e.button === 1) {
+            e.preventDefault()
+            panHandlers.beginPan(e)
+          }
+        }}
+        onPointerMove={e => { panHandlers.movePan(e) }}
+        onPointerUp={e => { panHandlers.endPan(e) }}
+        onPointerCancel={e => { panHandlers.endPan(e) }}
+        className="relative flex flex-1 items-center justify-center overflow-hidden bg-neutral-100 p-4 select-none touch-none dark:bg-[#090a0d]"
+      >
+        <div
+          className="relative inline-block max-h-[42vh] max-w-full leading-none md:max-h-[78vh]"
+          style={transformStyle}
+        >
           <img
             ref={imgRef}
             src={imageUrl}
@@ -291,7 +411,7 @@ export function MaskEditorCanvas({
               setNaturalSize({ w: el.naturalWidth, h: el.naturalHeight })
             }}
             onError={() => setError('底图加载失败，请返回重试')}
-            className="block max-h-[78vh] max-w-full rounded-lg"
+            className="block max-h-[42vh] max-w-full rounded-lg md:max-h-[78vh]"
           />
           <canvas
             ref={canvasRef}
@@ -299,167 +419,75 @@ export function MaskEditorCanvas({
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
             onPointerUp={finishPointer}
-            onPointerCancel={finishPointer}
-            className="absolute inset-0 h-full w-full touch-none rounded-lg"
-            style={{ cursor: tool === 'box' ? 'crosshair' : 'cell' }}
+            onPointerCancel={cancelPointer}
+            onPointerLeave={() => setHoverPos(null)}
+            className="absolute inset-0 h-full w-full touch-none rounded-lg transition-opacity duration-150"
+            style={{ cursor: canvasCursor, opacity: maskVisible ? 1 : 0 }}
+          />
+        </div>
+
+        {/* 笔刷实时大小预览环 */}
+        {hoverPos && tool !== 'box' && !spacePressed && !isPanning && (
+          <div
+            aria-hidden="true"
+            className={`pointer-events-none absolute z-20 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 shadow-xs ${
+              tool === 'eraser' ? 'border-sky-300 bg-sky-400/10' : 'border-rose-400 bg-rose-500/15'
+            }`}
+            style={{ left: hoverPos.x, top: hoverPos.y, width: brushDiameter, height: brushDiameter }}
+          />
+        )}
+
+        {/* 左上角缩放与平移控制条 */}
+        <div className="pointer-events-none absolute left-3 top-3 z-20">
+          <FloatingZoomBar
+            zoomPercent={zoomPercent}
+            canZoomOut={viewport.scale > MIN_ZOOM + 0.01}
+            canZoomIn={viewport.scale < MAX_ZOOM - 0.01}
+            onZoomOut={zoomOut}
+            onZoomIn={zoomIn}
+            onReset={resetZoom}
+            zoomOutLabel="缩小画布"
+            zoomInLabel="放大画布"
+            resetLabel="重置画布缩放"
+            resetViewLabel="复位画布视图"
+            extra={spacePressed ? (
+              <span className="ml-1 inline-flex items-center gap-1 rounded-full bg-white/15 px-2 py-0.5 text-[10px]">
+                <Hand className="h-3 w-3" />平移中
+              </span>
+            ) : undefined}
           />
         </div>
       </div>
 
-      {/* 右侧工具与区域批注面板 */}
-      <div className="flex w-full shrink-0 flex-col border-t border-[var(--at-border)] p-4 md:w-80 md:border-l md:border-t-0">
-        <div className="mb-3 flex items-center justify-between">
-          <h3 className="text-sm font-semibold text-[var(--at-ink)]">局部重绘与区域标注</h3>
-          <button
-            type="button"
-            aria-label="退出编辑"
-            disabled={submitting}
-            onClick={onCancel}
-            className="rounded-lg p-1 text-[var(--at-ink-muted)] hover:bg-[var(--at-hover)] hover:text-[var(--at-ink)] disabled:opacity-40"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        <div className="flex-1 space-y-3 overflow-y-auto pr-1 text-xs">
-          {/* 工具切换 */}
-          <div className="grid grid-cols-3 gap-1 rounded-lg border border-[var(--at-border)] bg-[var(--at-elevated)] p-1">
-            {([
-              { id: 'brush', label: '涂抹', icon: Paintbrush },
-              { id: 'eraser', label: '橡皮', icon: Eraser },
-              { id: 'box', label: '红框', icon: SquareDashed },
-            ] as const).map(item => {
-              const Icon = item.icon
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setTool(item.id)}
-                  className={`flex items-center justify-center gap-1 rounded-md py-1.5 text-[11px] font-medium transition ${
-                    tool === item.id
-                      ? 'bg-[var(--at-surface)] text-[var(--at-accent)] shadow-2xs'
-                      : 'text-[var(--at-ink-secondary)] hover:text-[var(--at-ink)]'
-                  }`}
-                >
-                  <Icon className="h-3.5 w-3.5" />
-                  {item.label}
-                </button>
-              )
-            })}
-          </div>
-
-          {/* 笔刷大小 */}
-          {tool !== 'box' && (
-            <label className="block space-y-1">
-              <div className="flex items-center justify-between text-[11px] text-[var(--at-ink-secondary)]">
-                <span>笔刷大小（[ / ]）</span>
-                <span className="font-mono text-[var(--at-ink)]">{brushPx}px</span>
-              </div>
-              <input
-                type="range"
-                min={12}
-                max={120}
-                step={4}
-                value={brushPx}
-                onChange={e => setBrushPx(Number(e.target.value))}
-                className="w-full accent-[var(--at-accent)]"
-              />
-            </label>
-          )}
-
-          {/* 历史与蒙版操作 */}
-          <div className="flex flex-wrap gap-1.5">
-            <button type="button" disabled={!canUndo} onClick={undo} className="inline-flex items-center gap-1 rounded-md border border-[var(--at-border-strong)] bg-[var(--at-elevated)] px-2 py-1 text-[11px] text-[var(--at-ink-secondary)] hover:text-[var(--at-ink)] disabled:opacity-40">
-              <Undo2 className="h-3 w-3" />撤销
-            </button>
-            <button type="button" disabled={!canRedo} onClick={redo} className="inline-flex items-center gap-1 rounded-md border border-[var(--at-border-strong)] bg-[var(--at-elevated)] px-2 py-1 text-[11px] text-[var(--at-ink-secondary)] hover:text-[var(--at-ink)] disabled:opacity-40">
-              <Redo2 className="h-3 w-3" />重做
-            </button>
-            <button type="button" disabled={!hasEffectiveMask} onClick={handleInvert} className="inline-flex items-center gap-1 rounded-md border border-[var(--at-border-strong)] bg-[var(--at-elevated)] px-2 py-1 text-[11px] text-[var(--at-ink-secondary)] hover:text-[var(--at-ink)] disabled:opacity-40">
-              <FlipHorizontal2 className="h-3 w-3" />反选蒙版
-            </button>
-            {current.boxes.length > 0 && (
-              <button type="button" onClick={handleBoxesToMask} className="inline-flex items-center gap-1 rounded-md border border-[var(--at-accent-border)] bg-[var(--at-accent-soft)] px-2 py-1 text-[11px] text-[var(--at-accent)]">
-                红框转蒙版
-              </button>
-            )}
-            <button type="button" disabled={current.commands.length === 0 && current.boxes.length === 0} onClick={handleClear} className="inline-flex items-center gap-1 rounded-md border border-[var(--at-border-strong)] bg-[var(--at-elevated)] px-2 py-1 text-[11px] text-rose-600 hover:bg-rose-500/10 disabled:opacity-40 dark:text-rose-300">
-              <Trash2 className="h-3 w-3" />清空
-            </button>
-          </div>
-
-          <div className="rounded-lg border border-[var(--at-border)] bg-[var(--at-elevated)] px-2.5 py-1.5 text-[11px] text-[var(--at-ink-secondary)]">
-            {coverageInfo.coverage > 0
-              ? `蒙版覆盖 ${Math.round(coverageInfo.coverage * 1000) / 10}%（白=重绘，黑=保留）`
-              : current.boxes.length > 0
-                ? `已标注 ${current.boxes.length} 个红框区域`
-                : '在左侧画面涂抹重绘区或拖拽绘制红框'}
-          </div>
-
-          {/* 红框批注列表 */}
-          {current.boxes.length > 0 && (
-            <div className="space-y-1.5">
-              <div className="text-[11px] font-medium text-[var(--at-ink-secondary)]">红框修改批注</div>
-              {current.boxes.map((box, idx) => (
-                <div key={box.id} className="flex items-center gap-1.5 rounded-lg border border-[var(--at-border)] bg-[var(--at-elevated)] p-1.5">
-                  <span className="shrink-0 rounded bg-rose-500 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
-                    #{idx + 1}
-                  </span>
-                  <input
-                    value={notesByBoxId[box.id] ?? ''}
-                    onChange={e => updateBoxNote(box.id, e.target.value)}
-                    placeholder="填写此区域修改意见…"
-                    className="min-w-0 flex-1 bg-transparent text-[11px] text-[var(--at-ink)] outline-none placeholder:text-[var(--at-ink-muted)]"
-                  />
-                  <button type="button" aria-label={`删除红框 #${idx + 1}`} onClick={() => removeBox(box.id)} className="rounded p-0.5 text-[var(--at-ink-muted)] hover:text-rose-500">
-                    <X className="h-3 w-3" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {/* 整体修改说明 */}
-          <label className="block space-y-1">
-            <span className="text-[11px] text-[var(--at-ink-secondary)]">整体修改说明（可选，将填入对话框）</span>
-            <textarea
-              rows={2}
-              value={instruction}
-              onChange={e => setInstruction(e.target.value)}
-              placeholder="例如：把涂抹区域改成樱花飘落效果，保持人物不变"
-              className="w-full resize-none rounded-lg border border-[var(--at-border-strong)] bg-[var(--at-elevated)] px-2.5 py-1.5 text-[11px] text-[var(--at-ink)] outline-none focus:border-[var(--at-accent)]"
-            />
-          </label>
-
-          {error && (
-            <div className="rounded-lg bg-rose-500/15 px-2.5 py-1.5 text-[11px] text-rose-700 dark:text-rose-200">
-              {error}
-            </div>
-          )}
-        </div>
-
-        {/* 底部操作 */}
-        <div className="mt-4 flex gap-2 border-t border-[var(--at-border)] pt-3">
-          <button
-            type="button"
-            disabled={submitting}
-            onClick={onCancel}
-            className="inline-flex items-center justify-center gap-1 rounded-lg border border-[var(--at-border-strong)] px-3 py-2 text-xs text-[var(--at-ink-secondary)] hover:bg-[var(--at-hover)] disabled:opacity-40"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            返回
-          </button>
-          <button
-            type="button"
-            disabled={!canSubmit}
-            onClick={() => void handleConfirm()}
-            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[var(--at-accent)] px-3 py-2 text-xs font-semibold text-[var(--at-accent-fg)] hover:bg-[var(--at-accent-hover)] disabled:opacity-45"
-          >
-            {submitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
-            {submitting ? '上传蒙版中…' : '确认并加入对话'}
-          </button>
-        </div>
-      </div>
+      <MaskEditorSidebar
+        tool={tool}
+        brushPx={brushPx}
+        canUndo={canUndo}
+        canRedo={canRedo}
+        canInvert={canInvert}
+        canClear={current.commands.length > 0 || current.boxes.length > 0}
+        canSubmit={canSubmit}
+        maskVisible={maskVisible}
+        coverage={coverageInfo.coverage}
+        boxes={current.boxes}
+        notesByBoxId={notesByBoxId}
+        instruction={instruction}
+        submitting={submitting}
+        error={error}
+        onSelectTool={setTool}
+        onBrushPxChange={setBrushPx}
+        onUndo={undo}
+        onRedo={redo}
+        onInvert={handleInvert}
+        onToggleMaskVisible={() => setMaskVisible(v => !v)}
+        onBoxesToMask={handleBoxesToMask}
+        onClear={handleClear}
+        onUpdateBoxNote={(id, note) => setNotesByBoxId(prev => ({ ...prev, [id]: note }))}
+        onRemoveBox={id => pushState({ commands: current.commands, boxes: current.boxes.filter(b => b.id !== id) })}
+        onInstructionChange={setInstruction}
+        onCancel={onCancel}
+        onConfirm={() => void handleConfirm()}
+      />
     </div>
   )
 }
