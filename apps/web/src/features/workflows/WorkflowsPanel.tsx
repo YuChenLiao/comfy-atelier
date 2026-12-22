@@ -39,6 +39,7 @@ interface WorkflowsPanelProps {
   runninghubMode?: boolean
   onToggleExpand: () => void
   onUseInChat: (workflowId: string) => void
+  onDirectRun?: (workflowId: string, title?: string) => void
   onWorkflowsChanged?: () => void
 }
 
@@ -51,6 +52,7 @@ export function WorkflowsPanel({
   runninghubMode = false,
   onToggleExpand,
   onUseInChat,
+  onDirectRun,
   onWorkflowsChanged,
 }: WorkflowsPanelProps) {
   const [items, setItems] = useState<WorkflowListItemDto[]>([])
@@ -445,6 +447,7 @@ export function WorkflowsPanel({
                           onSave={body => void patch(item.workflowId, body)}
                           onRemovePreset={name => void patch(item.workflowId, { removePreset: name })}
                           onUseInChat={onUseInChat}
+                          onDirectRun={onDirectRun}
                           onRemove={() => void remove(item.workflowId)}
                         />
                       ))}

@@ -1,5 +1,6 @@
 import type { AssetItemDto, GenerationRunDto, RunArtifact, RunStatusDto } from '@atelier/shared'
 import { ArtifactLightbox } from './ArtifactLightbox.js'
+import type { DirectRunDraft } from './DirectRunModal.js'
 import type { BatchLightboxItem } from './batch-grid.js'
 import type { RegionEditDraft } from './mask-canvas-utils.js'
 import { mergeStatusMonotonic } from './useBatchRunStatuses.js'
@@ -17,6 +18,7 @@ interface LightboxModalHostProps {
   onNavigateRun: (nextIndex: number) => void
   onStarToggle: (promptId: string, starred: boolean) => void
   onRerunRun: (artifact: RunArtifact, promptId: string) => void
+  onDirectRun?: (draft: DirectRunDraft) => void
   onAddRunArtifactToChat: (promptId: string, artifact: RunArtifact) => void
   onAssetFavoriteToggle: (asset: AssetItemDto) => void
   onAssetRerun: (asset: AssetItemDto) => void
@@ -35,6 +37,7 @@ export function LightboxModalHost({
   onNavigateRun,
   onStarToggle,
   onRerunRun,
+  onDirectRun,
   onAddRunArtifactToChat,
   onAssetFavoriteToggle,
   onAssetRerun,
@@ -53,6 +56,7 @@ export function LightboxModalHost({
         onClose={onClose}
         onAssetFavoriteToggle={onAssetFavoriteToggle}
         onAssetRerun={onAssetRerun}
+        onDirectRun={onDirectRun}
         onAddAssetToChat={onAddAssetToChat}
         onApplyRegionEdit={onApplyRegionEdit}
         onSaveAssetAsMaterial={onSaveAssetAsMaterial}
@@ -96,6 +100,7 @@ export function LightboxModalHost({
       onClose={onClose}
       onStarToggle={onStarToggle}
       onRerun={onRerunRun}
+      onDirectRun={onDirectRun}
       onAddRunArtifactToChat={onAddRunArtifactToChat}
       onApplyRegionEdit={onApplyRegionEdit}
       onSaveRunArtifactAsMaterial={onSaveRunArtifactAsMaterial}

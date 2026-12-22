@@ -2,13 +2,14 @@ import { Inject, Injectable, Logger, Optional } from '@nestjs/common'
 import type { OnApplicationBootstrap, OnModuleDestroy, OnModuleInit } from '@nestjs/common'
 import { eq, inArray } from 'drizzle-orm'
 import type { RunRegistryEvent } from 'agent-comfyui-workbench-core'
-import type { GenerationRunDto, RunArtifact, RunState, RunStatusDto } from '@atelier/shared'
+import type { DirectRunResult, GenerationRunDto, RunArtifact, RunState, RunStatusDto } from '@atelier/shared'
 import { raceWithTimeout } from '../async-utils.js'
 import { DRIZZLE } from '../database/database.module.js'
 import type { AtelierDb } from '../database/database.module.js'
 import { generationRuns } from '../database/schema.js'
 import { ConversationEventBus } from '../events/conversation-event-bus.service.js'
 import { BackgroundJobsService } from '../jobs/background-jobs.service.js'
+import { executeDirectRun } from './direct-run.js'
 import {
   CANCELLED_BY_USER_ERROR,
   executeCancelRun,
@@ -479,5 +480,9 @@ export class RunSyncService implements OnModuleInit, OnApplicationBootstrap, OnM
     opts?: { artifactPath?: string },
   ): Promise<GenerationRunDto | null> {
     return executeRerunFromRun(this.actionDeps(), promptId, opts)
+  }
+
+  async submitDirectRun(input: unknown): Promise<DirectRunResult> {
+    return executeDirectRun(this.actionDeps(), input)
   }
 }

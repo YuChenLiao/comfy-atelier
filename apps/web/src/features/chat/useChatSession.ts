@@ -4,6 +4,7 @@ import type {
   ApproveMemoryProposalInput,
   AssetItemDto,
   ConversationDto,
+  DirectRunResult,
   GenerationRunDto,
   LlmProviderId,
   LlmThinkingLevel,
@@ -403,6 +404,21 @@ export function useChatSession(opts?: {
     }
   }
 
+  const handleDirectRunSubmitted = useCallback((res: DirectRunResult): void => {
+    setErrorBanner(res.partialError ? `部分直出任务失败：${res.partialError}` : '')
+    if (res.createdConversation) {
+      setActiveId(res.conversationId)
+      void refreshConversations()
+    } else if (activeIdRef.current === res.conversationId) {
+      setRunsByPromptId(prev => {
+        const next = new Map(prev)
+        for (const r of res.runs) next.set(r.promptId, r)
+        return next
+      })
+    }
+    void api.getWorkbenchStatus().then(setWorkbench).catch(() => {})
+  }, [refreshConversations])
+
   const rerunRun = (artifact: RunArtifact, promptId: string): void => {
     void (async () => {
       try {
@@ -477,6 +493,6 @@ export function useChatSession(opts?: {
     provider, setProvider, model, setModel, thinkingLevel, setThinkingLevel,
     errorBanner, setErrorBanner, streams, isBusy, sseConnected, liveStatusByPromptId,
     createConversation, selectConversation, deleteConversation, updateConversationMode, updateConversationThinkingLevel,
-    sendMessage, rerunRun, rerunAsset,
+    sendMessage, rerunRun, rerunAsset, handleDirectRunSubmitted,
   }
 }

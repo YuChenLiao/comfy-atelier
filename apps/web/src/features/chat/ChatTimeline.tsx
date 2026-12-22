@@ -18,7 +18,7 @@ import type {
 import { MemoryProposalCard, parseMemoryProposalToolResult } from '../memory/index.js'
 import { parsePipelineToolResult, PipelineCard } from '../pipelines/index.js'
 import { GenerationRunCard, parseBatchToolResult } from '../runs/index.js'
-import type { BatchAddToChatOutcome, BatchLightboxItem, ParsedBatchResult } from '../runs/index.js'
+import type { BatchAddToChatOutcome, BatchLightboxItem, DirectRunDraft, ParsedBatchResult } from '../runs/index.js'
 import { EmptyWelcomeView, ReasoningBlock } from './EmptyWelcomeView.js'
 import { ToolMessageBlock } from './ToolMessageBlock.js'
 import { UserMessageBubble } from './UserMessageBubble.js'
@@ -55,6 +55,7 @@ interface ChatTimelineProps {
   onAddRunArtifactToChat?: (promptId: string, artifact: RunArtifact) => void
   onAddBatchToChat?: (items: Array<{ promptId: string; artifact: RunArtifact }>) => Promise<BatchAddToChatOutcome>
   onRerun: (artifact: RunArtifact, promptId: string) => void
+  onDirectRun?: (draft: DirectRunDraft) => void
   onStarToggle: (promptId: string, starred: boolean) => Promise<boolean> | boolean | void
   onSuggestionClick: (text: string) => void
   currentModeId?: string
@@ -97,6 +98,7 @@ export function ChatTimeline({
   onAddRunArtifactToChat,
   onAddBatchToChat,
   onRerun,
+  onDirectRun,
   onStarToggle,
   onSuggestionClick,
   currentModeId,
@@ -113,7 +115,7 @@ export function ChatTimeline({
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages.length, streamingText, streamingReasoning, activeToolCalls.length])
+  }, [messages.length, runsByPromptId.size, streamingText, streamingReasoning, activeToolCalls.length])
 
   const {
     renderedPromptIds,
@@ -277,6 +279,7 @@ export function ChatTimeline({
                 onOpenLightbox={onOpenLightbox}
                 onOpenBatchLightbox={onOpenBatchLightbox}
                 onRerun={onRerun}
+                onDirectRun={onDirectRun}
                 onStarToggle={onStarToggle}
                 onAddRunArtifactToChat={onAddRunArtifactToChat}
                 onAddBatchToChat={onAddBatchToChat}
@@ -327,6 +330,9 @@ export function ChatTimeline({
                 {run.toolCallId?.startsWith('rerun:') && (
                   <div className="mb-1 text-[11px] text-[var(--at-ink-muted)]">确定性同参换种重跑（0 Token）</div>
                 )}
+                {run.toolCallId?.startsWith('direct:') && (
+                  <div className="mb-1 text-[11px] text-[var(--at-ink-muted)]">参数微调直出（0 Token）</div>
+                )}
                 <GenerationRunCard
                   promptId={run.promptId}
                   initialRun={run}
@@ -335,6 +341,7 @@ export function ChatTimeline({
                   disabled={disabled}
                   onOpenLightbox={onOpenLightbox}
                   onRerun={onRerun}
+                  onDirectRun={onDirectRun}
                   onStarToggle={onStarToggle}
                   onAddToChat={onAddRunArtifactToChat}
                 />

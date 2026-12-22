@@ -19,7 +19,7 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express'
 import type { Response } from 'express'
 import { memoryStorage } from 'multer'
-import type { GenerationRunDto, RunStatusDto, WorkbenchStatusDto } from '@atelier/shared'
+import type { DirectRunResult, GenerationRunDto, RunStatusDto, WorkbenchStatusDto } from '@atelier/shared'
 import { detectMediaType, MIME_BY_EXT } from './image-upload.js'
 import { RunSyncService } from './run-sync.service.js'
 import { WorkbenchService } from './workbench.service.js'
@@ -34,6 +34,11 @@ export class MediaController {
   @Get('workbench/status')
   async status(): Promise<WorkbenchStatusDto> {
     return this.workbench.getStatus()
+  }
+
+  @Post('runs/direct')
+  async directRun(@Body() body: unknown): Promise<DirectRunResult> {
+    return this.runSync.submitDirectRun(body)
   }
 
   @Get('runs/:promptId/status')

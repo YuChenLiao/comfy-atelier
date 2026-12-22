@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { AlertCircle, CheckCircle2, ChevronDown, ChevronUp, Loader2, Maximize2, MessageSquarePlus, RefreshCw, Square, Star } from 'lucide-react'
+import { AlertCircle, CheckCircle2, ChevronDown, ChevronUp, Loader2, Maximize2, MessageSquarePlus, RefreshCw, SlidersHorizontal, Square, Star } from 'lucide-react'
 import type { GenerationRunDto, RunArtifact, RunStatusDto } from '@atelier/shared'
 import { api, ApiError } from '../../api/client.js'
 import { inferMediaKind } from './batch-grid.js'
+import type { DirectRunDraft } from './DirectRunModal.js'
 import { extractRunSummary } from './run-params.js'
 import { RunParamsPanel } from './RunParamsPanel.js'
 import { nextPollDelayMs, RUN_POLL_STOP_STATES, shouldAutoPollInitial } from './run-poll-policy.js'
@@ -16,6 +17,7 @@ interface GenerationRunCardProps {
   disabled?: boolean
   onOpenLightbox: (artifact: RunArtifact, run: RunStatusDto) => void
   onRerun: (artifact: RunArtifact, promptId: string) => void
+  onDirectRun?: (draft: DirectRunDraft) => void
   onStarToggle: (promptId: string, starred: boolean) => void
   onAddToChat?: (promptId: string, artifact: RunArtifact) => void
 }
@@ -28,6 +30,7 @@ export function GenerationRunCard({
   disabled,
   onOpenLightbox,
   onRerun,
+  onDirectRun,
   onStarToggle,
   onAddToChat,
 }: GenerationRunCardProps) {
@@ -201,6 +204,23 @@ export function GenerationRunCard({
             >
               <span>参数</span>
               {paramsOpen ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+            </button>
+          )}
+          {onDirectRun && status.workflowId && (
+            <button
+              type="button"
+              disabled={disabled}
+              aria-label="微调参数直出"
+              title="微调参数直出（0 Token）"
+              onClick={() => onDirectRun({
+                workflowId: status.workflowId!,
+                initialVars: status.vars,
+                sourcePromptId: promptId,
+              })}
+              className="inline-flex items-center gap-1 rounded-md border border-[var(--at-border-strong)] bg-[var(--at-surface)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--at-ink-secondary)] transition hover:border-[var(--at-accent-border)] hover:text-[var(--at-accent)] disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              <SlidersHorizontal className="h-3 w-3" />
+              <span>微调</span>
             </button>
           )}
           {isActive && (

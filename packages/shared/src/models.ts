@@ -129,6 +129,24 @@ export interface RunStatusDto {
   vars?: Record<string, unknown>
 }
 
+export interface DirectRunInput {
+  workflowId: string
+  vars: Record<string, unknown>
+  preset?: string
+  conversationId?: string
+  sourcePromptId?: string
+  sourceAssetId?: string
+  seedMode?: 'keep' | 'random'
+  count?: number
+}
+
+export interface DirectRunResult {
+  runs: GenerationRunDto[]
+  conversationId: string
+  createdConversation: boolean
+  partialError?: string
+}
+
 export interface WorkbenchCapabilitiesDto {
   graphEdit: boolean
   localService: boolean

@@ -22,8 +22,8 @@ import {
   PersonalMaterialModal,
 } from './features/materials/index.js'
 import { usePromptsState } from './features/prompts/index.js'
-import { LightboxModalHost } from './features/runs/index.js'
-import type { LightboxState } from './features/runs/index.js'
+import { DirectRunModal, LightboxModalHost } from './features/runs/index.js'
+import type { DirectRunDraft, LightboxState } from './features/runs/index.js'
 import { SettingsModal } from './features/settings/index.js'
 import type { SettingsModalTab } from './features/settings/index.js'
 import { WorkflowsPanel } from './features/workflows/index.js'
@@ -47,6 +47,7 @@ export function App() {
   const [ragRefreshVersion, setRagRefreshVersion] = useState(0)
   const [computeRefreshVersion, setComputeRefreshVersion] = useState(0)
   const [saveAssetTarget, setSaveAssetTarget] = useState<AssetItemDto | null>(null)
+  const [directRunDraft, setDirectRunDraft] = useState<DirectRunDraft | null>(null)
   const [materialDetail, setMaterialDetail] = useState<{
     entry?: MaterialHitDto
     collection?: MaterialCollectionHitDto
@@ -255,6 +256,7 @@ export function App() {
           onAddRunArtifactToChat={handleAddRunArtifactToChat}
           onAddBatchToChat={handleAddRunArtifactsToChat}
           onRerun={session.rerunRun}
+          onDirectRun={setDirectRunDraft}
           onStarToggle={handleStarToggle}
           onSuggestionClick={text => {
             if (!session.isBusy) {
@@ -331,6 +333,7 @@ export function App() {
               onToggleExpand={() => setGalleryExpanded(v => !v)}
               onOpenLightbox={asset => setLightbox({ kind: 'asset', asset })}
               onRerunAsset={session.rerunAsset}
+              onDirectRunAsset={asset => setDirectRunDraft({ workflowId: asset.workflowId, initialVars: asset.vars, sourceAssetId: asset.id })}
               onAddToChat={handleAddAssetToChat}
               onSaveAsMaterial={asset => setSaveAssetTarget(asset)}
             />
@@ -351,6 +354,7 @@ export function App() {
               runninghubMode={runninghubMode}
               onToggleExpand={() => setGalleryExpanded(v => !v)}
               onUseInChat={handleUseWorkflowInChat}
+              onDirectRun={(workflowId, title) => setDirectRunDraft({ workflowId, title })}
               onWorkflowsChanged={session.refreshWorkbench}
             />
           )}
@@ -420,6 +424,7 @@ export function App() {
         onNavigateRun={nextIndex => setLightbox(prev => (prev?.kind === 'run' ? { ...prev, index: nextIndex } : prev))}
         onStarToggle={(pid, s) => void handleStarToggle(pid, s)}
         onRerunRun={session.rerunRun}
+        onDirectRun={setDirectRunDraft}
         onAddRunArtifactToChat={handleAddRunArtifactToChat}
         onAssetFavoriteToggle={asset => void handleAssetFavoriteToggle(asset)}
         onAssetRerun={session.rerunAsset}
@@ -431,6 +436,19 @@ export function App() {
         }}
         onSaveRunArtifactAsMaterial={handleSaveRunArtifactAsMaterial}
       />
+      {directRunDraft && (
+        <DirectRunModal
+          key={`${directRunDraft.workflowId}:${directRunDraft.sourcePromptId ?? directRunDraft.sourceAssetId ?? 'blank'}`}
+          initial={directRunDraft}
+          conversationId={session.activeId}
+          onClose={() => setDirectRunDraft(null)}
+          onSubmitted={res => {
+            setGalleryExpanded(false)
+            session.handleDirectRunSubmitted(res)
+          }}
+        />
+      )}
+
       {saveAssetTarget && (
         <PersonalMaterialModal
           initial={{ mode: 'create', fromAsset: saveAssetTarget }}

@@ -1,4 +1,7 @@
 export { GenerationRunCard } from './GenerationRunCard.js'
+export { DirectRunModal } from './DirectRunModal.js'
+export type { DirectRunDraft } from './DirectRunModal.js'
+export { adjustPromptWeight } from './prompt-weight.js'
 export { ArtifactLightbox } from './ArtifactLightbox.js'
 export { LightboxModalHost } from './LightboxModalHost.js'
 export type { LightboxState } from './LightboxModalHost.js'

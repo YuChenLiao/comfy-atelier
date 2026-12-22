@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronLeft, ChevronRight, Loader2, MessageSquarePlus, Paintbrush, RefreshCw, Star, UserPlus, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Loader2, MessageSquarePlus, Paintbrush, RefreshCw, SlidersHorizontal, Star, UserPlus, X } from 'lucide-react'
 import type { AssetItemDto, RunArtifact, RunStatusDto } from '@atelier/shared'
 import { api } from '../../api/client.js'
 import { CopyButton } from '../../components/index.js'
 import { inferMediaKind } from './batch-grid.js'
+import type { DirectRunDraft } from './DirectRunModal.js'
 import { MaskEditorCanvas } from './MaskEditorCanvas.js'
 import type { RegionEditDraft } from './mask-canvas-utils.js'
 import { extractRunSummary } from './run-params.js'
@@ -22,6 +23,7 @@ interface ArtifactLightboxProps {
   onClose: () => void
   onStarToggle?: (promptId: string, starred: boolean) => void
   onRerun?: (artifact: RunArtifact, promptId: string) => void
+  onDirectRun?: (draft: DirectRunDraft) => void
   onAddRunArtifactToChat?: (promptId: string, artifact: RunArtifact) => void
   onApplyRegionEdit?: (draft: RegionEditDraft, instruction?: string) => void
   onAssetFavoriteToggle?: (asset: AssetItemDto) => void
@@ -41,6 +43,7 @@ export function ArtifactLightbox({
   onClose,
   onStarToggle,
   onRerun,
+  onDirectRun,
   onAddRunArtifactToChat,
   onApplyRegionEdit,
   onAssetFavoriteToggle,
@@ -322,6 +325,26 @@ export function ArtifactLightbox({
               >
                 <MessageSquarePlus className="h-3.5 w-3.5" />
                 加入对话（引用参数）
+              </button>
+            )}
+            {workflowId && onDirectRun && (
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={() => {
+                  if (disabled) return
+                  onDirectRun({
+                    workflowId,
+                    initialVars: vars,
+                    sourcePromptId: run?.promptId,
+                    sourceAssetId: asset?.id,
+                  })
+                  onClose()
+                }}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--at-border-strong)] bg-[var(--at-elevated)] px-3 py-2 text-xs font-medium text-[var(--at-ink)] transition hover:border-[var(--at-accent-border)] hover:text-[var(--at-accent)] disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+                微调参数直出（0 Token）
               </button>
             )}
             <button

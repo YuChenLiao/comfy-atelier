@@ -3,6 +3,7 @@ import {
   ChevronRight,
   Download,
   MessageSquarePlus,
+  Play,
   Save,
   Trash2,
 } from 'lucide-react'
@@ -40,6 +41,7 @@ interface WorkflowCardProps {
   onSave: (body: WorkflowUpdateInput) => void
   onRemovePreset: (name: string) => void
   onUseInChat: (workflowId: string) => void
+  onDirectRun?: (workflowId: string, title?: string) => void
   onRemove: () => void
 }
 
@@ -56,6 +58,7 @@ export function WorkflowCard({
   onSave,
   onRemovePreset,
   onUseInChat,
+  onDirectRun,
   onRemove,
 }: WorkflowCardProps) {
   const [titleDraft, setTitleDraft] = useState(item.title)
@@ -212,6 +215,18 @@ export function WorkflowCard({
           )}
         </div>
 
+        {onDirectRun && (
+          <button
+            type="button"
+            disabled={saving}
+            aria-label={`表单直出 ${item.title}`}
+            title="表单直出（0 Token）"
+            onClick={() => onDirectRun(item.workflowId, item.title)}
+            className="rounded-md p-1 text-[var(--at-ink-muted)] hover:bg-[var(--at-accent-soft)] hover:text-[var(--at-accent)] disabled:opacity-45"
+          >
+            <Play className="h-3.5 w-3.5" />
+          </button>
+        )}
         <button
           type="button"
           aria-label={open ? '收起详情' : '展开详情'}
@@ -393,6 +408,17 @@ export function WorkflowCard({
                     <MessageSquarePlus className="h-3 w-3" />
                     加入对话
                   </button>
+                  {onDirectRun && (
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => onDirectRun(item.workflowId, item.title)}
+                      className="inline-flex items-center gap-1 rounded-md border border-[var(--at-border-strong)] bg-[var(--at-elevated)] px-2 py-1 text-[11px] font-medium text-[var(--at-ink)] hover:border-[var(--at-accent-border)] hover:text-[var(--at-accent)] disabled:opacity-45"
+                    >
+                      <Play className="h-3 w-3" />
+                      表单直出
+                    </button>
+                  )}
                   <button
                     type="button"
                     disabled={saving || !workflowBundleCap}

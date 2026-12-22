@@ -7,6 +7,8 @@ import type {
   AssetListResponse,
   ConversationDto,
   CreateConversationInput,
+  DirectRunInput,
+  DirectRunResult,
   DiscoverModelsInput,
   DiscoverModelsResult,
   GenerationRunDto,
@@ -101,6 +103,11 @@ export const api = {
     requestJson<GenerationRunDto>(`/api/runs/${encodeURIComponent(promptId)}/rerun`, {
       method: 'POST',
       body: JSON.stringify(artifactPath ? { artifactPath } : {}),
+    }),
+  submitDirectRun: (input: DirectRunInput) =>
+    requestJson<DirectRunResult>('/api/runs/direct', {
+      method: 'POST',
+      body: JSON.stringify(input),
     }),
   toggleStar: (promptId: string, starred?: boolean) =>
     requestJson<GenerationRunDto>(`/api/runs/${encodeURIComponent(promptId)}/star`, {

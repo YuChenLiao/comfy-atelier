@@ -10,6 +10,7 @@ interface AssetMasonryGridProps {
   onToggleSelect: (id: string) => void
   onOpenLightbox: (asset: AssetItemDto) => void
   onRerun: (asset: AssetItemDto) => void
+  onDirectRun?: (asset: AssetItemDto) => void
   onToggleFavorite: (asset: AssetItemDto) => void
   onAddToChat: (asset: AssetItemDto) => void
   onTrash: (asset: AssetItemDto) => void
@@ -32,6 +33,7 @@ export function AssetMasonryGrid({
   onToggleSelect,
   onOpenLightbox,
   onRerun,
+  onDirectRun,
   onToggleFavorite,
   onAddToChat,
   onTrash,
@@ -90,6 +92,7 @@ export function AssetMasonryGrid({
               onToggleSelect={onToggleSelect}
               onOpenLightbox={onOpenLightbox}
               onRerun={onRerun}
+              onDirectRun={onDirectRun}
               onToggleFavorite={onToggleFavorite}
               onAddToChat={onAddToChat}
               onTrash={onTrash}

@@ -14,7 +14,7 @@ import type {
 import { MemoryProposalCard, parseMemoryProposalToolResult } from '../memory/index.js'
 import { parsePipelineToolResult, PipelineCard } from '../pipelines/index.js'
 import { BatchGridCard, GenerationRunCard } from '../runs/index.js'
-import type { BatchAddToChatOutcome, BatchLightboxItem, ParsedBatchResult } from '../runs/index.js'
+import type { BatchAddToChatOutcome, BatchLightboxItem, DirectRunDraft, ParsedBatchResult } from '../runs/index.js'
 import { CritiqueResultCard, parseCritiqueToolResult } from './CritiqueResultCard.js'
 import { parseRagToolResult, RagCitationsDrawer } from './RagCitationsDrawer.js'
 
@@ -29,6 +29,7 @@ interface ToolMessageBlockProps {
   onOpenLightbox: (artifact: RunArtifact, run: RunStatusDto) => void
   onOpenBatchLightbox?: (items: BatchLightboxItem[], initialIndex: number) => void
   onRerun: (artifact: RunArtifact, promptId: string) => void
+  onDirectRun?: (draft: DirectRunDraft) => void
   onStarToggle: (promptId: string, starred: boolean) => Promise<boolean> | boolean | void
   onAddRunArtifactToChat?: (promptId: string, artifact: RunArtifact) => void
   onAddBatchToChat?: (items: Array<{ promptId: string; artifact: RunArtifact }>) => Promise<BatchAddToChatOutcome>
@@ -56,6 +57,7 @@ export function ToolMessageBlock({
   onOpenLightbox,
   onOpenBatchLightbox,
   onRerun,
+  onDirectRun,
   onStarToggle,
   onAddRunArtifactToChat,
   onAddBatchToChat,
@@ -209,6 +211,7 @@ export function ToolMessageBlock({
             disabled={disabled}
             onOpenLightbox={onOpenLightbox}
             onRerun={onRerun}
+            onDirectRun={onDirectRun}
             onStarToggle={onStarToggle}
             onAddToChat={onAddRunArtifactToChat}
           />,

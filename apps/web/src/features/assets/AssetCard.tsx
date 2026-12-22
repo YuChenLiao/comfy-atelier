@@ -12,6 +12,7 @@ import {
   MoreHorizontal,
   Music,
   RefreshCw,
+  SlidersHorizontal,
   Star,
   Trash2,
 } from 'lucide-react'
@@ -27,6 +28,7 @@ interface AssetCardProps {
   onToggleSelect: (id: string) => void
   onOpenLightbox: (asset: AssetItemDto) => void
   onRerun: (asset: AssetItemDto) => void
+  onDirectRun?: (asset: AssetItemDto) => void
   onToggleFavorite: (asset: AssetItemDto) => void
   onAddToChat: (asset: AssetItemDto) => void
   onTrash: (asset: AssetItemDto) => void
@@ -64,6 +66,7 @@ export function AssetCard({
   onToggleSelect,
   onOpenLightbox,
   onRerun,
+  onDirectRun,
   onToggleFavorite,
   onAddToChat,
   onTrash,
@@ -218,6 +221,18 @@ export function AssetCard({
             >
               <RefreshCw className="h-3.5 w-3.5" />
             </button>
+            {onDirectRun && asset.workflowId && (
+              <button
+                type="button"
+                title="微调参数直出（0 Token）"
+                aria-label="微调参数直出"
+                disabled={disabled}
+                onClick={() => onDirectRun(asset)}
+                className="rounded-md p-1.5 text-[var(--at-ink-secondary)] transition hover:bg-[var(--at-hover)] hover:text-[var(--at-accent)] disabled:cursor-not-allowed disabled:opacity-35"
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+              </button>
+            )}
             <button
               type="button"
               title={asset.favorite ? '取消收藏' : '收藏（预留素材库）'}

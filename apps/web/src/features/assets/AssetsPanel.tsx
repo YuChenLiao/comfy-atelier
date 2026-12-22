@@ -14,6 +14,7 @@ interface AssetsPanelProps {
   onToggleExpand: () => void
   onOpenLightbox: (asset: AssetItemDto) => void
   onRerunAsset: (asset: AssetItemDto) => void
+  onDirectRunAsset?: (asset: AssetItemDto) => void
   onAddToChat: (asset: AssetItemDto) => void
   onSaveAsMaterial?: (asset: AssetItemDto) => void
 }
@@ -27,6 +28,7 @@ export function AssetsPanel({
   onToggleExpand,
   onOpenLightbox,
   onRerunAsset,
+  onDirectRunAsset,
   onAddToChat,
   onSaveAsMaterial,
 }: AssetsPanelProps) {
@@ -214,6 +216,7 @@ export function AssetsPanel({
               }}
               onOpenLightbox={onOpenLightbox}
               onRerun={onRerunAsset}
+              onDirectRun={onDirectRunAsset}
               onToggleFavorite={asset => void handleToggleFavorite(asset)}
               onAddToChat={onAddToChat}
               onTrash={asset => void handleTrashOne(asset)}
