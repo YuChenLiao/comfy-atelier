@@ -4,13 +4,14 @@ import type { ApprovalMode, AssetItemDto, LlmProviderId, LlmThinkingLevel, Model
 import { api } from '../../api/client.js'
 import { materialRefKey } from '../materials/index.js'
 import type { MaterialRefSelection } from '../materials/index.js'
-import { detectSlashSkillTrigger, filterSlashSkills, SlashSkillMenu } from '../prompts/index.js'
-import type { SlashTriggerMatch } from '../prompts/index.js'
+import { SlashSkillMenu } from '../prompts/index.js'
 import type { RegionEditDraft } from '../runs/index.js'
 import { ComposerRefChips } from './ComposerRefChips.js'
 import type { AttachedMediaItem } from './ComposerRefChips.js'
 import { ComposerToolbar } from './ComposerToolbar.js'
 import type { ComposerContextInfo } from './ComposerToolbar.js'
+import { MentionMenu } from './MentionMenu.js'
+import { useComposerAutocomplete } from './useComposerAutocomplete.js'
 
 export type AttachedMedia = AttachedMediaItem
 /** @deprecated Alias kept for backward compatibility */
@@ -105,6 +106,12 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     setAssetRefs(next)
   }
   const [materialRefs, setMaterialRefs] = useState<MaterialRefSelection[]>([])
+  const materialRefsRef = useRef<MaterialRefSelection[]>([])
+  const updateMaterialRefs = (updater: (prev: MaterialRefSelection[]) => MaterialRefSelection[]): void => {
+    const next = updater(materialRefsRef.current)
+    materialRefsRef.current = next
+    setMaterialRefs(next)
+  }
   const [regionEdits, setRegionEdits] = useState<RegionEditDraft[]>([])
   const regionEditsRef = useRef<RegionEditDraft[]>([])
 
@@ -116,27 +123,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const [uploading, setUploading] = useState(false)
   const [uploadError, setUploadError] = useState('')
   const [isDragOver, setIsDragOver] = useState(false)
-  const [slashMatch, setSlashMatch] = useState<SlashTriggerMatch | null>(null)
-  const [slashIndex, setSlashIndex] = useState(0)
   const fileRef = useRef<HTMLInputElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
-
-  const slashCandidates = slashMatch && slashSkills.length > 0
-    ? filterSlashSkills(slashSkills, slashMatch.query)
-    : []
-
-  const applySlashSkill = (skill: PromptSkillDto): void => {
-    if (!slashMatch) return
-    const nextText = `${text.slice(0, slashMatch.start)}/${skill.id} ${text.slice(slashMatch.end)}`
-    setText(nextText)
-    setSlashMatch(null)
-    setSlashIndex(0)
-    const caret = slashMatch.start + skill.id.length + 2
-    requestAnimationFrame(() => {
-      textareaRef.current?.focus()
-      textareaRef.current?.setSelectionRange(caret, caret)
-    })
-  }
+  const composingRef = useRef(false)
 
   const handleFiles = async (files: FileList | File[] | null): Promise<void> => {
     if (!files || files.length === 0) return
@@ -195,23 +184,39 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     return { added, skippedDuplicate, skippedLimit }
   }
 
+  const addMaterialRefItem = (mat: MaterialRefSelection): 'added' | 'duplicate' | 'limit' => {
+    const targetKey = materialRefKey(mat)
+    const current = materialRefsRef.current
+    if (current.some(item => materialRefKey(item) === targetKey)) return 'duplicate'
+    if (current.length >= 8) {
+      setUploadError('单次最多引用 8 个素材')
+      return 'limit'
+    }
+    updateMaterialRefs(prev => [...prev, mat])
+    setUploadError('')
+    return 'added'
+  }
+
+  const autocomplete = useComposerAutocomplete({
+    text,
+    setText,
+    textareaRef,
+    slashSkills,
+    onAddAsset: asset => {
+      const res = addAssetRefsBatch([asset])
+      if (res.added > 0) return 'added'
+      return res.skippedLimit > 0 ? 'limit' : 'duplicate'
+    },
+    onAddMaterial: addMaterialRefItem,
+  })
+
   useImperativeHandle(ref, () => ({
     addFiles: handleFiles,
     addAssetRef: (asset: AssetItemDto) => {
       addAssetRefsBatch([asset])
     },
     addAssetRefs: addAssetRefsBatch,
-    addMaterialRef: (mat: MaterialRefSelection) => {
-      const targetKey = materialRefKey(mat)
-      setMaterialRefs(prev => {
-        if (prev.some(item => materialRefKey(item) === targetKey)) return prev
-        if (prev.length >= 8) {
-          setUploadError('单次最多引用 8 个素材')
-          return prev
-        }
-        return [...prev, mat]
-      })
-    },
+    addMaterialRef: addMaterialRefItem,
     addRegionEdit: (draft: RegionEditDraft): boolean => {
       if (regionEditsRef.current.length >= 4) {
         setUploadError('单次最多附加 4 处局部重绘区域')
@@ -249,12 +254,12 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     const draftText = text
     const draftAttachments = attachments
     const draftAssetRefs = assetRefsRef.current
-    const draftMaterialRefs = materialRefs
+    const draftMaterialRefs = materialRefsRef.current
     const draftRegionEdits = regionEditsRef.current
     setText('')
     setAttachments([])
     updateAssetRefs(() => [])
-    setMaterialRefs([])
+    updateMaterialRefs(() => [])
     updateRegionEdits(() => [])
     setUploadError('')
 
@@ -295,7 +300,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         setText(prev => (prev === '' ? draftText : prev))
         setAttachments(prev => (prev.length === 0 ? draftAttachments : prev))
         updateAssetRefs(prev => (prev.length === 0 ? draftAssetRefs : prev))
-        setMaterialRefs(prev => (prev.length === 0 ? draftMaterialRefs : prev))
+        updateMaterialRefs(prev => (prev.length === 0 ? draftMaterialRefs : prev))
         updateRegionEdits(prev => (prev.length === 0 ? draftRegionEdits : prev))
       }
     })
@@ -346,17 +351,30 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           regionEdits={regionEdits}
           attachments={attachments}
           onRemoveAssetRef={id => updateAssetRefs(prev => prev.filter(a => a.id !== id))}
-          onRemoveMaterialRef={key => setMaterialRefs(prev => prev.filter(m => materialRefKey(m) !== key))}
+          onRemoveMaterialRef={key => updateMaterialRefs(prev => prev.filter(m => materialRefKey(m) !== key))}
           onRemoveRegionEdit={id => updateRegionEdits(prev => prev.filter(r => r.id !== id))}
           onRemoveAttachment={idx => setAttachments(prev => prev.filter((_, i) => i !== idx))}
         />
 
-        {slashCandidates.length > 0 && (
+        {autocomplete.mentionOpen && (
+          <MentionMenu
+            category={autocomplete.mentionCategory}
+            candidates={autocomplete.mentionCandidates}
+            activeIndex={autocomplete.mentionIndex}
+            loading={autocomplete.mentionLoading}
+            error={autocomplete.mentionError}
+            onCategoryChange={autocomplete.setMentionCategory}
+            onSelect={autocomplete.applyMentionCandidate}
+            onHoverIndex={autocomplete.setMentionIndex}
+          />
+        )}
+
+        {!autocomplete.mentionOpen && autocomplete.slashCandidates.length > 0 && (
           <SlashSkillMenu
-            skills={slashCandidates}
-            activeIndex={Math.min(slashIndex, slashCandidates.length - 1)}
-            onSelect={applySlashSkill}
-            onHoverIndex={setSlashIndex}
+            skills={autocomplete.slashCandidates}
+            activeIndex={Math.min(autocomplete.slashIndex, autocomplete.slashCandidates.length - 1)}
+            onSelect={autocomplete.applySlashSkill}
+            onHoverIndex={autocomplete.setSlashIndex}
           />
         )}
 
@@ -364,47 +382,42 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           ref={textareaRef}
           rows={2}
           value={text}
+          aria-expanded={autocomplete.mentionOpen || undefined}
+          aria-controls={autocomplete.mentionOpen ? autocomplete.mentionListboxId : undefined}
+          aria-activedescendant={autocomplete.mentionActiveDescendant}
+          aria-autocomplete="list"
+          onCompositionStart={() => { composingRef.current = true }}
+          onCompositionEnd={e => {
+            composingRef.current = false
+            autocomplete.syncTriggers(e.currentTarget.value, e.currentTarget.selectionStart ?? e.currentTarget.value.length)
+          }}
           onChange={e => {
             const val = e.target.value
             setText(val)
-            const trigger = detectSlashSkillTrigger(val, e.target.selectionStart ?? val.length)
-            setSlashMatch(trigger)
-            setSlashIndex(0)
+            autocomplete.syncTriggers(val, e.target.selectionStart ?? val.length)
           }}
+          onClick={e => {
+            autocomplete.syncTriggers(e.currentTarget.value, e.currentTarget.selectionStart ?? e.currentTarget.value.length)
+          }}
+          onKeyUp={e => {
+            if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End') {
+              autocomplete.syncTriggers(e.currentTarget.value, e.currentTarget.selectionStart ?? e.currentTarget.value.length)
+            }
+          }}
+          onBlur={() => autocomplete.closeAll()}
           onPaste={e => {
             if (e.clipboardData.files.length > 0) void handleFiles(e.clipboardData.files)
           }}
           onKeyDown={e => {
-            if (slashCandidates.length > 0) {
-              if (e.key === 'ArrowDown') {
-                e.preventDefault()
-                setSlashIndex(prev => (prev + 1) % slashCandidates.length)
-                return
-              }
-              if (e.key === 'ArrowUp') {
-                e.preventDefault()
-                setSlashIndex(prev => (prev - 1 + slashCandidates.length) % slashCandidates.length)
-                return
-              }
-              if (e.key === 'Enter' || e.key === 'Tab') {
-                e.preventDefault()
-                const picked = slashCandidates[Math.min(slashIndex, slashCandidates.length - 1)]
-                if (picked) applySlashSkill(picked)
-                return
-              }
-              if (e.key === 'Escape') {
-                e.preventDefault()
-                setSlashMatch(null)
-                return
-              }
-            }
+            if (e.nativeEvent.isComposing || e.keyCode === 229 || composingRef.current) return
+            if (autocomplete.handleKeyDown(e)) return
             if (e.key === 'Enter' && !e.shiftKey) {
               e.preventDefault()
-              setSlashMatch(null)
+              autocomplete.closeAll()
               submit()
             }
           }}
-          placeholder="描述你想创作的内容，或直接拖入 / 粘贴图片、视频、音频附件… (Enter 发送，Shift+Enter 换行)"
+          placeholder="描述你想创作的内容，输入 @ 提及资产/素材/工作流，/ 调用技能，或拖入/粘贴附件… (Enter 发送)"
           className="w-full resize-none bg-transparent px-1.5 text-sm text-[var(--at-ink)] placeholder:text-[var(--at-ink-muted)] outline-none"
         />
 

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Activity, ChevronDown, Cloud, Cpu, Moon, PanelRightClose, PanelRightOpen, Sun } from 'lucide-react'
+import { Activity, ChevronDown, Cloud, Cpu, Moon, PanelRightClose, PanelRightOpen, Search, Sun } from 'lucide-react'
 import type { BackgroundJobsCountsDto, BackgroundJobsListResponse, DoctorActionKind, WorkbenchStatusDto } from '@atelier/shared'
 import { api } from '../../api/client.js'
 import { useClickOutsideOrEscape } from '../../components/index.js'
@@ -31,6 +31,7 @@ interface TopStatusBarProps {
   overview?: SessionOverviewMetrics
   jobsVersion?: number
   onOpenLlmSettings?: () => void
+  onOpenCommandPalette?: () => void
 }
 
 export function TopStatusBar({
@@ -48,6 +49,7 @@ export function TopStatusBar({
   overview,
   jobsVersion = 0,
   onOpenLlmSettings,
+  onOpenCommandPalette,
 }: TopStatusBarProps) {
   const [popoverOpen, setPopoverOpen] = useState(false)
   const [overviewOpen, setOverviewOpen] = useState(false)
@@ -183,6 +185,21 @@ export function TopStatusBar({
         </div>
 
         <div className="flex items-center gap-1.5">
+          {onOpenCommandPalette && (
+            <button
+              type="button"
+              onClick={onOpenCommandPalette}
+              aria-label="打开命令面板"
+              title="打开全局命令面板 (Ctrl+K)"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--at-border)] bg-[var(--at-elevated)] px-2.5 py-1.5 text-xs text-[var(--at-ink-secondary)] transition hover:border-[var(--at-accent-border)] hover:text-[var(--at-accent)]"
+            >
+              <Search className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">命令</span>
+              <kbd className="rounded border border-[var(--at-border-strong)] bg-[var(--at-surface)] px-1 py-0.5 font-mono text-[10px] leading-none text-[var(--at-ink-muted)]">
+                Ctrl+K
+              </kbd>
+            </button>
+          )}
           {overview && (
             <div ref={overviewRef} className="relative">
               {(() => {

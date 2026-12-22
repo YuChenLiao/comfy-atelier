@@ -10,23 +10,18 @@ import { api } from './api/client.js'
 import { AssetsPanel } from './features/assets/index.js'
 import { ChatTimeline, Composer, useChatSession } from './features/chat/index.js'
 import type { ComposerHandle } from './features/chat/index.js'
+import { CommandPalette } from './features/commands/index.js'
 import { ComputePanel } from './features/compute/index.js'
 import { KnowledgePanel } from './features/knowledge/index.js'
 import { RightPanelSlot, Sidebar, TopStatusBar } from './features/layout/index.js'
 import type { AtelierTheme, RightPanelTab } from './features/layout/index.js'
-import {
-  collectionToRefSelection,
-  entryToRefSelection,
-  MaterialDetailModal,
-  MaterialsPanel,
-  PersonalMaterialModal,
-} from './features/materials/index.js'
+import { MaterialsPanel } from './features/materials/index.js'
 import { usePromptsState } from './features/prompts/index.js'
-import { DirectRunModal, LightboxModalHost } from './features/runs/index.js'
 import type { DirectRunDraft, LightboxState } from './features/runs/index.js'
 import { SettingsModal } from './features/settings/index.js'
 import type { SettingsModalTab } from './features/settings/index.js'
 import { WorkflowsPanel } from './features/workflows/index.js'
+import { AppModals } from './AppModals.js'
 import { useAppMediaHandlers } from './useAppMediaHandlers.js'
 
 function readStorage(key: string): string | null {
@@ -37,6 +32,7 @@ export function App() {
   const prompts = usePromptsState()
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsTab, setSettingsTab] = useState<SettingsModalTab>('llm')
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false)
   const [lightbox, setLightbox] = useState<LightboxState | null>(null)
   const [theme, setTheme] = useState<AtelierTheme>(() => (readStorage('atelier-theme') === 'dark' ? 'dark' : 'light'))
   const [rightPanelOpen, setRightPanelOpen] = useState<boolean>(() => readStorage('atelier-right-panel') !== 'closed')
@@ -86,6 +82,22 @@ export function App() {
   useEffect(() => {
     setLightbox(prev => (prev?.kind === 'run' ? null : prev))
   }, [session.activeId])
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent): void => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && !e.isComposing && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        setCommandPaletteOpen(prev => {
+          if (prev) return false
+          // Do not stack over an already-open blocking dialog (Settings, Lightbox, DirectRun, etc.)
+          if (document.querySelector('[role="dialog"][aria-modal="true"]')) return false
+          return true
+        })
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [])
 
   const media = useAppMediaHandlers({
     activeId: session.activeId,
@@ -210,6 +222,7 @@ export function App() {
           }}
           jobsVersion={session.jobsVersion}
           onOpenLlmSettings={() => openSettings('llm')}
+          onOpenCommandPalette={() => setCommandPaletteOpen(true)}
         />
 
         {session.errorBanner && (
@@ -425,68 +438,63 @@ export function App() {
         />
       )}
 
-      <LightboxModalHost
+      <AppModals
+        activeConversationId={session.activeId}
+        isBusy={session.isBusy}
         lightbox={lightbox}
         runsByPromptId={session.runsByPromptId}
         liveStatusByPromptId={session.liveStatusByPromptId}
-        disabled={session.isBusy}
-        onClose={() => setLightbox(null)}
+        directRunDraft={directRunDraft}
+        saveAssetTarget={saveAssetTarget}
+        materialDetail={materialDetail}
+        onCloseLightbox={() => setLightbox(null)}
         onNavigateRun={nextIndex => setLightbox(prev => (prev?.kind === 'run' ? { ...prev, index: nextIndex } : prev))}
-        onStarToggle={(pid, s) => void media.handleStarToggle(pid, s)}
+        onStarToggle={media.handleStarToggle}
         onRerunRun={session.rerunRun}
         onDirectRun={setDirectRunDraft}
         onAddRunArtifactToChat={media.handleAddRunArtifactToChat}
-        onAssetFavoriteToggle={asset => void media.handleAssetFavoriteToggle(asset)}
+        onAssetFavoriteToggle={media.handleAssetFavoriteToggle}
         onAssetRerun={session.rerunAsset}
         onAddAssetToChat={media.handleAddAssetToChat}
         onApplyRegionEdit={media.handleApplyRegionEdit}
-        onSaveAssetAsMaterial={asset => {
-          setLightbox(null)
-          setSaveAssetTarget(asset)
-        }}
+        onSaveAssetAsMaterial={asset => { setLightbox(null); setSaveAssetTarget(asset) }}
         onSaveRunArtifactAsMaterial={media.handleSaveRunArtifactAsMaterial}
+        onCloseDirectRun={() => setDirectRunDraft(null)}
+        onDirectRunSubmitted={res => { setGalleryExpanded(false); session.handleDirectRunSubmitted(res) }}
+        onCloseSaveAsset={() => setSaveAssetTarget(null)}
+        onSavedPersonalMaterial={() => {
+          setSaveAssetTarget(null); setMaterialsRefreshVersion(v => v + 1); setRightPanelOpen(true); setRightPanelTab('materials')
+        }}
+        onCloseMaterialDetail={() => setMaterialDetail(null)}
+        onAddMaterialToChat={media.handleAddMaterialToChat}
       />
-      {directRunDraft && (
-        <DirectRunModal
-          key={`${directRunDraft.workflowId}:${directRunDraft.sourcePromptId ?? directRunDraft.sourceAssetId ?? 'blank'}`}
-          initial={directRunDraft}
-          conversationId={session.activeId}
-          onClose={() => setDirectRunDraft(null)}
-          onSubmitted={res => {
-            setGalleryExpanded(false)
-            session.handleDirectRunSubmitted(res)
-          }}
-        />
-      )}
 
-      {saveAssetTarget && (
-        <PersonalMaterialModal
-          initial={{ mode: 'create', fromAsset: saveAssetTarget }}
-          onClose={() => setSaveAssetTarget(null)}
-          onSaved={() => {
-            setSaveAssetTarget(null)
-            setMaterialsRefreshVersion(v => v + 1)
-            setRightPanelOpen(true)
-            setRightPanelTab('materials')
-          }}
-        />
-      )}
-
-      {materialDetail && (
-        <MaterialDetailModal
-          entry={materialDetail.entry}
-          collection={materialDetail.collection}
-          onClose={() => setMaterialDetail(null)}
-          onAddEntryToChat={(entry, slot) => {
-            media.handleAddMaterialToChat(entryToRefSelection(entry, slot))
-            setMaterialDetail(null)
-          }}
-          onAddCollectionToChat={col => {
-            media.handleAddMaterialToChat(collectionToRefSelection(col))
-            setMaterialDetail(null)
-          }}
-        />
-      )}
+      <CommandPalette
+        open={commandPaletteOpen}
+        onClose={() => setCommandPaletteOpen(false)}
+        conversations={session.conversations}
+        activeConversationId={session.activeId}
+        modes={prompts.selectableModes}
+        activeModeId={activeModeId}
+        modeLocked={Boolean(session.activeId && session.messages.length > 0)}
+        theme={theme}
+        rightPanelOpen={rightPanelOpen}
+        approvalMode={session.settings?.approvalMode ?? 'expensive_only'}
+        canCompact={Boolean(session.activeId && session.messages.length > 0)}
+        isBusy={session.isBusy || session.compacting}
+        onCreateConversation={() => void session.createConversation(false)}
+        onStartConversationWithMode={modeId => void session.createConversation(false, { modeId })}
+        onSelectConversation={session.selectConversation}
+        onToggleTheme={() => setTheme(t => (t === 'dark' ? 'light' : 'dark'))}
+        onToggleRightPanel={() => { setRightPanelOpen(v => !v); setGalleryExpanded(false) }}
+        onOpenRightPanelTab={tab => { setGalleryExpanded(false); setRightPanelOpen(true); setRightPanelTab(tab) }}
+        onOpenSettings={openSettings}
+        onCompactContext={() => void session.compactConversation()}
+        onChangeApprovalMode={mode => void session.updateApprovalMode(mode)}
+        onSelectMode={handleSelectMode}
+        onUseWorkflowInChat={media.handleUseWorkflowInChat}
+        onDirectRunWorkflow={(workflowId, title) => setDirectRunDraft({ workflowId, title })}
+      />
     </div>
   )
 }
