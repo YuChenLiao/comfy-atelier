@@ -10,7 +10,7 @@ import {
 } from 'agent-comfyui-workbench-core/workflow'
 import type { DirectRunResult, GenerationRunDto } from '@atelier/shared'
 import type { AtelierDb } from '../database/database.module.js'
-import { conversations } from '../database/schema.js'
+import { assets, conversations } from '../database/schema.js'
 import type { ConversationEventBus } from '../events/conversation-event-bus.service.js'
 import { assertUuid } from '../http-security.js'
 import { upsertAndRegisterRun } from './run-persistence.js'
@@ -85,12 +85,21 @@ export async function executeDirectRun(
     throw new BadRequestException('字段 conversationId 必须是字符串')
   }
 
-  const sourcePromptId = typeof body.sourcePromptId === 'string' && body.sourcePromptId.trim().length <= 128
-    ? body.sourcePromptId.trim()
-    : ''
-  const sourceAssetId = typeof body.sourceAssetId === 'string' && body.sourceAssetId.trim().length <= 128
-    ? body.sourceAssetId.trim()
-    : ''
+  if (body.sourcePromptId !== undefined && body.sourcePromptId !== null) {
+    if (typeof body.sourcePromptId !== 'string' || body.sourcePromptId.trim().length > 128) {
+      throw new BadRequestException('字段 sourcePromptId 格式无效')
+    }
+  }
+  let sourcePromptId = typeof body.sourcePromptId === 'string' ? body.sourcePromptId.trim() : ''
+  const rawSourceAssetId = typeof body.sourceAssetId === 'string' ? body.sourceAssetId.trim() : ''
+  const sourceAssetId = rawSourceAssetId ? assertUuid(rawSourceAssetId, 'sourceAssetId') : ''
+  if (sourceAssetId && !sourcePromptId) {
+    const [srcAsset] = await deps.db
+      .select({ promptId: assets.promptId })
+      .from(assets)
+      .where(eq(assets.id, sourceAssetId))
+    if (srcAsset?.promptId) sourcePromptId = srcAsset.promptId
+  }
 
   const entry = readEntry(deps.workbench.runtime.workflowsDir, workflowId)
   if (!entry) {
@@ -266,6 +275,8 @@ export async function executeDirectRun(
         workflowHash,
         vars: effectiveVars,
         artifacts,
+        ...(sourcePromptId ? { parentPromptId: sourcePromptId } : {}),
+        ...(sourceAssetId ? { parentAssetId: sourceAssetId } : {}),
       },
     )
     if (dto) runs.push(dto)

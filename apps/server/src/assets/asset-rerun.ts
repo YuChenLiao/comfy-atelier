@@ -73,6 +73,8 @@ export async function executeRerunFromAsset(
       fallbackVars: item.vars,
       toolCallId: `rerun:${item.promptId ?? item.id}`,
       callId: `asset-rerun-${item.id.slice(0, 8)}-${Date.now()}`,
+      parentPromptId: item.promptId ?? null,
+      parentAssetId: item.id,
       errorFallbackMessage: '资产换种重跑失败',
     },
   )

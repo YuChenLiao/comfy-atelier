@@ -348,7 +348,14 @@ export class AgentLoopService implements OnModuleInit {
       let textAcc = ''
       const reasoningSegments: Array<{ text: string; thoughtSignature?: string }> = []
       const pendingCalls: PendingToolCall[] = []
-      let usage: { promptTokens?: number; completionTokens?: number; totalTokens?: number } | undefined
+      let usage: {
+        promptTokens?: number
+        completionTokens?: number
+        totalTokens?: number
+        cachedTokens?: number
+        provider?: string
+        model?: string
+      } | undefined
 
       const { params: sampling } = resolveSamplingForStep({
         preset: this.settings.getSamplingPresetSync?.() ?? 'auto',
@@ -394,7 +401,15 @@ export class AgentLoopService implements OnModuleInit {
             ...(chunk.parseError ? { parseError: chunk.parseError, rawArguments: chunk.rawArguments } : {}),
           })
         } else if (chunk.type === 'usage') {
-          usage = { promptTokens: chunk.promptTokens, completionTokens: chunk.completionTokens, totalTokens: chunk.totalTokens }
+          usage = {
+            ...usage,
+            provider,
+            model,
+            ...(chunk.promptTokens !== undefined ? { promptTokens: chunk.promptTokens } : {}),
+            ...(chunk.completionTokens !== undefined ? { completionTokens: chunk.completionTokens } : {}),
+            ...(chunk.totalTokens !== undefined ? { totalTokens: chunk.totalTokens } : {}),
+            ...(chunk.cachedTokens !== undefined ? { cachedTokens: chunk.cachedTokens } : {}),
+          }
         }
       }
 

@@ -76,6 +76,8 @@ async function createTestDb(): Promise<{ pg: PGlite; db: AtelierDb }> {
       artifacts jsonb NOT NULL DEFAULT '[]'::jsonb,
       starred boolean NOT NULL DEFAULT false,
       error jsonb,
+  parent_prompt_id text,
+  parent_asset_id uuid,
       submitted_at timestamptz NOT NULL DEFAULT now(),
       finished_at timestamptz
     );
@@ -98,6 +100,8 @@ async function createTestDb(): Promise<{ pg: PGlite; db: AtelierDb }> {
       vars jsonb NOT NULL DEFAULT '{}'::jsonb,
       favorite boolean NOT NULL DEFAULT false,
       trashed_at timestamptz,
+  parent_prompt_id text,
+  parent_asset_id uuid,
       created_at timestamptz NOT NULL DEFAULT now()
     );
   `)

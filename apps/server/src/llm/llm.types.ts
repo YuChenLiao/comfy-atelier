@@ -39,6 +39,7 @@ export type LlmStreamChunk =
       promptTokens?: number
       completionTokens?: number
       totalTokens?: number
+      cachedTokens?: number
     }
 
 export interface LlmTurnInput {

@@ -339,6 +339,7 @@ export async function executeRerunFromRun(
       fallbackVars: sourceRow.vars,
       toolCallId: `rerun:${promptId}`,
       callId: `rerun-${promptId}-${Date.now()}`,
+      parentPromptId: sourceRow.promptId,
       errorFallbackMessage: '确定性重跑提交失败',
     },
   )

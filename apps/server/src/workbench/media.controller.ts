@@ -19,7 +19,7 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express'
 import type { Response } from 'express'
 import { memoryStorage } from 'multer'
-import type { DirectRunResult, GenerationRunDto, RunStatusDto, WorkbenchStatusDto } from '@atelier/shared'
+import type { DirectRunResult, GenerationLineageResponse, GenerationRunDto, RunStatusDto, WorkbenchStatusDto } from '@atelier/shared'
 import { detectMediaType, MIME_BY_EXT } from './image-upload.js'
 import { RunSyncService } from './run-sync.service.js'
 import { WorkbenchService } from './workbench.service.js'
@@ -72,6 +72,13 @@ export class MediaController {
     })
     if (!run) throw new NotFoundException(`找不到运行记录：${promptId}`)
     return run
+  }
+
+  @Get('runs/:promptId/lineage')
+  async runLineage(@Param('promptId') promptId: string): Promise<GenerationLineageResponse> {
+    const lineage = await this.runSync.getLineage(promptId)
+    if (!lineage.current) throw new NotFoundException(`找不到运行记录：${promptId}`)
+    return lineage
   }
 
   @Get('runs/:promptId/preview')

@@ -7,6 +7,7 @@ import type {
   AssetItemDto,
   AssetKind,
   AssetListResponse,
+  GenerationLineageResponse,
   GenerationRunDto,
 } from '@atelier/shared'
 import { MAX_BATCH_ASSET_IDS } from './asset-batch-ops.js'
@@ -120,6 +121,11 @@ export class AssetsController {
   @Get('by-prompt/:promptId')
   listByPromptId(@Param('promptId') promptId: string): Promise<{ items: AssetItemDto[] }> {
     return this.assets.listByPromptId(promptId).then(items => ({ items }))
+  }
+
+  @Get(':id/lineage')
+  lineage(@Param('id') id: string): Promise<GenerationLineageResponse> {
+    return this.assets.getLineage(id)
   }
 
   @Get(':id')

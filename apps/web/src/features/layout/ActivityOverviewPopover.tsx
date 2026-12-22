@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Activity,
   AlertCircle,
+  BarChart3,
   CheckCircle2,
   Clock,
   Loader2,
@@ -90,6 +91,7 @@ interface ActivityOverviewPopoverProps {
   overview: SessionOverviewMetrics
   jobsVersion?: number
   onOpenLlmSettings?: () => void
+  onOpenUsageDashboard?: () => void
   onSummaryLoaded?: (summary: BackgroundJobsListResponse) => void
 }
 
@@ -97,6 +99,7 @@ export function ActivityOverviewPopover({
   overview,
   jobsVersion = 0,
   onOpenLlmSettings,
+  onOpenUsageDashboard,
   onSummaryLoaded,
 }: ActivityOverviewPopoverProps) {
   const [data, setData] = useState<BackgroundJobsListResponse | null>(null)
@@ -279,6 +282,20 @@ export function ActivityOverviewPopover({
           </button>
         )}
       </div>
+
+      {onOpenUsageDashboard && (
+        <button
+          type="button"
+          onClick={onOpenUsageDashboard}
+          className="mt-2 flex w-full items-center justify-between rounded-lg border border-[var(--at-border)] bg-[var(--at-elevated)]/60 px-2.5 py-1.5 text-[11px] text-[var(--at-ink)] transition hover:border-[var(--at-accent-border)] hover:text-[var(--at-accent)]"
+        >
+          <span className="inline-flex items-center gap-1.5 font-medium">
+            <BarChart3 className="h-3.5 w-3.5 text-[var(--at-accent)]" />
+            用量与缓存仪表盘
+          </span>
+          <span className="text-[10px] text-[var(--at-ink-muted)]">查看统计 →</span>
+        </button>
+      )}
 
       {/* 后台任务队列 */}
       <div className="mt-3 border-t border-[var(--at-border)] pt-2.5">

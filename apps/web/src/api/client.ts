@@ -13,6 +13,7 @@ import type {
   DiscoverModelsInput,
   DiscoverModelsResult,
   ForkConversationInput,
+  GenerationLineageResponse,
   GenerationRunDto,
   InteractionOutcome,
   InteractionResponsePayload,
@@ -33,6 +34,7 @@ import type {
   UploadedMediaDto,
   UpdateConversationInput,
   UpdateSettingsInput,
+  UsageDashboardResponse,
   WorkbenchStatusDto,
 } from '@atelier/shared'
 
@@ -122,6 +124,21 @@ export const api = {
   getRunStatus: (promptId: string, signal?: AbortSignal) =>
     requestJson<RunStatusDto>(
       `/api/runs/${encodeURIComponent(promptId)}/status`,
+      signal ? { signal } : undefined,
+    ),
+  getRunLineage: (promptId: string, signal?: AbortSignal) =>
+    requestJson<GenerationLineageResponse>(
+      `/api/runs/${encodeURIComponent(promptId)}/lineage`,
+      signal ? { signal } : undefined,
+    ),
+  getAssetLineage: (assetId: string, signal?: AbortSignal) =>
+    requestJson<GenerationLineageResponse>(
+      `/api/assets/${encodeURIComponent(assetId)}/lineage`,
+      signal ? { signal } : undefined,
+    ),
+  getUsageAnalytics: (days = 14, signal?: AbortSignal) =>
+    requestJson<UsageDashboardResponse>(
+      `/api/analytics/usage?days=${encodeURIComponent(String(days))}`,
       signal ? { signal } : undefined,
     ),
   recheckRun: (promptId: string) =>

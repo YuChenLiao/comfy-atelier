@@ -23,6 +23,7 @@ export interface CommandPaletteBuilderProps {
   onToggleRightPanel: () => void
   onOpenRightPanelTab: (tab: RightPanelTab) => void
   onOpenSettings: (tab: SettingsModalTab) => void
+  onOpenUsageDashboard?: () => void
   onCompactContext: () => void
   onChangeApprovalMode: (mode: ApprovalMode) => void
   onSelectMode: (modeId: string) => void
@@ -56,6 +57,7 @@ export function useCommandPaletteItems(props: CommandPaletteBuilderProps): Palet
     onToggleRightPanel,
     onOpenRightPanelTab,
     onOpenSettings,
+    onOpenUsageDashboard,
     onCompactContext,
     onChangeApprovalMode,
     onSelectMode,
@@ -93,6 +95,17 @@ export function useCommandPaletteItems(props: CommandPaletteBuilderProps): Palet
         onSelect: onToggleRightPanel,
       },
     )
+
+    if (onOpenUsageDashboard) {
+      items.push({
+        id: 'act:usage-dashboard',
+        group: 'actions',
+        label: '打开用量与缓存成本仪表盘',
+        description: '查看各模型 Token 消耗、Prompt Cache 命中率与估算费用',
+        keywords: ['usage', 'cost', 'token', 'cache', 'analytics', '用量', '缓存', '费用', '成本'],
+        onSelect: onOpenUsageDashboard,
+      })
+    }
 
     if (canCompact) {
       items.push({
@@ -229,6 +242,7 @@ export function useCommandPaletteItems(props: CommandPaletteBuilderProps): Palet
     onToggleRightPanel,
     onOpenRightPanelTab,
     onOpenSettings,
+    onOpenUsageDashboard,
     onCompactContext,
     onChangeApprovalMode,
     onSelectMode,

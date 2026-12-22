@@ -298,6 +298,8 @@ test('executeInterruptRunningRuns cancels PG generation_runs and emits run_updat
       artifacts jsonb NOT NULL DEFAULT '[]'::jsonb,
       starred boolean NOT NULL DEFAULT false,
       error jsonb,
+  parent_prompt_id text,
+  parent_asset_id uuid,
       submitted_at timestamptz NOT NULL DEFAULT now(),
       finished_at timestamptz
     );

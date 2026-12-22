@@ -149,6 +149,9 @@ export interface MessageDto {
     promptTokens?: number
     completionTokens?: number
     totalTokens?: number
+    cachedTokens?: number
+    provider?: string
+    model?: string
   } | null
   createdAt: string
 }

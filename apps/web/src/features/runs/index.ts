@@ -7,6 +7,7 @@ export { ImageCompareViewer, ZoomableImageViewer } from './ImageCompareViewer.js
 export type { CompareCandidate } from './image-viewport.js'
 export { LightboxModalHost } from './LightboxModalHost.js'
 export type { LightboxState } from './LightboxModalHost.js'
+export { LineageStrip } from './LineageStrip.js'
 export { BatchGridCard } from './BatchGridCard.js'
 export type { BatchAddToChatOutcome } from './BatchGridCard.js'
 export { BatchCompareModal } from './BatchCompareModal.js'

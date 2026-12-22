@@ -31,6 +31,7 @@ interface TopStatusBarProps {
   overview?: SessionOverviewMetrics
   jobsVersion?: number
   onOpenLlmSettings?: () => void
+  onOpenUsageDashboard?: () => void
   onOpenCommandPalette?: () => void
 }
 
@@ -49,6 +50,7 @@ export function TopStatusBar({
   overview,
   jobsVersion = 0,
   onOpenLlmSettings,
+  onOpenUsageDashboard,
   onOpenCommandPalette,
 }: TopStatusBarProps) {
   const [popoverOpen, setPopoverOpen] = useState(false)
@@ -251,6 +253,12 @@ export function TopStatusBar({
                     ? () => {
                         setOverviewOpen(false)
                         onOpenLlmSettings()
+                      }
+                    : undefined}
+                  onOpenUsageDashboard={onOpenUsageDashboard
+                    ? () => {
+                        setOverviewOpen(false)
+                        onOpenUsageDashboard()
                       }
                     : undefined}
                   onSummaryLoaded={handleSummaryLoaded}

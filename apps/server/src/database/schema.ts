@@ -72,6 +72,9 @@ export const messages = pgTable('messages', {
     promptTokens?: number
     completionTokens?: number
     totalTokens?: number
+    cachedTokens?: number
+    provider?: string
+    model?: string
   } | null>(),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 })
@@ -90,6 +93,8 @@ export const generationRuns = pgTable('generation_runs', {
   artifacts: jsonb('artifacts').$type<RunArtifact[]>().notNull().default([]),
   starred: boolean('starred').notNull().default(false),
   error: jsonb('error').$type<{ code?: string; message?: string; kind?: string } | null>(),
+  parentPromptId: text('parent_prompt_id'),
+  parentAssetId: uuid('parent_asset_id'),
   submittedAt: timestamp('submitted_at', { withTimezone: true }).defaultNow().notNull(),
   finishedAt: timestamp('finished_at', { withTimezone: true }),
 })
@@ -119,6 +124,8 @@ export const assets = pgTable('assets', {
   vars: jsonb('vars').$type<Record<string, unknown>>().notNull().default({}),
   favorite: boolean('favorite').notNull().default(false),
   trashedAt: timestamp('trashed_at', { withTimezone: true }),
+  parentPromptId: text('parent_prompt_id'),
+  parentAssetId: uuid('parent_asset_id'),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 })
 

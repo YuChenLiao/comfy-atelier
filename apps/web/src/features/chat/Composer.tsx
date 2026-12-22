@@ -1,6 +1,6 @@
 import { forwardRef, useImperativeHandle, useRef, useState } from 'react'
 import { Upload } from 'lucide-react'
-import type { ApprovalMode, AssetItemDto, LlmProviderId, LlmThinkingLevel, ModelInfo, PromptSkillDto, RegionEditInput } from '@atelier/shared'
+import type { ApprovalMode, AssetItemDto, ContextBreakdownDto, LlmProviderId, LlmThinkingLevel, ModelInfo, PromptSkillDto, RegionEditInput } from '@atelier/shared'
 import { api } from '../../api/client.js'
 import { materialRefKey } from '../materials/index.js'
 import type { MaterialRefSelection } from '../materials/index.js'
@@ -58,7 +58,14 @@ interface ComposerProps {
   onThinkingLevelChange?: (level: LlmThinkingLevel) => void
   onApprovalModeChange?: (mode: ApprovalMode) => void
   contextInfo?: ComposerContextInfo
+  contextBreakdown?: ContextBreakdownDto
   compacting?: boolean
+  autoCompactSuggestion?: {
+    tokens: number
+    threshold: number
+    onCompact: () => void
+    onDismiss: () => void
+  } | null
   onCompactContext?: () => void
   slashSkills?: PromptSkillDto[]
 }
@@ -89,7 +96,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     onThinkingLevelChange,
     onApprovalModeChange,
     contextInfo,
+    contextBreakdown,
     compacting,
+    autoCompactSuggestion,
     onCompactContext,
     slashSkills = [],
   },
@@ -308,6 +317,33 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
 
   return (
     <div className="border-t border-[var(--at-border)] bg-[var(--at-canvas)]/95 px-4 py-3 backdrop-blur">
+      {autoCompactSuggestion && (
+        <div
+          role="status"
+          className="mx-auto mb-2 flex max-w-3xl flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-800 dark:text-amber-200"
+        >
+          <span>
+            当前上下文已达 {(autoCompactSuggestion.tokens / 1000).toFixed(1)}k tokens（阈值 {Math.round(autoCompactSuggestion.threshold / 1000)}k），建议压缩早期对话以释放窗口并保持缓存命中。
+          </span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={compacting || disabled}
+              onClick={autoCompactSuggestion.onCompact}
+              className="rounded-md bg-amber-600 px-2.5 py-1 text-[11px] font-medium text-white transition hover:bg-amber-700 disabled:opacity-45 dark:bg-amber-500 dark:text-neutral-950"
+            >
+              一键压缩
+            </button>
+            <button
+              type="button"
+              onClick={autoCompactSuggestion.onDismiss}
+              className="rounded-md border border-amber-500/35 px-2 py-1 text-[11px] transition hover:bg-amber-500/15"
+            >
+              暂不提醒
+            </button>
+          </div>
+        </div>
+      )}
       <div
         onDragOver={e => {
           if (e.dataTransfer.types.includes('Files')) {
@@ -433,6 +469,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           thinkingLevel={thinkingLevel}
           approvalMode={approvalMode}
           contextInfo={contextInfo}
+          contextBreakdown={contextBreakdown}
           compacting={compacting}
           onFilesSelected={files => void handleFiles(files)}
           onModelSelect={onModelSelect}

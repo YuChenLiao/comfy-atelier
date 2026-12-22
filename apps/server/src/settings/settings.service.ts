@@ -3,6 +3,7 @@ import type { OnModuleInit } from '@nestjs/common'
 import type {
   AgentPermissionSettings,
   ApprovalMode,
+  AutoCompactMode,
   EmbeddingOnnxDtype,
   EmbeddingProviderKind,
   EmbeddingPublicSettings,
@@ -23,11 +24,14 @@ import { validateEmbeddingSettingsPatch } from './embedding-settings-validator.j
 import type { ValidatedEmbeddingPatch } from './embedding-settings-validator.js'
 import {
   APPROVAL_MODES,
+  AUTO_COMPACT_MODES,
   DEFAULT_AGENT_PERMISSIONS,
   defaultEmbeddingModel,
   maskKey,
   parseAgentPermissions,
   parseApprovalMode,
+  parseAutoCompactMode,
+  parseAutoCompactThreshold,
   parseEmbeddingDtype,
   parseEmbeddingProvider,
   parseReactiveFollowup,
@@ -58,6 +62,8 @@ export interface ResolvedRuntimeSettings {
   defaultThinkingLevel: LlmThinkingLevel
   approvalMode: ApprovalMode
   permissions: AgentPermissionSettings
+  autoCompactMode: AutoCompactMode
+  autoCompactThresholdTokens: number
   deepseekApiKey: string
   deepseekBaseUrl: string
   geminiApiKey: string
@@ -183,6 +189,9 @@ export class SettingsService implements OnModuleInit {
     const permissions = parseAgentPermissions(dbMap.get('agentPermissions'))
     this.cachedPermissions = permissions
 
+    const autoCompactMode = parseAutoCompactMode(dbMap.get('autoCompactMode'))
+    const autoCompactThresholdTokens = parseAutoCompactThreshold(dbMap.get('autoCompactThresholdTokens'))
+
     const defaultModel = str('defaultModel')
       || process.env.DEFAULT_MODEL?.trim()
       || (defaultProvider === 'gemini' ? 'gemini-carbon' : 'deepseek-chat')
@@ -196,6 +205,8 @@ export class SettingsService implements OnModuleInit {
       defaultThinkingLevel,
       approvalMode,
       permissions,
+      autoCompactMode,
+      autoCompactThresholdTokens,
       deepseekApiKey,
       deepseekBaseUrl,
       geminiApiKey,
@@ -290,6 +301,8 @@ export class SettingsService implements OnModuleInit {
       defaultThinkingLevel: resolved.defaultThinkingLevel,
       approvalMode: resolved.approvalMode,
       permissions: resolved.permissions,
+      autoCompactMode: resolved.autoCompactMode,
+      autoCompactThresholdTokens: resolved.autoCompactThresholdTokens,
       providers: {
         deepseek: dsStatus,
         gemini: gmStatus,
@@ -304,6 +317,9 @@ export class SettingsService implements OnModuleInit {
   }
 
   async update(input: UpdateSettingsInput): Promise<PublicSettings> {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) {
+      throw new BadRequestException('请求体必须是 JSON 对象')
+    }
     const current = await this.resolve()
     const normalizedUrls: Partial<Record<'deepseekBaseUrl' | 'geminiBaseUrl', string>> = {}
     const urlChecks = [
@@ -362,6 +378,15 @@ export class SettingsService implements OnModuleInit {
     if (input.approvalMode !== undefined && !APPROVAL_MODES.has(input.approvalMode)) {
       throw new BadRequestException(`无效的审批模式：${String(input.approvalMode)}`)
     }
+    if (input.autoCompactMode !== undefined && !AUTO_COMPACT_MODES.has(input.autoCompactMode)) {
+      throw new BadRequestException(`无效的自动压缩模式：${String(input.autoCompactMode)}`)
+    }
+    if (input.autoCompactThresholdTokens !== undefined) {
+      const t = input.autoCompactThresholdTokens
+      if (typeof t !== 'number' || !Number.isInteger(t) || t < 16_000 || t > 256_000) {
+        throw new BadRequestException('字段 autoCompactThresholdTokens 必须是 16000–256000 的整数')
+      }
+    }
     const validatedPermissions = input.permissions !== undefined
       ? validateAgentPermissionsInput(input.permissions)
       : null
@@ -397,6 +422,12 @@ export class SettingsService implements OnModuleInit {
     if (validatedPermissions !== null) {
       await this.upsert('agentPermissions', validatedPermissions)
       this.cachedPermissions = validatedPermissions
+    }
+    if (input.autoCompactMode !== undefined) {
+      await this.upsert('autoCompactMode', input.autoCompactMode)
+    }
+    if (input.autoCompactThresholdTokens !== undefined) {
+      await this.upsert('autoCompactThresholdTokens', input.autoCompactThresholdTokens)
     }
     // 空字符串表示保留旧值，只有显式传入非空字符串才更新密钥
     if (typeof input.deepseekApiKey === 'string' && input.deepseekApiKey.trim() !== '') {

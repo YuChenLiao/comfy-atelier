@@ -451,17 +451,25 @@ export function useChatSession(opts?: {
 
   const contextInfo = useMemo(() => {
     let latestPromptTokens = 0
+    let latestMeasuredMessageId = ''
+    let latestMeasuredAt = ''
     let totalTokens = 0
     let realUserTurns = 0
     for (const m of messages) {
       if (m.role === 'user' && m.parts.some(p => p.type !== 'notice')) realUserTurns += 1
-      if (m.tokenUsage?.promptTokens) latestPromptTokens = m.tokenUsage.promptTokens
+      if (m.tokenUsage?.promptTokens) {
+        latestPromptTokens = m.tokenUsage.promptTokens
+        latestMeasuredMessageId = m.id
+        latestMeasuredAt = m.createdAt
+      }
       if (m.tokenUsage?.totalTokens) totalTokens += m.tokenUsage.totalTokens
     }
     const activeConv = conversations.find(c => c.id === activeId) ?? null
     const compactSummary = activeConv?.compactSummary ?? null
     return {
       latestPromptTokens,
+      latestMeasuredMessageId,
+      latestMeasuredAt,
       totalTokens,
       messageCount: messages.length,
       compactedCount: compactSummary?.compactedMessageCount ?? 0,

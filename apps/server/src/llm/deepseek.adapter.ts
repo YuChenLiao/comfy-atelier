@@ -400,31 +400,19 @@ export class DeepSeekAdapter implements LlmAdapter {
       const data = trimmed.slice(5).trim()
       if (data === '' || data === '[DONE]') return
       let parsed: {
-        choices?: Array<{
-          delta?: {
-            content?: string | null
-            reasoning_content?: string | null
-            tool_calls?: Array<{
-              index?: number
-              id?: string
-              function?: { name?: string; arguments?: string }
-            }>
-          }
-        }>
-        usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number }
+        choices?: Array<{ delta?: { content?: string | null; reasoning_content?: string | null; tool_calls?: Array<{ index?: number; id?: string; function?: { name?: string; arguments?: string } }> } }>
+        usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number; prompt_cache_hit_tokens?: number; prompt_tokens_details?: { cached_tokens?: number } }
       }
-      try {
-        parsed = JSON.parse(data)
-      } catch {
-        return
-      }
+      try { parsed = JSON.parse(data) } catch { return }
 
       if (parsed.usage) {
+        const cachedTokens = parsed.usage.prompt_cache_hit_tokens ?? parsed.usage.prompt_tokens_details?.cached_tokens
         yield {
           type: 'usage',
           promptTokens: parsed.usage.prompt_tokens,
           completionTokens: parsed.usage.completion_tokens,
           totalTokens: parsed.usage.total_tokens,
+          ...(typeof cachedTokens === 'number' && Number.isFinite(cachedTokens) ? { cachedTokens } : {}),
         }
       }
 

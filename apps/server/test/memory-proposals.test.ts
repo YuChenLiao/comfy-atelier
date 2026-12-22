@@ -47,6 +47,8 @@ CREATE TABLE generation_runs (
   artifacts jsonb NOT NULL DEFAULT '[]'::jsonb,
   starred boolean NOT NULL DEFAULT false,
   error jsonb,
+  parent_prompt_id text,
+  parent_asset_id uuid,
   submitted_at timestamptz NOT NULL DEFAULT now(),
   finished_at timestamptz
 );
@@ -69,6 +71,8 @@ CREATE TABLE assets (
   vars jsonb NOT NULL DEFAULT '{}'::jsonb,
   favorite boolean NOT NULL DEFAULT false,
   trashed_at timestamptz,
+  parent_prompt_id text,
+  parent_asset_id uuid,
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE memory_proposals (

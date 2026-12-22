@@ -3,6 +3,7 @@ import { Check } from 'lucide-react'
 import type {
   AgentPermissionSettings,
   ApprovalMode,
+  AutoCompactMode,
   LlmProviderId,
   LlmSamplingPreset,
   LlmThinkingLevel,
@@ -68,6 +69,9 @@ export function SettingsModal({
   const [samplingDirty, setSamplingDirty] = useState(false)
   const [defaultThinkingLevel, setDefaultThinkingLevel] = useState<LlmThinkingLevel>(settings.defaultThinkingLevel ?? 'auto')
   const [thinkingDirty, setThinkingDirty] = useState(false)
+  const [autoCompactMode, setAutoCompactMode] = useState<AutoCompactMode>(settings.autoCompactMode ?? 'suggest')
+  const [autoCompactThresholdTokens, setAutoCompactThresholdTokens] = useState<number>(settings.autoCompactThresholdTokens ?? 64_000)
+  const [autoCompactDirty, setAutoCompactDirty] = useState(false)
   const [embeddingDraft, setEmbeddingDraft] = useState<EmbeddingDraft>(() => createEmbeddingDraft(settings.embedding))
   const [embeddingDirty, setEmbeddingDirty] = useState(false)
   const [approvalMode, setApprovalMode] = useState<ApprovalMode>(settings.approvalMode ?? 'expensive_only')
@@ -106,6 +110,13 @@ export function SettingsModal({
       setDefaultThinkingLevel(settings.defaultThinkingLevel ?? 'auto')
     }
   }, [settings.defaultThinkingLevel, thinkingDirty])
+
+  useEffect(() => {
+    if (!autoCompactDirty) {
+      setAutoCompactMode(settings.autoCompactMode ?? 'suggest')
+      setAutoCompactThresholdTokens(settings.autoCompactThresholdTokens ?? 64_000)
+    }
+  }, [settings.autoCompactMode, settings.autoCompactThresholdTokens, autoCompactDirty])
 
   useEffect(() => {
     if (!approvalDirty) {
@@ -230,6 +241,7 @@ export function SettingsModal({
             }
           : {}),
         ...(embeddingDirty ? { embedding: buildEmbeddingUpdatePayload(embeddingDraft, settings.embedding) } : {}),
+        ...(autoCompactDirty ? { autoCompactMode, autoCompactThresholdTokens } : {}),
         ...(approvalDirty ? { approvalMode } : {}),
         ...(permissionsDirty ? { permissions: permissionsDraft } : {}),
       })
@@ -302,6 +314,8 @@ export function SettingsModal({
             autoCritiqueRetry={autoCritiqueRetry}
             samplingPreset={samplingPreset}
             defaultThinkingLevel={defaultThinkingLevel}
+            autoCompactMode={autoCompactMode}
+            autoCompactThresholdTokens={autoCompactThresholdTokens}
             fetchedModels={fetchedModels}
             fetching={fetching}
             fetchHint={fetchHint}
@@ -336,6 +350,16 @@ export function SettingsModal({
             onChangeDefaultThinkingLevel={next => {
               setDefaultThinkingLevel(next)
               setThinkingDirty(true)
+              setLlmDirty(true)
+            }}
+            onChangeAutoCompactMode={next => {
+              setAutoCompactMode(next)
+              setAutoCompactDirty(true)
+              setLlmDirty(true)
+            }}
+            onChangeAutoCompactThreshold={next => {
+              setAutoCompactThresholdTokens(next)
+              setAutoCompactDirty(true)
               setLlmDirty(true)
             }}
             onApplyPreset={preset => {

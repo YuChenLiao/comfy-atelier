@@ -294,11 +294,19 @@ export class GeminiAdapter implements LlmAdapter {
       if (input.signal.aborted) break
 
       if (chunk.usageMetadata) {
+        const meta = chunk.usageMetadata as typeof chunk.usageMetadata & { thoughtsTokenCount?: number }
+        const cachedTokens = meta.cachedContentTokenCount
+        const baseCandidates = meta.candidatesTokenCount
+        const thoughts = typeof meta.thoughtsTokenCount === 'number' && Number.isFinite(meta.thoughtsTokenCount)
+          ? meta.thoughtsTokenCount
+          : 0
+        const completionTokens = typeof baseCandidates === 'number' ? baseCandidates + thoughts : (thoughts > 0 ? thoughts : undefined)
         yield {
           type: 'usage',
-          promptTokens: chunk.usageMetadata.promptTokenCount,
-          completionTokens: chunk.usageMetadata.candidatesTokenCount,
-          totalTokens: chunk.usageMetadata.totalTokenCount,
+          promptTokens: meta.promptTokenCount,
+          completionTokens,
+          totalTokens: meta.totalTokenCount,
+          ...(typeof cachedTokens === 'number' && Number.isFinite(cachedTokens) ? { cachedTokens } : {}),
         }
       }
 

@@ -4,9 +4,11 @@ import type {
   GenerationRunDto,
   MaterialCollectionHitDto,
   MaterialHitDto,
+  PublicSettings,
   RunArtifact,
   RunStatusDto,
 } from '@atelier/shared'
+import { UsageDashboardModal } from './features/analytics/index.js'
 import {
   collectionToRefSelection,
   entryToRefSelection,
@@ -20,6 +22,8 @@ import type {
   LightboxState,
   RegionEditDraft,
 } from './features/runs/index.js'
+import { SettingsModal } from './features/settings/index.js'
+import type { SettingsModalTab } from './features/settings/index.js'
 
 interface AppModalsProps {
   activeConversationId: string | null
@@ -30,6 +34,16 @@ interface AppModalsProps {
   directRunDraft: DirectRunDraft | null
   saveAssetTarget: AssetItemDto | null
   materialDetail: { entry?: MaterialHitDto; collection?: MaterialCollectionHitDto } | null
+  usageDashboardOpen: boolean
+  onCloseUsageDashboard: () => void
+  settingsOpen: boolean
+  settings: PublicSettings | null
+  settingsTab: SettingsModalTab
+  onCloseSettings: () => void
+  onSavedSettings: (next: PublicSettings) => void
+  onPromptsMutated: () => void
+  onDefaultModeApplied: (modeId: string) => void
+  onStartModeCreator: () => void
   onCloseLightbox: () => void
   onNavigateRun: (nextIndex: number) => void
   onStarToggle: (promptId: string, starred: boolean) => Promise<boolean>
@@ -42,6 +56,7 @@ interface AppModalsProps {
   onApplyRegionEdit: (draft: RegionEditDraft, instruction?: string) => void
   onSaveAssetAsMaterial: (asset: AssetItemDto) => void
   onSaveRunArtifactAsMaterial: (promptId: string, artifact: RunArtifact) => Promise<{ ok: boolean; error?: string } | void> | void
+  onSelectLineageAsset: (assetId: string) => void
   onCloseDirectRun: () => void
   onDirectRunSubmitted: (res: DirectRunResult) => void
   onCloseSaveAsset: () => void
@@ -59,6 +74,16 @@ export function AppModals({
   directRunDraft,
   saveAssetTarget,
   materialDetail,
+  usageDashboardOpen,
+  onCloseUsageDashboard,
+  settingsOpen,
+  settings,
+  settingsTab,
+  onCloseSettings,
+  onSavedSettings,
+  onPromptsMutated,
+  onDefaultModeApplied,
+  onStartModeCreator,
   onCloseLightbox,
   onNavigateRun,
   onStarToggle,
@@ -71,6 +96,7 @@ export function AppModals({
   onApplyRegionEdit,
   onSaveAssetAsMaterial,
   onSaveRunArtifactAsMaterial,
+  onSelectLineageAsset,
   onCloseDirectRun,
   onDirectRunSubmitted,
   onCloseSaveAsset,
@@ -97,6 +123,7 @@ export function AppModals({
         onApplyRegionEdit={onApplyRegionEdit}
         onSaveAssetAsMaterial={onSaveAssetAsMaterial}
         onSaveRunArtifactAsMaterial={onSaveRunArtifactAsMaterial}
+        onSelectLineageAsset={onSelectLineageAsset}
       />
 
       {directRunDraft && (
@@ -131,6 +158,22 @@ export function AppModals({
             onCloseMaterialDetail()
           }}
         />
+      )}
+      {settingsOpen && settings && (
+        <SettingsModal
+          settings={settings}
+          initialTab={settingsTab}
+          activeConversationId={activeConversationId}
+          onClose={onCloseSettings}
+          onSaved={onSavedSettings}
+          onPromptsMutated={onPromptsMutated}
+          onDefaultModeApplied={onDefaultModeApplied}
+          onStartModeCreator={onStartModeCreator}
+        />
+      )}
+
+      {usageDashboardOpen && (
+        <UsageDashboardModal onClose={onCloseUsageDashboard} />
       )}
     </>
   )

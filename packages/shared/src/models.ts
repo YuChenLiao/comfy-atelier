@@ -1,6 +1,8 @@
 import type { AgentPermissionSettings, ApprovalMode } from './interactions.js'
 import type { EmbeddingPublicSettings, UpdateEmbeddingSettingsRequest } from './rag.js'
 
+export type AutoCompactMode = 'suggest' | 'auto'
+
 export type CloudProviderId = 'comfy-cloud' | 'runninghub' | 'custom-comfy'
 
 export type LlmProviderId = 'deepseek' | 'gemini'
@@ -50,6 +52,8 @@ export interface PublicSettings {
   defaultThinkingLevel?: LlmThinkingLevel
   approvalMode?: ApprovalMode
   permissions?: AgentPermissionSettings
+  autoCompactMode?: AutoCompactMode
+  autoCompactThresholdTokens?: number
   providers: Record<LlmProviderId, ProviderStatus>
   database: {
     driver: 'pglite' | 'postgres'
@@ -68,6 +72,8 @@ export interface UpdateSettingsInput {
   defaultThinkingLevel?: LlmThinkingLevel
   approvalMode?: ApprovalMode
   permissions?: AgentPermissionSettings
+  autoCompactMode?: AutoCompactMode
+  autoCompactThresholdTokens?: number
   deepseekApiKey?: string
   deepseekBaseUrl?: string
   geminiApiKey?: string
@@ -115,6 +121,8 @@ export interface GenerationRunDto {
   error: { code?: string; message?: string; kind?: string } | null
   submittedAt: string
   finishedAt: string | null
+  parentPromptId?: string | null
+  parentAssetId?: string | null
   /** Live in-memory progress fields merged on conversation detail load when active. */
   queuePosition?: number
   progress?: RunProgress
@@ -198,6 +206,8 @@ export interface AssetItemDto {
   vars: Record<string, unknown>
   favorite: boolean
   trashedAt: string | null
+  parentPromptId?: string | null
+  parentAssetId?: string | null
   createdAt: string
 }
 

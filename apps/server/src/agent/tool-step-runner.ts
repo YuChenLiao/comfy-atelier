@@ -1,7 +1,10 @@
 import crypto from 'node:crypto'
+import path from 'node:path'
+import { eq, or } from 'drizzle-orm'
 import type { ToolSpec } from 'agent-comfyui-workbench-core'
 import type { AgentPermissionSettings, ApprovalMode, AtelierSseEvent, MessagePart } from '@atelier/shared'
 import type { AtelierDb } from '../database/database.module.js'
+import { assets } from '../database/schema.js'
 import type { SamplingTurnKind } from '../llm/llm-sampling.js'
 import { upsertAndRegisterRun } from '../workbench/run-persistence.js'
 import { extractSubmittedRuns, isRunSubmissionCall } from '../workbench/run-state.js'
@@ -265,6 +268,26 @@ export async function executeToolBatchStep(deps: StepToolExecutionDeps): Promise
     })
 
     if (submittedRuns.length > 0) {
+      let rerunParentPromptId = call.name === 'comfyui_rerun' && typeof effectiveArgs.promptId === 'string' && effectiveArgs.promptId.trim()
+        ? effectiveArgs.promptId.trim()
+        : null
+      let rerunParentAssetId: string | null = null
+      if (call.name === 'comfyui_rerun' && !rerunParentPromptId && typeof effectiveArgs.from === 'string' && effectiveArgs.from.trim()) {
+        const rawFrom = effectiveArgs.from.trim()
+        const resolvedFrom = path.resolve(rawFrom)
+        try {
+          const [matchedAsset] = await db
+            .select({ id: assets.id, promptId: assets.promptId })
+            .from(assets)
+            .where(or(eq(assets.filePath, rawFrom), eq(assets.filePath, resolvedFrom)))
+          if (matchedAsset) {
+            rerunParentAssetId = matchedAsset.id
+            rerunParentPromptId = matchedAsset.promptId ?? null
+          }
+        } catch {
+          // ignore if test mock db has no select
+        }
+      }
       for (const item of submittedRuns) {
         await upsertAndRegisterRun(
           {
@@ -282,6 +305,8 @@ export async function executeToolBatchStep(deps: StepToolExecutionDeps): Promise
             workflowHash: item.workflowHash,
             vars: item.vars,
             artifacts: item.artifacts,
+            ...(rerunParentPromptId ? { parentPromptId: rerunParentPromptId } : {}),
+            ...(rerunParentAssetId ? { parentAssetId: rerunParentAssetId } : {}),
           },
         )
         onRunRegistered?.(item.promptId)

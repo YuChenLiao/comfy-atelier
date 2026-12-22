@@ -28,6 +28,7 @@ interface LightboxModalHostProps {
   onApplyRegionEdit: (draft: RegionEditDraft, instruction?: string) => void
   onSaveAssetAsMaterial?: (asset: AssetItemDto) => void
   onSaveRunArtifactAsMaterial?: (promptId: string, artifact: RunArtifact) => Promise<{ ok: boolean; error?: string } | void> | void
+  onSelectLineageAsset?: (assetId: string) => void
 }
 
 export function LightboxModalHost({
@@ -47,6 +48,7 @@ export function LightboxModalHost({
   onApplyRegionEdit,
   onSaveAssetAsMaterial,
   onSaveRunArtifactAsMaterial,
+  onSelectLineageAsset,
 }: LightboxModalHostProps) {
   const resolvedRunData = useMemo(() => {
     if (!lightbox || lightbox.kind !== 'run') return null
@@ -104,6 +106,7 @@ export function LightboxModalHost({
         onAddAssetToChat={onAddAssetToChat}
         onApplyRegionEdit={onApplyRegionEdit}
         onSaveAssetAsMaterial={onSaveAssetAsMaterial}
+        onSelectLineageAsset={onSelectLineageAsset}
       />
     )
   }
@@ -130,6 +133,7 @@ export function LightboxModalHost({
       onAddRunArtifactToChat={onAddRunArtifactToChat}
       onApplyRegionEdit={onApplyRegionEdit}
       onSaveRunArtifactAsMaterial={onSaveRunArtifactAsMaterial}
+      onSelectLineageAsset={onSelectLineageAsset}
     />
   )
 }

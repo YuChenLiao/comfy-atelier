@@ -37,6 +37,8 @@ async function createTestDb(): Promise<{ db: AtelierDb; close: () => Promise<voi
       artifacts JSONB NOT NULL DEFAULT '[]'::jsonb,
       starred BOOLEAN NOT NULL DEFAULT FALSE,
       error JSONB,
+      parent_prompt_id TEXT,
+      parent_asset_id UUID,
       submitted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       finished_at TIMESTAMPTZ
     );

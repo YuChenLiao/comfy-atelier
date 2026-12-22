@@ -21,6 +21,8 @@ export function toGenerationRunDto(row: typeof generationRuns.$inferSelect): Gen
     error: row.error ?? null,
     submittedAt: row.submittedAt.toISOString(),
     finishedAt: row.finishedAt ? row.finishedAt.toISOString() : null,
+    parentPromptId: row.parentPromptId ?? null,
+    parentAssetId: row.parentAssetId ?? null,
   }
 }
 
@@ -33,6 +35,8 @@ export interface UpsertRunInput {
   workflowHash: string | null
   vars: Record<string, unknown>
   artifacts: RunArtifact[]
+  parentPromptId?: string | null
+  parentAssetId?: string | null
 }
 
 export async function upsertAndRegisterRun(
@@ -59,6 +63,8 @@ export async function upsertAndRegisterRun(
       state: initialState,
       vars: input.vars,
       artifacts: input.artifacts,
+      parentPromptId: input.parentPromptId ?? null,
+      parentAssetId: input.parentAssetId ?? null,
       finishedAt: initialState === 'done' ? new Date() : null,
     })
     .onConflictDoNothing({ target: generationRuns.promptId })
@@ -88,6 +94,8 @@ export interface DeterministicRerunInput {
   fallbackVars: Record<string, unknown>
   toolCallId: string
   callId: string
+  parentPromptId?: string | null
+  parentAssetId?: string | null
   errorFallbackMessage: string
 }
 
@@ -180,6 +188,8 @@ export async function submitDeterministicRerun(
     workflowHash: nextWorkflowHash,
     vars: nextVars,
     artifacts: nextArtifacts,
+    parentPromptId: input.parentPromptId ?? null,
+    parentAssetId: input.parentAssetId ?? null,
   })
   if (!dto) throw new BadRequestException('重跑记录写入失败')
   return dto

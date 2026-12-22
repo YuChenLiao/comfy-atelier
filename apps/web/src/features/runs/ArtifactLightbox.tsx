@@ -9,6 +9,7 @@ import { buildLightboxCompareCandidates, normalizePathKey } from './image-viewpo
 import type { CompareCandidate } from './image-viewport.js'
 import { ImageCompareViewer, ZoomableImageViewer } from './ImageCompareViewer.js'
 import { LightboxComparePicker } from './LightboxComparePicker.js'
+import { LineageStrip } from './LineageStrip.js'
 import { MaskEditorCanvas } from './MaskEditorCanvas.js'
 import type { RegionEditDraft } from './mask-canvas-utils.js'
 import { extractRunSummary } from './run-params.js'
@@ -36,6 +37,7 @@ interface ArtifactLightboxProps {
   onAddAssetToChat?: (asset: AssetItemDto) => void
   onSaveAssetAsMaterial?: (asset: AssetItemDto) => void
   onSaveRunArtifactAsMaterial?: (promptId: string, artifact: RunArtifact) => Promise<{ ok: boolean; error?: string } | void> | void
+  onSelectLineageAsset?: (assetId: string) => void
 }
 
 export function ArtifactLightbox({
@@ -57,6 +59,7 @@ export function ArtifactLightbox({
   onAddAssetToChat,
   onSaveAssetAsMaterial,
   onSaveRunArtifactAsMaterial,
+  onSelectLineageAsset,
 }: ArtifactLightboxProps) {
   const [editMode, setEditMode] = useState(false)
   const [editSubmitting, setEditSubmitting] = useState(false)
@@ -262,6 +265,13 @@ export function ArtifactLightbox({
               selectedPath={activeCompareTarget?.filePath ?? null}
               autoLoadAssets={effectiveCandidates.length === 0}
               onSelect={setCompareTarget}
+            />
+          )}
+          {!compareMode && (
+            <LineageStrip
+              assetId={asset?.id}
+              promptId={asset?.promptId ?? run?.promptId}
+              onSelectAssetId={onSelectLineageAsset}
             />
           )}
         </div>

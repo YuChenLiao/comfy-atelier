@@ -1,5 +1,5 @@
 import { Database, Loader2, RefreshCw } from 'lucide-react'
-import type { LlmProviderId, LlmSamplingPreset, LlmThinkingLevel, ModelInfo, PublicSettings, ReactiveFollowupMode } from '@atelier/shared'
+import type { AutoCompactMode, LlmProviderId, LlmSamplingPreset, LlmThinkingLevel, ModelInfo, PublicSettings, ReactiveFollowupMode } from '@atelier/shared'
 
 const PRESETS: Array<{ label: string; provider: LlmProviderId; baseUrl: string }> = [
   { label: 'DeepSeek', provider: 'deepseek', baseUrl: 'https://api.deepseek.com' },
@@ -18,6 +18,8 @@ interface LlmSettingsTabProps {
   autoCritiqueRetry: boolean
   samplingPreset: LlmSamplingPreset
   defaultThinkingLevel: LlmThinkingLevel
+  autoCompactMode: AutoCompactMode
+  autoCompactThresholdTokens: number
   fetchedModels: ModelInfo[]
   fetching: boolean
   fetchHint: { ok: boolean; text: string } | null
@@ -31,6 +33,8 @@ interface LlmSettingsTabProps {
   onChangeAutoCritiqueRetry: (enabled: boolean) => void
   onChangeSamplingPreset: (preset: LlmSamplingPreset) => void
   onChangeDefaultThinkingLevel: (level: LlmThinkingLevel) => void
+  onChangeAutoCompactMode: (mode: AutoCompactMode) => void
+  onChangeAutoCompactThreshold: (tokens: number) => void
   onApplyPreset: (preset: { provider: LlmProviderId; baseUrl: string }) => void
   onDiscover: () => void
 }
@@ -45,6 +49,8 @@ export function LlmSettingsTab({
   autoCritiqueRetry,
   samplingPreset,
   defaultThinkingLevel,
+  autoCompactMode,
+  autoCompactThresholdTokens,
   fetchedModels,
   fetching,
   fetchHint,
@@ -58,6 +64,8 @@ export function LlmSettingsTab({
   onChangeAutoCritiqueRetry,
   onChangeSamplingPreset,
   onChangeDefaultThinkingLevel,
+  onChangeAutoCompactMode,
+  onChangeAutoCompactThreshold,
   onApplyPreset,
   onDiscover,
 }: LlmSettingsTabProps) {
@@ -271,6 +279,40 @@ export function LlmSettingsTab({
             </span>
           </span>
         </label>
+
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <label className="block space-y-1">
+            <span className="text-[var(--at-ink-secondary)]">长对话上下文压缩策略</span>
+            <select
+              aria-label="长对话上下文压缩策略"
+              value={autoCompactMode}
+              onChange={e => onChangeAutoCompactMode(e.target.value as AutoCompactMode)}
+              className="at-input py-2"
+            >
+              <option value="suggest">达到阈值时提示建议（默认）</option>
+              <option value="auto">达到阈值后自动压缩</option>
+            </select>
+          </label>
+          <label className="block space-y-1">
+            <span className="text-[var(--at-ink-secondary)]">压缩触发阈值</span>
+            <select
+              aria-label="压缩触发阈值"
+              value={String(autoCompactThresholdTokens)}
+              onChange={e => onChangeAutoCompactThreshold(Number(e.target.value))}
+              className="at-input py-2"
+            >
+              <option value="32000">32k tokens</option>
+              <option value="64000">64k tokens（推荐）</option>
+              <option value="96000">96k tokens</option>
+              <option value="128000">128k tokens</option>
+              {![32000, 64000, 96000, 128000].includes(autoCompactThresholdTokens) && (
+                <option value={String(autoCompactThresholdTokens)}>
+                  {Math.round(autoCompactThresholdTokens / 1000)}k tokens（当前）
+                </option>
+              )}
+            </select>
+          </label>
+        </div>
       </div>
     </>
   )

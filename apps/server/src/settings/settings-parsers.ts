@@ -3,6 +3,7 @@ import type {
   AgentBudgetGuardrails,
   AgentPermissionSettings,
   ApprovalMode,
+  AutoCompactMode,
   EmbeddingOnnxDtype,
   EmbeddingProviderKind,
   LlmSamplingPreset,
@@ -18,6 +19,8 @@ export const EMBEDDING_DTYPES = new Set<EmbeddingOnnxDtype>(['q8', 'fp16', 'fp32
 export const SAMPLING_PRESETS = new Set<LlmSamplingPreset>(['auto', 'precise', 'balanced', 'creative', 'provider_default'])
 export const THINKING_LEVELS = new Set<LlmThinkingLevel>(['auto', 'off', 'low', 'medium', 'high', 'max'])
 export const APPROVAL_MODES = new Set<ApprovalMode>(['auto', 'expensive_only', 'strict'])
+export const AUTO_COMPACT_MODES = new Set<AutoCompactMode>(['suggest', 'auto'])
+export const DEFAULT_AUTO_COMPACT_THRESHOLD = 64_000
 const PERMISSION_DECISIONS = new Set<PermissionDecision>(['allow', 'ask', 'deny'])
 const PERMISSION_COMPUTE_SCOPES = new Set<PermissionComputeScope>(['any', 'local', 'cloud', 'remote'])
 const MAX_PERMISSION_RULES = 50
@@ -63,6 +66,14 @@ export function parseThinkingLevel(raw: unknown): LlmThinkingLevel {
 
 export function parseApprovalMode(raw: unknown): ApprovalMode {
   return APPROVAL_MODES.has(raw as ApprovalMode) ? (raw as ApprovalMode) : 'expensive_only'
+}
+
+export function parseAutoCompactMode(raw: unknown): AutoCompactMode {
+  return AUTO_COMPACT_MODES.has(raw as AutoCompactMode) ? (raw as AutoCompactMode) : 'suggest'
+}
+
+export function parseAutoCompactThreshold(raw: unknown): number {
+  return clampInt(raw, DEFAULT_AUTO_COMPACT_THRESHOLD, 16_000, 256_000)
 }
 
 function clampInt(raw: unknown, fallback: number, min: number, max: number): number {

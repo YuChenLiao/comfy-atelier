@@ -1,6 +1,9 @@
+import { useCallback, useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import { ArrowUp, Loader2, Minimize2, Paperclip, ShieldCheck, Square } from 'lucide-react'
-import type { ApprovalMode, LlmProviderId, LlmThinkingLevel, ModelInfo } from '@atelier/shared'
+import type { ApprovalMode, ContextBreakdownDto, LlmProviderId, LlmThinkingLevel, ModelInfo } from '@atelier/shared'
+import { useClickOutsideOrEscape } from '../../components/index.js'
+import { ContextBreakdownPopover } from './ContextBreakdownPopover.js'
 
 export interface ComposerContextInfo {
   latestPromptTokens: number
@@ -27,6 +30,7 @@ interface ComposerToolbarProps {
   thinkingLevel?: LlmThinkingLevel
   approvalMode?: ApprovalMode
   contextInfo?: ComposerContextInfo
+  contextBreakdown?: ContextBreakdownDto
   compacting?: boolean
   onFilesSelected: (files: FileList | null) => void
   onModelSelect?: (modelId: string, provider?: LlmProviderId) => void
@@ -49,6 +53,7 @@ export function ComposerToolbar({
   thinkingLevel,
   approvalMode,
   contextInfo,
+  contextBreakdown,
   compacting,
   onFilesSelected,
   onModelSelect,
@@ -64,6 +69,16 @@ export function ComposerToolbar({
   const effectiveThinkingValue: LlmThinkingLevel = !isGeminiProvider && thinkingLevel === 'medium'
     ? 'high'
     : (thinkingLevel ?? 'auto')
+
+  const [breakdownOpen, setBreakdownOpen] = useState(false)
+  const breakdownRef = useRef<HTMLDivElement>(null)
+  const breakdownBtnRef = useRef<HTMLButtonElement>(null)
+  const closeBreakdown = useCallback(() => {
+    const hadFocusInside = Boolean(breakdownRef.current?.contains(document.activeElement))
+    setBreakdownOpen(false)
+    if (hadFocusInside) breakdownBtnRef.current?.focus()
+  }, [])
+  useClickOutsideOrEscape(breakdownRef, breakdownOpen, closeBreakdown)
 
   const showContextPill = Boolean(contextInfo && contextInfo.messageCount > 0)
   const tokenLabel = contextInfo && contextInfo.latestPromptTokens > 0
@@ -160,14 +175,43 @@ export function ComposerToolbar({
         )}
 
         {showContextPill && contextInfo && (
-          <div className="inline-flex items-center gap-1 rounded-lg border border-[var(--at-border)] bg-[var(--at-elevated)] px-2 py-1 text-[11px] text-[var(--at-ink-muted)]">
-            <span
-              title={`最近一轮输入 ${contextInfo.latestPromptTokens} tok · 累计 ${contextInfo.totalTokens} tok${contextInfo.compactedCount > 0 ? ` · 已压缩前 ${contextInfo.compactedCount} 条` : ''}`}
-              className="font-mono"
-            >
-              {tokenLabel ?? `${contextInfo.messageCount} 条`}
-              {contextInfo.compactedCount > 0 ? ` · 压缩 ${contextInfo.compactedCount}` : ''}
-            </span>
+          <div ref={breakdownRef} className="relative inline-flex items-center gap-1 rounded-lg border border-[var(--at-border)] bg-[var(--at-elevated)] px-2 py-1 text-[11px] text-[var(--at-ink-muted)]">
+            {contextBreakdown ? (
+              <button
+                ref={breakdownBtnRef}
+                type="button"
+                aria-expanded={breakdownOpen}
+                aria-label="查看上下文构成透视"
+                onClick={() => setBreakdownOpen(v => !v)}
+                title={`点击查看上下文构成 · 最近输入 ${contextInfo.latestPromptTokens} tok · 累计 ${contextInfo.totalTokens} tok`}
+                className="font-mono transition hover:text-[var(--at-accent)]"
+              >
+                {tokenLabel ?? `${contextInfo.messageCount} 条`}
+                {contextInfo.compactedCount > 0 ? ` · 压缩 ${contextInfo.compactedCount}` : ''}
+              </button>
+            ) : (
+              <span
+                title={`最近一轮输入 ${contextInfo.latestPromptTokens} tok · 累计 ${contextInfo.totalTokens} tok${contextInfo.compactedCount > 0 ? ` · 已压缩前 ${contextInfo.compactedCount} 条` : ''}`}
+                className="font-mono"
+              >
+                {tokenLabel ?? `${contextInfo.messageCount} 条`}
+                {contextInfo.compactedCount > 0 ? ` · 压缩 ${contextInfo.compactedCount}` : ''}
+              </span>
+            )}
+            {breakdownOpen && contextBreakdown && (
+              <ContextBreakdownPopover
+                breakdown={contextBreakdown}
+                canCompact={contextInfo.canCompact}
+                compacting={compacting}
+                disabled={disabled}
+                onCompact={onCompactContext
+                  ? () => {
+                      setBreakdownOpen(false)
+                      onCompactContext()
+                    }
+                  : undefined}
+              />
+            )}
             {onCompactContext && (
               <button
                 type="button"

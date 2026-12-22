@@ -10,6 +10,7 @@ import type {
   AssetItemDto,
   AssetKind,
   AssetListResponse,
+  GenerationLineageResponse,
   GenerationRunDto,
 } from '@atelier/shared'
 import { DRIZZLE } from '../database/database.module.js'
@@ -17,6 +18,7 @@ import type { AtelierDb } from '../database/database.module.js'
 import { assets, generationRuns } from '../database/schema.js'
 import { ConversationEventBus } from '../events/conversation-event-bus.service.js'
 import { assertUuid } from '../http-security.js'
+import { queryAssetLineage } from '../workbench/lineage-query.js'
 import { RunSyncService } from '../workbench/run-sync.service.js'
 import { WorkbenchService } from '../workbench/workbench.service.js'
 import { setAssetsFavoriteMany } from './asset-batch-ops.js'
@@ -55,6 +57,8 @@ function toAssetDto(row: typeof assets.$inferSelect): AssetItemDto {
     vars: row.vars,
     favorite: row.favorite,
     trashedAt: row.trashedAt ? row.trashedAt.toISOString() : null,
+    parentPromptId: row.parentPromptId ?? null,
+    parentAssetId: row.parentAssetId ?? null,
     createdAt: row.createdAt.toISOString(),
   }
 }
@@ -118,6 +122,8 @@ export class AssetsService implements OnModuleInit {
           seed: meta.seed,
           vars: meta.vars,
           favorite: runRow.starred,
+          parentPromptId: runRow.parentPromptId ?? null,
+          parentAssetId: runRow.parentAssetId ?? null,
         })
         .onConflictDoNothing({ target: assets.filePath })
         .returning()
@@ -476,21 +482,19 @@ export class AssetsService implements OnModuleInit {
     return { deleted: rows.length }
   }
 
-  async rerunFromAsset(
-    id: string,
-    opts?: { conversationId?: string },
-  ): Promise<{ run: GenerationRunDto; conversationId: string; createdConversation: boolean }> {
+  async getLineage(id: string): Promise<GenerationLineageResponse> {
+    const lineage = await queryAssetLineage(this.db, assertUuid(id, 'assetId'), {
+      isAuthorizedPath: p => this.workbench.isAuthorizedPath(p),
+    })
+    if (!lineage.current) throw new NotFoundException(`找不到资产：${id}`)
+    return lineage
+  }
+
+  async rerunFromAsset(id: string, opts?: { conversationId?: string }): Promise<{ run: GenerationRunDto; conversationId: string; createdConversation: boolean }> {
     const item = await this.getById(id)
-    return executeRerunFromAsset(
-      {
-        db: this.db,
-        workbench: this.workbench,
-        runSync: this.runSync,
-        ...(this.eventBus ? { eventBus: this.eventBus } : {}),
-        assertUuid,
-      },
-      item,
-      opts,
-    )
+    return executeRerunFromAsset({
+      db: this.db, workbench: this.workbench, runSync: this.runSync,
+      ...(this.eventBus ? { eventBus: this.eventBus } : {}), assertUuid,
+    }, item, opts)
   }
 }

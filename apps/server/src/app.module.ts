@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common'
 import { AgentModule } from './agent/agent.module.js'
+import { AnalyticsModule } from './analytics/analytics.module.js'
 import { AssetsModule } from './assets/assets.module.js'
 import { ChatModule } from './chat/chat.module.js'
 import { DatabaseModule } from './database/database.module.js'
@@ -33,6 +34,7 @@ import { WorkflowsModule } from './workflows/workflows.module.js'
     RagModule,
     LlmModule,
     AgentModule,
+    AnalyticsModule,
     ChatModule,
   ],
 })

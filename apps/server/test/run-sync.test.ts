@@ -40,6 +40,8 @@ CREATE TABLE IF NOT EXISTS generation_runs (
   artifacts jsonb NOT NULL DEFAULT '[]'::jsonb,
   starred boolean NOT NULL DEFAULT false,
   error jsonb,
+  parent_prompt_id text,
+  parent_asset_id uuid,
   submitted_at timestamptz NOT NULL DEFAULT now(),
   finished_at timestamptz
 );

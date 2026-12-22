@@ -79,11 +79,19 @@ CREATE TABLE IF NOT EXISTS generation_runs (
   artifacts jsonb NOT NULL DEFAULT '[]'::jsonb,
   starred boolean NOT NULL DEFAULT false,
   error jsonb,
+  parent_prompt_id text,
+  parent_asset_id uuid,
   submitted_at timestamptz NOT NULL DEFAULT now(),
   finished_at timestamptz
 );
+ALTER TABLE generation_runs ADD COLUMN IF NOT EXISTS parent_prompt_id text;
+ALTER TABLE generation_runs ADD COLUMN IF NOT EXISTS parent_asset_id uuid;
 CREATE INDEX IF NOT EXISTS idx_runs_conversation_submitted
   ON generation_runs (conversation_id, submitted_at DESC);
+CREATE INDEX IF NOT EXISTS idx_runs_parent_prompt
+  ON generation_runs (parent_prompt_id) WHERE parent_prompt_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_runs_parent_asset
+  ON generation_runs (parent_asset_id) WHERE parent_asset_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS app_settings (
   key text PRIMARY KEY,
@@ -110,8 +118,12 @@ CREATE TABLE IF NOT EXISTS assets (
   vars jsonb NOT NULL DEFAULT '{}'::jsonb,
   favorite boolean NOT NULL DEFAULT false,
   trashed_at timestamptz,
+  parent_prompt_id text,
+  parent_asset_id uuid,
   created_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE assets ADD COLUMN IF NOT EXISTS parent_prompt_id text;
+ALTER TABLE assets ADD COLUMN IF NOT EXISTS parent_asset_id uuid;
 CREATE INDEX IF NOT EXISTS idx_assets_active_created
   ON assets (trashed_at, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_assets_favorite
@@ -120,6 +132,10 @@ CREATE INDEX IF NOT EXISTS idx_assets_workflow
   ON assets (workflow_id) WHERE trashed_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_assets_prompt_id
   ON assets (prompt_id);
+CREATE INDEX IF NOT EXISTS idx_assets_parent_prompt
+  ON assets (parent_prompt_id) WHERE parent_prompt_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_assets_parent_asset
+  ON assets (parent_asset_id) WHERE parent_asset_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS material_entries (
   id text PRIMARY KEY,

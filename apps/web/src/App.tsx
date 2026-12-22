@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Upload } from 'lucide-react'
 import type {
   AssetItemDto,
@@ -8,7 +8,7 @@ import type {
 } from '@atelier/shared'
 import { api } from './api/client.js'
 import { AssetsPanel } from './features/assets/index.js'
-import { ChatTimeline, Composer, useChatSession } from './features/chat/index.js'
+import { buildContextBreakdown, ChatTimeline, Composer, useAutoCompact, useChatSession } from './features/chat/index.js'
 import type { ComposerHandle } from './features/chat/index.js'
 import { CommandPalette } from './features/commands/index.js'
 import { ComputePanel } from './features/compute/index.js'
@@ -18,7 +18,6 @@ import type { AtelierTheme, RightPanelTab } from './features/layout/index.js'
 import { MaterialsPanel } from './features/materials/index.js'
 import { usePromptsState } from './features/prompts/index.js'
 import type { DirectRunDraft, LightboxState } from './features/runs/index.js'
-import { SettingsModal } from './features/settings/index.js'
 import type { SettingsModalTab } from './features/settings/index.js'
 import { WorkflowsPanel } from './features/workflows/index.js'
 import { AppModals } from './AppModals.js'
@@ -33,6 +32,7 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsTab, setSettingsTab] = useState<SettingsModalTab>('llm')
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false)
+  const [usageDashboardOpen, setUsageDashboardOpen] = useState(false)
   const [lightbox, setLightbox] = useState<LightboxState | null>(null)
   const [theme, setTheme] = useState<AtelierTheme>(() => (readStorage('atelier-theme') === 'dark' ? 'dark' : 'light'))
   const [rightPanelOpen, setRightPanelOpen] = useState<boolean>(() => readStorage('atelier-right-panel') !== 'closed')
@@ -49,15 +49,9 @@ export function App() {
   const openSettings = (tab: SettingsModalTab): void => { setSettingsTab(tab); setSettingsOpen(true) }
 
   const handleMemoryApplied = (proposal: MemoryProposalDto): void => {
-    if (proposal.targetType === 'workflow_skill') {
-      setWorkflowsRefreshVersion(v => v + 1)
-      setRagRefreshVersion(v => v + 1)
-    } else if (proposal.targetType === 'skill_reference') {
-      void prompts.refresh()
-    } else if (proposal.targetType === 'personal_material') {
-      setMaterialsRefreshVersion(v => v + 1)
-      setRagRefreshVersion(v => v + 1)
-    }
+    if (proposal.targetType === 'workflow_skill') { setWorkflowsRefreshVersion(v => v + 1); setRagRefreshVersion(v => v + 1) }
+    else if (proposal.targetType === 'skill_reference') { void prompts.refresh() }
+    else if (proposal.targetType === 'personal_material') { setMaterialsRefreshVersion(v => v + 1); setRagRefreshVersion(v => v + 1) }
   }
 
   const session = useChatSession({
@@ -112,20 +106,10 @@ export function App() {
     composerRef,
   })
 
-  const handleOpenComputePanel = (): void => {
-    setGalleryExpanded(false)
-    setRightPanelOpen(true)
-    setRightPanelTab('compute')
-  }
+  const handleOpenComputePanel = (): void => { setGalleryExpanded(false); setRightPanelOpen(true); setRightPanelTab('compute') }
+  const handleComputeChanged = (): void => { void session.refreshWorkbench(); setWorkflowsRefreshVersion(v => v + 1); setComputeRefreshVersion(v => v + 1) }
 
-  const handleComputeChanged = (): void => {
-    void session.refreshWorkbench()
-    setWorkflowsRefreshVersion(v => v + 1)
-    setComputeRefreshVersion(v => v + 1)
-  }
-
-  const runninghubMode = session.workbench?.activeCloudProvider === 'runninghub'
-    || session.workbench?.capabilities.objectInfo === false
+  const runninghubMode = session.workbench?.activeCloudProvider === 'runninghub' || session.workbench?.capabilities.objectInfo === false
   const activeConversation = session.conversations.find(c => c.id === session.activeId) ?? null
   const activeModeId = activeConversation?.modeId ?? prompts.pendingModeId ?? prompts.config?.effectiveDefaultModeId ?? 'free'
   const activeModeMeta = prompts.modes.find(m => m.id === activeModeId)
@@ -134,12 +118,23 @@ export function App() {
     if (session.activeId) void session.updateConversationMode(session.activeId, modeId)
     else prompts.setPendingModeId(modeId)
   }
+  const autoCompactMode = session.settings?.autoCompactMode ?? 'suggest'
+  const autoCompactThreshold = session.settings?.autoCompactThresholdTokens ?? 64_000
+  const autoCompact = useAutoCompact({
+    conversationId: session.activeId, mode: autoCompactMode, thresholdTokens: autoCompactThreshold,
+    latestPromptTokens: session.contextInfo.latestPromptTokens, latestMeasuredMessageId: session.contextInfo.latestMeasuredMessageId,
+    latestMeasuredAt: session.contextInfo.latestMeasuredAt, compactSummary: session.contextInfo.compactSummary,
+    canCompact: session.contextInfo.canCompact, isBusy: session.isBusy || session.compacting,
+    onCompact: session.compactConversation,
+  })
+  const contextBreakdown = useMemo(() => buildContextBreakdown({
+    messages: session.messages, latestPromptTokens: session.contextInfo.latestPromptTokens,
+    compactedCount: session.contextInfo.compactedCount, compactSummary: session.contextInfo.compactSummary,
+    budgetTokens: autoCompactThreshold,
+  }), [session.messages, session.contextInfo, autoCompactThreshold])
   const handleDefaultModeApplied = (modeId: string): void => {
-    if (activeConversation && session.messages.length === 0 && activeConversation.modeId !== 'mode-creator') {
-      void session.updateConversationMode(activeConversation.id, modeId)
-    } else if (!session.activeId) {
-      prompts.setPendingModeId(modeId)
-    }
+    if (activeConversation && session.messages.length === 0 && activeConversation.modeId !== 'mode-creator') void session.updateConversationMode(activeConversation.id, modeId)
+    else if (!session.activeId) prompts.setPendingModeId(modeId)
   }
 
   return (
@@ -222,6 +217,7 @@ export function App() {
           }}
           jobsVersion={session.jobsVersion}
           onOpenLlmSettings={() => openSettings('llm')}
+          onOpenUsageDashboard={() => setUsageDashboardOpen(true)}
           onOpenCommandPalette={() => setCommandPaletteOpen(true)}
         />
 
@@ -306,7 +302,14 @@ export function App() {
           thinkingLevel={session.thinkingLevel}
           approvalMode={session.settings?.approvalMode}
           contextInfo={session.contextInfo}
+          contextBreakdown={contextBreakdown}
           compacting={session.compacting}
+          autoCompactSuggestion={autoCompact.showSuggestBanner ? {
+            tokens: session.contextInfo.latestPromptTokens,
+            threshold: autoCompactThreshold,
+            onCompact: () => void session.compactConversation(),
+            onDismiss: autoCompact.dismissSuggest,
+          } : null}
           onCompactContext={() => void session.compactConversation()}
           slashSkills={prompts.enabledGeneralSkills}
           onModelSelect={(nextModel, nextProvider) => {
@@ -409,35 +412,6 @@ export function App() {
         />
       )}
 
-      {settingsOpen && session.settings && (
-        <SettingsModal
-          settings={session.settings}
-          initialTab={settingsTab}
-          onClose={() => setSettingsOpen(false)}
-          onSaved={next => {
-            const prevDefaultThinking = session.settings?.defaultThinkingLevel ?? 'auto'
-            const nextDefaultThinking = next.defaultThinkingLevel ?? 'auto'
-            session.setSettings(next)
-            session.setProvider(next.defaultProvider)
-            session.setModel(next.defaultModel)
-            if ((!session.activeId || session.messages.length === 0) && nextDefaultThinking !== prevDefaultThinking) {
-              if (session.activeId) void session.updateConversationThinkingLevel(session.activeId, nextDefaultThinking)
-              else session.setThinkingLevel(nextDefaultThinking)
-            } else if (next.defaultProvider !== 'gemini' && session.thinkingLevel === 'medium') {
-              if (session.activeId) void session.updateConversationThinkingLevel(session.activeId, 'high')
-              else session.setThinkingLevel('high')
-            }
-            setRagRefreshVersion(v => v + 1)
-            setComputeRefreshVersion(v => v + 1)
-            void session.refreshModels()
-          }}
-          onPromptsMutated={() => void prompts.refresh()}
-          onDefaultModeApplied={handleDefaultModeApplied}
-          onStartModeCreator={() => void session.createConversation(false, { modeId: 'mode-creator' })}
-          activeConversationId={session.activeId}
-        />
-      )}
-
       <AppModals
         activeConversationId={session.activeId}
         isBusy={session.isBusy}
@@ -447,6 +421,28 @@ export function App() {
         directRunDraft={directRunDraft}
         saveAssetTarget={saveAssetTarget}
         materialDetail={materialDetail}
+        usageDashboardOpen={usageDashboardOpen}
+        onCloseUsageDashboard={() => setUsageDashboardOpen(false)}
+        settingsOpen={settingsOpen}
+        settings={session.settings}
+        settingsTab={settingsTab}
+        onCloseSettings={() => setSettingsOpen(false)}
+        onSavedSettings={next => {
+          const prevThinking = session.settings?.defaultThinkingLevel ?? 'auto'
+          const nextThinking = next.defaultThinkingLevel ?? 'auto'
+          session.setSettings(next); session.setProvider(next.defaultProvider); session.setModel(next.defaultModel)
+          if ((!session.activeId || session.messages.length === 0) && nextThinking !== prevThinking) {
+            if (session.activeId) void session.updateConversationThinkingLevel(session.activeId, nextThinking)
+            else session.setThinkingLevel(nextThinking)
+          } else if (next.defaultProvider !== 'gemini' && session.thinkingLevel === 'medium') {
+            if (session.activeId) void session.updateConversationThinkingLevel(session.activeId, 'high')
+            else session.setThinkingLevel('high')
+          }
+          setRagRefreshVersion(v => v + 1); setComputeRefreshVersion(v => v + 1); void session.refreshModels()
+        }}
+        onPromptsMutated={() => void prompts.refresh()}
+        onDefaultModeApplied={handleDefaultModeApplied}
+        onStartModeCreator={() => void session.createConversation(false, { modeId: 'mode-creator' })}
         onCloseLightbox={() => setLightbox(null)}
         onNavigateRun={nextIndex => setLightbox(prev => (prev?.kind === 'run' ? { ...prev, index: nextIndex } : prev))}
         onStarToggle={media.handleStarToggle}
@@ -459,6 +455,7 @@ export function App() {
         onApplyRegionEdit={media.handleApplyRegionEdit}
         onSaveAssetAsMaterial={asset => { setLightbox(null); setSaveAssetTarget(asset) }}
         onSaveRunArtifactAsMaterial={media.handleSaveRunArtifactAsMaterial}
+        onSelectLineageAsset={media.handleOpenAssetById}
         onCloseDirectRun={() => setDirectRunDraft(null)}
         onDirectRunSubmitted={res => { setGalleryExpanded(false); session.handleDirectRunSubmitted(res) }}
         onCloseSaveAsset={() => setSaveAssetTarget(null)}
@@ -489,6 +486,7 @@ export function App() {
         onToggleRightPanel={() => { setRightPanelOpen(v => !v); setGalleryExpanded(false) }}
         onOpenRightPanelTab={tab => { setGalleryExpanded(false); setRightPanelOpen(true); setRightPanelTab(tab) }}
         onOpenSettings={openSettings}
+        onOpenUsageDashboard={() => setUsageDashboardOpen(true)}
         onCompactContext={() => void session.compactConversation()}
         onChangeApprovalMode={mode => void session.updateApprovalMode(mode)}
         onSelectMode={handleSelectMode}
