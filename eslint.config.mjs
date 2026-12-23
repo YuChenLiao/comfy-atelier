@@ -168,6 +168,8 @@ export default [
       '**/node_modules/**',
       'data/**',
       'doc/**',
+      'playwright-report/**',
+      'test-results/**',
     ],
   },
   {
@@ -175,6 +177,8 @@ export default [
       'packages/shared/src/**/*.{ts,tsx}',
       'apps/server/src/**/*.{ts,tsx}',
       'apps/web/src/**/*.{ts,tsx}',
+      'e2e/**/*.ts',
+      'playwright.config.ts',
     ],
     languageOptions: {
       parser: tseslint.parser,
