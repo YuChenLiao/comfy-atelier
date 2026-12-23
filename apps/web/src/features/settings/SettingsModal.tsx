@@ -229,7 +229,7 @@ export function SettingsModal({
         ...(includeLlm
           ? {
               defaultProvider: provider,
-              defaultModel: defaultModel.trim() || (provider === 'gemini' ? 'gemini-carbon' : 'deepseek-chat'),
+              defaultModel: defaultModel.trim() || (provider === 'gemini' ? '' : 'deepseek-chat'),
               reactiveFollowup,
               autoCritiqueRetry: reactiveFollowup === 'off' ? false : autoCritiqueRetry,
               samplingPreset,
@@ -260,6 +260,10 @@ export function SettingsModal({
   const selectProvider = (next: LlmProviderId): void => {
     setProvider(next)
     setLlmDirty(true)
+    setFetchedModels([])
+    if (next !== provider) {
+      setDefaultModel(next === settings.defaultProvider ? settings.defaultModel : (next === 'gemini' ? '' : 'deepseek-chat'))
+    }
     if (next !== 'gemini' && defaultThinkingLevel === 'medium') {
       setDefaultThinkingLevel('high')
       setThinkingDirty(true)

@@ -2,6 +2,12 @@
   "name": "comfy-atelier",
   "private": true,
   "version": "0.1.0",
+  "description": "对话驱动的多模态 ComfyUI 创作画室（React 19 + NestJS 12 + Drizzle + PGlite/PG + @cwb/core）",
+  "license": "LicenseRef-MITNC-1.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/YuChenLiao/comfy-atelier.git"
+  },
   "type": "module",
   "engines": {
     "node": ">=22"
@@ -13,6 +19,7 @@
     "dev:server": "pnpm build:shared && pnpm --filter @atelier/server dev",
     "dev:web": "pnpm build:shared && pnpm --filter @atelier/web dev",
     "build": "pnpm --filter @atelier/shared build && pnpm --filter @atelier/server build && pnpm --filter @atelier/web build",
+    "start": "pnpm --filter @atelier/server start",
     "lint": "eslint packages/shared/src apps/server/src apps/web/src",
     "dag": "node scripts/check-dag.mjs",
     "typecheck": "pnpm build:shared && pnpm -r typecheck",

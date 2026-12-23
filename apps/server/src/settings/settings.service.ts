@@ -194,7 +194,7 @@ export class SettingsService implements OnModuleInit {
 
     const defaultModel = str('defaultModel')
       || process.env.DEFAULT_MODEL?.trim()
-      || (defaultProvider === 'gemini' ? 'gemini-carbon' : 'deepseek-chat')
+      || (defaultProvider === 'gemini' ? '' : 'deepseek-chat')
 
     return {
       defaultProvider,
@@ -397,8 +397,16 @@ export class SettingsService implements OnModuleInit {
     if (input.defaultProvider === 'deepseek' || input.defaultProvider === 'gemini') {
       await this.upsert('defaultProvider', input.defaultProvider)
     }
-    if (typeof input.defaultModel === 'string' && input.defaultModel.trim() !== '') {
-      await this.upsert('defaultModel', input.defaultModel.trim())
+    if (typeof input.defaultModel === 'string') {
+      const trimmedModel = input.defaultModel.trim()
+      const effectiveProvider = input.defaultProvider === 'deepseek' || input.defaultProvider === 'gemini'
+        ? input.defaultProvider
+        : (await this.resolve()).defaultProvider
+      if (trimmedModel !== '') {
+        await this.upsert('defaultModel', trimmedModel)
+      } else if (effectiveProvider === 'gemini') {
+        await this.upsert('defaultModel', '')
+      }
     }
     if (input.reactiveFollowup === 'off' || input.reactiveFollowup === 'done-only' || input.reactiveFollowup === 'all') {
       await this.upsert('reactiveFollowup', input.reactiveFollowup)

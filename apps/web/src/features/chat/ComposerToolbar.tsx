@@ -67,7 +67,7 @@ export function ComposerToolbar({
   onSteerNow,
   onStop,
 }: ComposerToolbarProps) {
-  const showModelSelector = Boolean(model && onModelSelect)
+  const showModelSelector = Boolean(onModelSelect && (model || models.length > 0))
   const showThinkingSelector = Boolean(thinkingLevel && onThinkingLevelChange)
   const isGeminiProvider = provider === 'gemini'
   const effectiveThinkingValue: LlmThinkingLevel = !isGeminiProvider && thinkingLevel === 'medium'
@@ -119,20 +119,22 @@ export function ComposerToolbar({
         {showModelSelector && (
           <select
             aria-label="模型选择"
-            value={model}
+            value={model ?? ''}
             disabled={disabled}
             onChange={e => {
               const selectedId = e.target.value
+              if (!selectedId) return
               const matched = models.find(m => m.id === selectedId)
               onModelSelect!(selectedId, matched?.provider)
             }}
             className="max-w-[220px] rounded-lg border border-[var(--at-border)] bg-[var(--at-elevated)] px-2.5 py-1.5 text-xs text-[var(--at-ink)] outline-none focus:border-[var(--at-accent)] disabled:cursor-not-allowed disabled:opacity-50"
           >
             {models.length === 0 ? (
-              <option value={model}>{model}</option>
+              <option value={model ?? ''}>{model || '请选择模型…'}</option>
             ) : (
               <>
-                {!models.some(m => m.id === model) && <option value={model}>{model}</option>}
+                {!model && <option value="" disabled>请选择模型…</option>}
+                {model && !models.some(m => m.id === model) && <option value={model}>{model}</option>}
                 {models.map(m => (
                   <option key={`${m.provider}:${m.id}`} value={m.id}>
                     {m.label}

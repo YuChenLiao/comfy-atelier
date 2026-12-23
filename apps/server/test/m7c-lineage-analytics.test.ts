@@ -127,7 +127,7 @@ test('M7-C AnalyticsService aggregates prompt cache hit rates, per-model breakdo
     const [gmConv] = await db.insert(conversations).values({
       title: 'GM Conv',
       provider: 'gemini',
-      model: 'gemini-carbon',
+      model: 'gemini-2.5-pro',
     }).returning()
 
     await db.insert(messages).values([
@@ -153,7 +153,7 @@ test('M7-C AnalyticsService aggregates prompt cache hit rates, per-model breakdo
     assert.equal(dashboard.totals.cachedTokens, 18_000)
     assert.equal(dashboard.totals.cacheHitRate, 0.6)
     assert.equal(dashboard.byModel.length, 2)
-    assert.equal(dashboard.byModel[0]?.model, 'gemini-carbon')
+    assert.equal(dashboard.byModel[0]?.model, 'gemini-2.5-pro')
     assert.equal(dashboard.daily.length, 1)
     assert.ok(dashboard.totals.estimatedCostUsd > 0)
     assert.ok(dashboard.pricingNote.includes('仅供参考'))

@@ -24,7 +24,7 @@ const MODEL_PRICING_RULES: Array<{ match: RegExp; pricing: ModelPricing }> = [
   { match: /deepseek.*flash|deepseek.*lite/i, pricing: { inputPerMillion: 0.14, cachedInputPerMillion: 0.035, outputPerMillion: 0.55 } },
   { match: /deepseek/i, pricing: DEFAULT_DEEPSEEK_PRICING },
   { match: /gemini.*flash/i, pricing: { inputPerMillion: 0.30, cachedInputPerMillion: 0.075, outputPerMillion: 2.50 } },
-  { match: /gemini.*pro|gemini.*neon|gemini.*carbon|gemini.*hydrogen/i, pricing: DEFAULT_GEMINI_PRICING },
+  { match: /gemini.*pro|gemini.*ultra/i, pricing: DEFAULT_GEMINI_PRICING },
   { match: /gemini/i, pricing: DEFAULT_GEMINI_PRICING },
 ]
 

@@ -151,7 +151,7 @@ test('AgentLoopService preserves per-part Gemini thoughtSignatures and rejects m
     const settingsStub = {
       resolve: async () => ({
         defaultProvider: 'gemini',
-        defaultModel: 'gemini-carbon',
+        defaultModel: 'gemini-2.5-pro',
         deepseekApiKey: '',
         deepseekBaseUrl: '',
         geminiApiKey: 'k',

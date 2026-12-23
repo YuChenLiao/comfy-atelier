@@ -20,6 +20,7 @@ Comfy Atelier 是基于 `agent-comfyui-workbench-core` 构建的对话式多模�
 - M5-A 多工作流接力流水线计划：[doc/m5-a-pipeline-orchestration-plan.md](doc/m5-a-pipeline-orchestration-plan.md)
 - M5-B 个人画师记忆自进化闭环计划：[doc/m5-b-memory-evolution-plan.md](doc/m5-b-memory-evolution-plan.md)
 - M5-C 采样编排、任务队列、DAG 门禁与优雅退出计划：[doc/m5-c-sampling-jobs-shutdown-plan.md](doc/m5-c-sampling-jobs-shutdown-plan.md)
+- M1–M7 全周期 P0/P1 问题复盘：[doc/postmortem-p0-p1.md](doc/postmortem-p0-p1.md)
 - 调度与状态流转图：[doc/diagrams/README.md](doc/diagrams/README.md)
 
 ---
@@ -79,7 +80,7 @@ comfy-atelier/
             ├── prompts/       # 提示词与模式域：usePromptsState、ModePickerChip（空白会话选择）、ModeHeaderBadge（锁定只读徽标）、PromptsAndSkillsTab、CreativeModesTab（对齐 DSH 卡片管理与共创向导）、SlashSkillMenu
             ├── chat/          # 对话域：ChatTimeline（含 RegionEditBubbleCard）、ToolMessageBlock（按 ToolResultPart 分发 RAG/审图/批次/单卡）、Composer（附件拖放、原子 addAssetRefs/addRegionEdit、模型选择）、useChatSession/Events/Streams
             ├── runs/          # 生图任务域：GenerationRunCard、BatchGridCard（X/Y 矩阵/平铺网格/粘性 Pick Bar）、BatchCompareModal（双图并排 Diff）、ArtifactLightbox（批次翻页、@引用与 MaskEditorCanvas 局部重绘蒙版画布）、LightboxModalHost、useBatchRunStatuses、轮询状态机
-            └── settings/      # 配置域：SettingsModal（双 Tab：模型与对话 + EmbeddingSettingsTab 向量引擎配置）
+            └── settings/      # 配置域：SettingsModal（5 Tab：模型与对话、提示词与技能、创作模式、Embedding、权限与护栏）
 ```
 
 ### 模块边界红线（由 `eslint.config.mjs` 强制校验）
@@ -130,7 +131,7 @@ pnpm lint           # ESLint 模块边界与单文件体积门禁
 pnpm typecheck      # 全仓 TypeScript 严格检查
 pnpm test           # 服务端 E2E/单测 + 前端 Vitest/Node 单测
 pnpm build          # shared → server → web 生产构建
-pnpm check          # lint + typecheck + test + build（提交/推送前必过）
+pnpm check          # build:shared + lint + dag + typecheck + test + build（提交/推送前必过）
 ```
 
 提交前保持 `.githooks/pre-commit`（`lint` + `typecheck`）全绿，推送前保持 `.githooks/pre-push`（`pnpm check`）全绿。

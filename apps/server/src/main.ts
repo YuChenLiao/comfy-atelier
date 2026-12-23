@@ -7,6 +7,7 @@ import { NestFactory } from '@nestjs/core'
 import type { NestExpressApplication } from '@nestjs/platform-express'
 import { AppModule } from './app.module.js'
 import { applyHttpSecurity } from './http-security.js'
+import { applyStaticWeb, resolveWebDistDir } from './static-web.js'
 
 // 加载根目录 .env（Node 22+ 原生 API，零 dotenv 依赖）
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -19,6 +20,8 @@ async function bootstrap(): Promise<void> {
   const logger = new Logger('Bootstrap')
   const app = await NestFactory.create<NestExpressApplication>(AppModule)
   applyHttpSecurity(app)
+  const webDist = resolveWebDistDir()
+  const servingWeb = applyStaticWeb(app, webDist)
   app.enableShutdownHooks()
 
   let watchdogArmed = false
@@ -38,6 +41,9 @@ async function bootstrap(): Promise<void> {
   const port = Number.parseInt(process.env.PORT ?? '3300', 10) || 3300
   await app.listen(port, '127.0.0.1')
   logger.log(`Comfy Atelier Server listening on http://127.0.0.1:${port}`)
+  if (servingWeb && webDist) {
+    logger.log(`Serving production web UI from ${webDist} at http://127.0.0.1:${port}`)
+  }
 }
 
 bootstrap().catch(err => {

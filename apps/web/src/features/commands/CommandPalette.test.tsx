@@ -26,7 +26,7 @@ const CONVERSATIONS: ConversationDto[] = [
     id: 'conv-2',
     title: '水彩风景实验',
     provider: 'gemini',
-    model: 'gemini-carbon',
+    model: 'gemini-2.5-pro',
     modeId: 'free',
     contextEpoch: 0,
     pinned: false,

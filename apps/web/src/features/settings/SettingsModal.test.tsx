@@ -44,7 +44,7 @@ describe('SettingsModal model discovery race guard', () => {
       if (input.provider === 'deepseek') return deepSeekPromise
       return Promise.resolve({
         ok: true,
-        models: [{ id: 'gemini-carbon', label: 'Gemini Carbon', provider: 'gemini' }],
+        models: [{ id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro', provider: 'gemini' }],
       })
     })
 
@@ -58,7 +58,7 @@ describe('SettingsModal model discovery race guard', () => {
     fireEvent.change(protocolSelect, { target: { value: 'gemini' } })
     fireEvent.click(screen.getByRole('button', { name: /拉取模型/ }))
 
-    await screen.findByText('Gemini Carbon (gemini-carbon)')
+    await screen.findByText('Gemini 2.5 Pro (gemini-2.5-pro)')
 
     // Now resolve the stale deepseek request — must NOT overwrite gemini's model list
     resolveDeepSeek({
@@ -68,7 +68,7 @@ describe('SettingsModal model discovery race guard', () => {
     await new Promise(resolve => setTimeout(resolve, 25))
 
     await waitFor(() => {
-      expect(screen.getByText('Gemini Carbon (gemini-carbon)')).toBeInTheDocument()
+      expect(screen.getByText('Gemini 2.5 Pro (gemini-2.5-pro)')).toBeInTheDocument()
       expect(screen.queryByText('stale-deepseek-model')).not.toBeInTheDocument()
     })
   })

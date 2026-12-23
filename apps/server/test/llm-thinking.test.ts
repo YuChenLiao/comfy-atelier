@@ -107,7 +107,7 @@ test('resolveSamplingForStep skips sampling on DeepSeek 4 explicit thinking mode
   const geminiThinking = resolveSamplingForStep({
     preset: 'auto',
     provider: 'gemini',
-    model: 'gemini-carbon',
+    model: 'gemini-2.5-pro',
     turnKind: 'user',
     step: 0,
     history: [userMsg('画一个雨夜霓虹少女')],

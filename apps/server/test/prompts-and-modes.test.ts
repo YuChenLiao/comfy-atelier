@@ -469,7 +469,7 @@ test('ConversationsController persists and validates thinkingLevel on create and
     const fakeSettings = {
       resolve: async () => ({
         defaultProvider: 'gemini' as const,
-        defaultModel: 'gemini-carbon',
+        defaultModel: 'gemini-2.5-pro',
         defaultThinkingLevel: 'high' as const,
       }),
     }

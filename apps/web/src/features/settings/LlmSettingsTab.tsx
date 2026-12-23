@@ -185,7 +185,7 @@ export function LlmSettingsTab({
               onChange={e => onChangeModel(e.target.value)}
               className="at-input py-2 font-mono"
             >
-              {!fetchedModels.some(m => m.id === defaultModel) && (
+              {defaultModel && !fetchedModels.some(m => m.id === defaultModel) && (
                 <option value={defaultModel}>{defaultModel}</option>
               )}
               {fetchedModels.map(m => (
@@ -198,7 +198,7 @@ export function LlmSettingsTab({
             <input
               value={defaultModel}
               onChange={e => onChangeModel(e.target.value)}
-              placeholder={provider === 'gemini' ? 'gemini-carbon' : 'deepseek-chat'}
+              placeholder={provider === 'gemini' ? '填入 API Key 后点击「拉取模型」选择' : 'deepseek-chat'}
               className="at-input py-2 font-mono"
             />
           )}

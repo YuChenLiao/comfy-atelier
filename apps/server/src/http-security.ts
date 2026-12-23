@@ -15,10 +15,34 @@ export function assertUuid(value: string, label = 'id'): string {
 
 const DEFAULT_ALLOWED_ORIGINS = ['http://127.0.0.1:5173', 'http://localhost:5173']
 
-function isLoopbackHost(hostHeader: string | undefined): boolean {
-  if (!hostHeader) return false
+function parseLoopbackHost(hostHeader: string | undefined, protocol: 'http:' | 'https:' = 'http:'): URL | null {
+  if (!hostHeader) return null
+  const trimmed = hostHeader.trim()
+  if (!trimmed || /[\s/@?#\\]/.test(trimmed)) return null
   try {
-    return isLoopbackHostname(new URL(`http://${hostHeader}`).hostname)
+    const url = new URL(`${protocol}//${trimmed}`)
+    if (url.username || url.password || url.pathname !== '/' || url.search || url.hash) return null
+    return isLoopbackHostname(url.hostname) ? url : null
+  } catch {
+    return null
+  }
+}
+
+export function isSameLoopbackOrigin(
+  originHeader: string,
+  hostHeader: string | undefined,
+  expectedProtocol: 'http:' | 'https:' = 'http:',
+): boolean {
+  const trimmedOrigin = originHeader.trim()
+  if (!trimmedOrigin || !hostHeader) return false
+  try {
+    const originUrl = new URL(trimmedOrigin)
+    if (originUrl.origin !== trimmedOrigin) return false
+    if (originUrl.protocol !== expectedProtocol) return false
+    if (!isLoopbackHostname(originUrl.hostname)) return false
+    const hostUrl = parseLoopbackHost(hostHeader, expectedProtocol)
+    if (!hostUrl) return false
+    return originUrl.host.toLowerCase() === hostUrl.host.toLowerCase()
   } catch {
     return false
   }
@@ -31,7 +55,7 @@ export function resolveAllowedOrigins(raw = process.env.ATELIER_ALLOWED_ORIGINS)
   for (const candidate of candidates) {
     try {
       const url = new URL(candidate)
-      if (url.protocol === 'http:' || url.protocol === 'https:') allowed.add(url.origin)
+      if (url.protocol === 'http:' || url.protocol === 'https:') allowed.add(url.origin.toLowerCase())
     } catch {
       // Ignore malformed entries rather than widening the allowlist.
     }
@@ -47,16 +71,19 @@ export function resolveAllowedOrigins(raw = process.env.ATELIER_ALLOWED_ORIGINS)
 export function applyHttpSecurity(app: NestExpressApplication): void {
   const allowedOrigins = resolveAllowedOrigins()
   app.use((req: Request, res: Response, next: NextFunction) => {
-    // Block DNS-rebinding style requests that reach loopback with a foreign
-    // Host header but think they are talking to their own origin.
-    if (!isLoopbackHost(req.headers.host)) {
+    const expectedProtocol: 'http:' | 'https:' = req.protocol === 'https' ? 'https:' : 'http:'
+    // Block DNS-rebinding style requests that reach loopback with a foreign or malformed Host header.
+    if (!parseLoopbackHost(req.headers.host, expectedProtocol)) {
       res.status(403).json({ statusCode: 403, error: 'Forbidden', message: 'Host 不指向本机回环地址' })
       return
     }
     const origin = req.headers.origin
-    if (origin && !allowedOrigins.has(origin)) {
-      res.status(403).json({ statusCode: 403, error: 'Forbidden', message: 'Origin 不在允许列表内' })
-      return
+    if (origin) {
+      const normalizedOrigin = origin.trim().toLowerCase()
+      if (!allowedOrigins.has(normalizedOrigin) && !isSameLoopbackOrigin(origin, req.headers.host, expectedProtocol)) {
+        res.status(403).json({ statusCode: 403, error: 'Forbidden', message: 'Origin 不在允许列表内' })
+        return
+      }
     }
     next()
   })

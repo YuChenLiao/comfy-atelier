@@ -49,6 +49,7 @@ export function useChatSession(opts?: {
   const [errorBanner, setErrorBanner] = useState('')
 
   const activeIdRef = useRef<string | null>(null)
+  const providerRef = useRef<LlmProviderId>('deepseek')
   const conversationsRef = useRef<ConversationDto[]>([])
   const loadSeqRef = useRef(0)
   const thinkingSeqRef = useRef(0)
@@ -62,10 +63,15 @@ export function useChatSession(opts?: {
   const isBusy = streams.isStreaming || isLoadingConversation
 
   activeIdRef.current = activeId
+  providerRef.current = provider
   conversationsRef.current = conversations
   isLoadingRef.current = isLoadingConversation
 
-  const refreshModels = useCallback(async () => { const res = await api.listModels().catch(() => ({ models: [] })); setModels(res.models) }, [])
+  const refreshModels = useCallback(async () => {
+    const res = await api.listModels().catch(() => ({ models: [] }))
+    setModels(res.models)
+    if (res.models.length > 0) setModel(prev => prev || res.models.find(m => m.provider === providerRef.current)?.id || '')
+  }, [])
   const refreshConversations = useCallback(async () => { const convList = await api.listConversations().catch(() => null); if (convList) setConversations(convList.conversations) }, [])
   const refreshWorkbench = useCallback(() => {
     void api.getWorkbenchStatus().then(setWorkbench).catch(() => {})
@@ -273,13 +279,10 @@ export function useChatSession(opts?: {
   }
 
   const selectConversation = (id: string): void => {
-    if (id === activeIdRef.current) return
-    if (!conversationsRef.current.some(c => c.id === id)) return
+    if (id === activeIdRef.current || !conversationsRef.current.some(c => c.id === id)) return
     const prevId = activeIdRef.current
     if (prevId && !streams.isConversationStreaming(prevId)) streams.clearStream(prevId)
-    isLoadingRef.current = true
-    setIsLoadingConversation(true)
-    setActiveId(id)
+    isLoadingRef.current = true; setIsLoadingConversation(true); setActiveId(id)
   }
 
   const deleteConversation = async (id: string): Promise<boolean> => {

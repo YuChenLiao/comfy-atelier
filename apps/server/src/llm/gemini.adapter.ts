@@ -193,7 +193,7 @@ export class GeminiAdapter implements LlmAdapter {
           label: typeof m.displayName === 'string' && m.displayName !== '' ? m.displayName : rawName,
           provider: 'gemini',
           supportsVision: true,
-          supportsReasoning: /carbon|helium|neon|pro|thinking/i.test(rawName),
+          supportsReasoning: /pro|thinking|reason|2\.5|3\.|4\./i.test(rawName),
         })
         if (items.length >= 60) break
       }
@@ -205,14 +205,9 @@ export class GeminiAdapter implements LlmAdapter {
   }
 
   async listModels(apiKey: string, baseUrl?: string): Promise<ModelInfo[]> {
-    const fallback: ModelInfo[] = [
-      { id: 'gemini-carbon', label: 'Gemini Carbon', provider: 'gemini', supportsVision: true, supportsReasoning: true },
-      { id: 'gemini-helium', label: 'Gemini Helium', provider: 'gemini', supportsVision: true, supportsReasoning: true },
-      { id: 'gemini-3.7-flash', label: 'Gemini 3.7 Flash', provider: 'gemini', supportsVision: true },
-    ]
-    if (!apiKey) return fallback
+    if (!apiKey) return []
     const res = await this.discoverModels(apiKey, baseUrl)
-    return res.ok && res.models.length > 0 ? res.models : fallback
+    return res.ok ? res.models : []
   }
 
   async *streamTurn(input: LlmTurnInput): AsyncGenerator<LlmStreamChunk> {
@@ -229,7 +224,8 @@ export class GeminiAdapter implements LlmAdapter {
       input.inlineImageMap,
     )
 
-    const modelId = input.model || 'gemini-carbon'
+    const modelId = input.model.trim()
+    if (!modelId) throw new Error('尚未选择 Gemini 模型，请先在设置中填写 API Key 并点击「拉取模型」选择。')
     const cacheKey = `${customBase || 'default'}|${modelId}`
     const baseConfig: Record<string, unknown> = {
       systemInstruction: input.systemPrompt,

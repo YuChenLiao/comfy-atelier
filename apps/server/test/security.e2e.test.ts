@@ -11,6 +11,7 @@ import { DRIZZLE } from '../src/database/database.module.js'
 import type { AtelierDb } from '../src/database/database.module.js'
 import { messages } from '../src/database/schema.js'
 import { applyHttpSecurity } from '../src/http-security.js'
+import { applyStaticWeb } from '../src/static-web.js'
 
 interface CapturedRequest {
   method: string
@@ -455,4 +456,81 @@ test('RAG controller mounts at /api/rag/status and responds 200', async () => {
   }
   assert.equal(typeof body.pgvector, 'boolean')
   assert.equal(Array.isArray(body.bySource), true)
+})
+
+test('same-origin loopback requests are allowed while foreign loopback ports remain blocked', async () => {
+  const sameOriginRes = await fetch(`${baseUrl}/api/conversations`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: baseUrl },
+    body: JSON.stringify({}),
+  })
+  assert.equal(sameOriginRes.status, 201)
+  const created = (await sameOriginRes.json()) as { id: string }
+
+  const foreignPortRes = await fetch(`${baseUrl}/api/conversations/${created.id}`, {
+    method: 'DELETE',
+    headers: { origin: 'http://127.0.0.1:59999' },
+  })
+  assert.equal(foreignPortRes.status, 403)
+
+  const cleanupRes = await fetch(`${baseUrl}/api/conversations/${created.id}`, {
+    method: 'DELETE',
+    headers: { origin: baseUrl },
+  })
+  assert.equal(cleanupRes.status, 200)
+})
+
+test('applyStaticWeb serves SPA index and static assets without hijacking /api or missing /assets', async () => {
+  const webDist = path.join(tempDir, 'web-dist')
+  fs.mkdirSync(path.join(webDist, 'assets'), { recursive: true })
+  fs.writeFileSync(path.join(webDist, 'index.html'), '<!doctype html><div id="root">atelier</div>', 'utf8')
+  fs.writeFileSync(path.join(webDist, 'assets', 'app.js'), 'console.log("ok")', 'utf8')
+
+  const staticApp = await NestFactory.create<NestExpressApplication>(AppModule, { logger: false })
+  applyHttpSecurity(staticApp)
+  assert.equal(applyStaticWeb(staticApp, webDist), true)
+  await staticApp.listen(0, '127.0.0.1')
+  const addr = staticApp.getHttpServer().address()
+  assert.ok(addr && typeof addr === 'object')
+  const staticBase = `http://127.0.0.1:${addr.port}`
+
+  try {
+    const rootRes = await fetch(`${staticBase}/`)
+    assert.equal(rootRes.status, 200)
+    assert.match(await rootRes.text(), /id="root"/)
+
+    const spaRes = await fetch(`${staticBase}/conversations/demo`)
+    assert.equal(spaRes.status, 200)
+    assert.match(await spaRes.text(), /id="root"/)
+
+    const assetRes = await fetch(`${staticBase}/assets/app.js`)
+    assert.equal(assetRes.status, 200)
+    assert.match(assetRes.headers.get('cache-control') ?? '', /immutable/)
+    assert.match(await assetRes.text(), /console\.log/)
+
+    const missingAssetRes = await fetch(`${staticBase}/assets/missing.js`)
+    assert.equal(missingAssetRes.status, 404)
+
+    const missingApiRes = await fetch(`${staticBase}/api/does-not-exist`)
+    assert.equal(missingApiRes.status, 404)
+    assert.match(missingApiRes.headers.get('content-type') ?? '', /application\/json/)
+
+    const upperApiRes = await fetch(`${staticBase}/API/settings`)
+    assert.equal(upperApiRes.status, 200)
+    assert.match(upperApiRes.headers.get('content-type') ?? '', /application\/json/)
+
+    const headRoot = await fetch(`${staticBase}/`, { method: 'HEAD' })
+    assert.equal(headRoot.status, 200)
+
+    const malformedOrigin = await fetch(`${staticBase}/api/settings`, {
+      headers: { origin: `${staticBase}/evil` },
+    })
+    assert.equal(malformedOrigin.status, 403)
+
+    fs.rmSync(path.join(webDist, 'index.html'))
+    const deletedIndex = await fetch(`${staticBase}/`)
+    assert.equal(deletedIndex.status, 503)
+  } finally {
+    await staticApp.close()
+  }
 })

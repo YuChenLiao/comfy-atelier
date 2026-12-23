@@ -151,15 +151,15 @@ describe('Scheduling control disabled states', () => {
         model="deepseek-chat"
         models={[
           { id: 'deepseek-chat', label: 'deepseek-chat', provider: 'deepseek' },
-          { id: 'gemini-carbon', label: 'Gemini Carbon', provider: 'gemini' },
+          { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro', provider: 'gemini' },
         ]}
         onModelSelect={onModelSelect}
       />,
     )
 
     const modelSelect = screen.getByLabelText('模型选择')
-    fireEvent.change(modelSelect, { target: { value: 'gemini-carbon' } })
-    expect(onModelSelect).toHaveBeenCalledWith('gemini-carbon', 'gemini')
+    fireEvent.change(modelSelect, { target: { value: 'gemini-2.5-pro' } })
+    expect(onModelSelect).toHaveBeenCalledWith('gemini-2.5-pro', 'gemini')
 
     const file = new File([new Uint8Array([1, 2, 3])], 'drop.png', { type: 'image/png' })
     const dropTarget = screen.getByPlaceholderText(/描述你想创作的内容/).closest('div')!

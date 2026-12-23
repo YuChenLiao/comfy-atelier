@@ -24,7 +24,7 @@
 ## 二、Monorepo 目录结构与模块职责
 
 ```text
-D:\dsh\comfy-atelier\
+comfy-atelier/
 ├── doc/
 │   ├── roadmap-m1-m5.md              # M1-M5 长期架构企划
 │   └── m1-execution-plan.md          # M1 执行计划（本文档）
