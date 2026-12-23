@@ -6,6 +6,7 @@ import type {
   VlmCritiqueReport,
 } from '@atelier/shared'
 import { AssetsService } from '../assets/assets.service.js'
+import { isLoopbackBaseUrl } from '../llm-target.js'
 import { SettingsService } from '../settings/settings.service.js'
 import { WorkbenchService } from '../workbench/workbench.service.js'
 import { prepareVisionImageFromFile } from './image-preprocessor.js'
@@ -172,11 +173,12 @@ export class VlmCritiqueService {
       ],
     }
 
+    const cleanKey = opts.apiKey.trim()
     const res = await fetch(`${base}/chat/completions`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${opts.apiKey}`,
+        ...(cleanKey ? { Authorization: `Bearer ${cleanKey}` } : {}),
       },
       body: JSON.stringify(body),
       signal: combineSignal(opts.signal, 60_000),
@@ -349,7 +351,7 @@ export class VlmCritiqueService {
     }
 
     const tryOpenAiCompat = async (modelId: string): Promise<'ok' | 'unsupported' | 'failed'> => {
-      if (!cfg.deepseekApiKey) return 'failed'
+      if (!cfg.deepseekApiKey && !isLoopbackBaseUrl(cfg.deepseekBaseUrl)) return 'failed'
       try {
         vlm = await this.callOpenAiCompatVlm({
           apiKey: cfg.deepseekApiKey,
@@ -368,17 +370,20 @@ export class VlmCritiqueService {
       }
     }
 
+    const activeOpenAiProfile = cfg.openaiProfiles?.find(p => p.id === cfg.activeOpenaiProfileId)
+    const openAiFallbackModel = (cfg.defaultProvider === 'deepseek' && cfg.defaultModel)
+      || activeOpenAiProfile?.defaultModel
+      || (/deepseek\.com/i.test(cfg.deepseekBaseUrl) ? 'deepseek-chat' : '')
+
     if (prefProvider === 'gemini') {
       const ok = await tryGemini(prefModel || 'gemini-2.5-flash')
-      if (!ok && cfg.deepseekApiKey) {
-        const fallbackModel = cfg.defaultProvider === 'deepseek' && cfg.defaultModel
-          ? cfg.defaultModel
-          : 'deepseek-chat'
-        const status = await tryOpenAiCompat(fallbackModel)
+      if (!ok && (cfg.deepseekApiKey || isLoopbackBaseUrl(cfg.deepseekBaseUrl)) && openAiFallbackModel) {
+        const status = await tryOpenAiCompat(openAiFallbackModel)
         if (status === 'ok') degradedReason = undefined
       }
     } else {
-      const status = await tryOpenAiCompat(prefModel || 'deepseek-chat')
+      const openAiModel = prefModel || openAiFallbackModel
+      const status = openAiModel ? await tryOpenAiCompat(openAiModel) : 'failed'
       if (status !== 'ok' && cfg.geminiApiKey) {
         this.logger.debug(`OpenAI 兼容模型不支持或视觉调用失败 (${degradedReason ?? status})，自动回退 Gemini 审图`)
         const fallbackModel = cfg.defaultProvider === 'gemini' && cfg.defaultModel

@@ -1,5 +1,6 @@
 import crypto from 'node:crypto'
 import type { MessageDto, ModelInfo } from '@atelier/shared'
+import { isLoopbackBaseUrl } from '../llm-target.js'
 import {
   formatAssetRefPrompt,
   formatImageRefPrompt,
@@ -201,8 +202,8 @@ export class DeepSeekAdapter implements LlmAdapter {
 
   async discoverModels(apiKey: string, baseUrl?: string): Promise<{ ok: boolean; models: ModelInfo[]; error?: string }> {
     const cleanKey = apiKey.trim()
-    if (!cleanKey) return { ok: false, models: [], error: '请先填写 API Key' }
     const base = normalizeOpenAiBaseUrl(baseUrl)
+    if (!cleanKey && !isLoopbackBaseUrl(base)) return { ok: false, models: [], error: '请先填写 API Key' }
     const candidates = base.endsWith('/v1')
       ? [`${base}/models`]
       : [`${base}/models`, `${base}/v1/models`]
@@ -211,7 +212,7 @@ export class DeepSeekAdapter implements LlmAdapter {
     for (const url of candidates) {
       try {
         const res = await fetch(url, {
-          headers: { Authorization: `Bearer ${cleanKey}` },
+          ...(cleanKey ? { headers: { Authorization: `Bearer ${cleanKey}` } } : {}),
           signal: AbortSignal.timeout(10_000),
         })
         if (!res.ok) {
@@ -242,18 +243,30 @@ export class DeepSeekAdapter implements LlmAdapter {
   }
 
   async listModels(apiKey: string, baseUrl = 'https://api.deepseek.com'): Promise<ModelInfo[]> {
-    const fallback: ModelInfo[] = [
-      { id: 'deepseek-chat', label: 'deepseek-chat', provider: 'deepseek' },
-      { id: 'deepseek-reasoner', label: 'deepseek-reasoner', provider: 'deepseek', supportsReasoning: true },
-    ]
-    if (!apiKey) return fallback
+    let isOfficialDeepSeek = false
+    try {
+      const host = new URL(baseUrl).hostname.toLowerCase()
+      isOfficialDeepSeek = host === 'api.deepseek.com' || host.endsWith('.deepseek.com')
+    } catch {
+      isOfficialDeepSeek = false
+    }
+    const fallback: ModelInfo[] = isOfficialDeepSeek
+      ? [
+          { id: 'deepseek-chat', label: 'deepseek-chat', provider: 'deepseek' },
+          { id: 'deepseek-reasoner', label: 'deepseek-reasoner', provider: 'deepseek', supportsReasoning: true },
+        ]
+      : []
+    if (!apiKey && !isLoopbackBaseUrl(baseUrl)) return fallback
     const res = await this.discoverModels(apiKey, baseUrl)
     return res.ok && res.models.length > 0 ? res.models : fallback
   }
 
   async *streamTurn(input: LlmTurnInput): AsyncGenerator<LlmStreamChunk> {
-    if (!input.apiKey) throw new Error('尚未配置 DeepSeek API Key，请点击左下角设置图标填写。')
     const baseUrl = (input.baseUrl ?? 'https://api.deepseek.com').replace(/\/+$/, '')
+    const cleanKey = input.apiKey.trim()
+    if (!cleanKey && !isLoopbackBaseUrl(baseUrl)) {
+      throw new Error('尚未配置 OpenAI 兼容接口 API Key，请点击左下角设置图标填写（本机 Ollama/vLLM 请将 Base URL 设为回环地址）。')
+    }
     const modelId = input.model || 'deepseek-chat'
     const cacheKey = `${baseUrl}|${modelId}`
     const allowMultimodal = !this.visionUnsupportedCache.has(cacheKey)
@@ -320,7 +333,7 @@ export class DeepSeekAdapter implements LlmAdapter {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${input.apiKey}`,
+          ...(cleanKey ? { Authorization: `Bearer ${cleanKey}` } : {}),
         },
         body: JSON.stringify(payload),
         signal: input.signal,

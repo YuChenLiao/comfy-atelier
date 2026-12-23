@@ -123,4 +123,87 @@ describe('SettingsModal model discovery race guard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Gemini' }))
     expect(thinkingSelect.value).toBe('high')
   })
+
+  it('supports creating, switching, and saving multiple OpenAI-compatible profiles including keyless local Ollama', async () => {
+    const discoverSpy = vi.spyOn(api, 'discoverModels').mockResolvedValue({
+      ok: true,
+      models: [{ id: 'qwen2.5:14b', label: 'qwen2.5:14b', provider: 'deepseek' }],
+    })
+    const updateSpy = vi.spyOn(api, 'updateSettings').mockResolvedValue({
+      ...SETTINGS,
+      defaultModel: 'qwen2.5:14b',
+    })
+    const onSaved = vi.fn()
+
+    render(<SettingsModal settings={SETTINGS} onClose={vi.fn()} onSaved={onSaved} />)
+
+    // Create a new OpenAI-compatible profile (defaults to local Ollama loopback keyless)
+    fireEvent.click(screen.getByRole('button', { name: /新建配置/ }))
+    const nameInput = screen.getByLabelText('配置名称') as HTMLInputElement
+    fireEvent.change(nameInput, { target: { value: 'Ollama 本地' } })
+
+    // Discover button should be enabled even without an API key on loopback URL
+    const discoverBtn = screen.getByRole('button', { name: /拉取模型/ })
+    expect(discoverBtn).not.toBeDisabled()
+    fireEvent.click(discoverBtn)
+
+    await screen.findByText('qwen2.5:14b')
+    expect(discoverSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: 'deepseek',
+        baseUrl: 'http://127.0.0.1:11434/v1',
+        allowNoKey: true,
+      }),
+      expect.any(AbortSignal),
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /保存设置/ }))
+    await waitFor(() => {
+      expect(updateSpy).toHaveBeenCalledWith(expect.objectContaining({
+        defaultProvider: 'deepseek',
+        defaultModel: 'qwen2.5:14b',
+        openaiProfiles: expect.arrayContaining([
+          expect.objectContaining({ id: 'default', baseUrl: 'https://api.deepseek.com' }),
+          expect.objectContaining({ name: 'Ollama 本地', baseUrl: 'http://127.0.0.1:11434/v1', allowNoKey: true }),
+        ]),
+      }))
+      expect(onSaved).toHaveBeenCalled()
+    })
+  })
+
+  it('does not overwrite OpenAI profile defaultModel when saving as Gemini, and resets clearApiKey when leaving Ollama preset', async () => {
+    vi.spyOn(api, 'discoverModels').mockResolvedValue({ ok: true, models: [] })
+    const updateSpy = vi.spyOn(api, 'updateSettings').mockResolvedValue({
+      ...SETTINGS,
+      defaultProvider: 'gemini',
+      defaultModel: 'gemini-2.5-pro',
+    })
+
+    render(<SettingsModal settings={SETTINGS} onClose={vi.fn()} onSaved={vi.fn()} />)
+
+    // Switch to Ollama preset (sets clearApiKey: true) then back to DeepSeek preset (must reset clearApiKey: false)
+    fireEvent.click(screen.getByRole('button', { name: 'Ollama (本地)' }))
+    fireEvent.click(screen.getByRole('button', { name: 'DeepSeek' }))
+
+    // Switch to Gemini, set gemini model, and save
+    fireEvent.change(screen.getByLabelText('接口协议'), { target: { value: 'gemini' } })
+    fireEvent.change(screen.getByLabelText('默认模型'), { target: { value: 'gemini-2.5-pro' } })
+    fireEvent.click(screen.getByRole('button', { name: /保存设置/ }))
+
+    await waitFor(() => {
+      expect(updateSpy).toHaveBeenCalledWith(expect.objectContaining({
+        defaultProvider: 'gemini',
+        defaultModel: 'gemini-2.5-pro',
+        openaiProfiles: [
+          expect.objectContaining({
+            id: 'default',
+            baseUrl: 'https://api.deepseek.com',
+            defaultModel: 'deepseek-chat',
+          }),
+        ],
+      }))
+      const payload = updateSpy.mock.calls[0]![0]
+      expect(payload.openaiProfiles?.[0]?.clearApiKey).toBeUndefined()
+    })
+  })
 })

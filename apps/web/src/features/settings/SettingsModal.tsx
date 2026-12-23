@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Check } from 'lucide-react'
 import type {
   AgentPermissionSettings,
@@ -7,7 +7,6 @@ import type {
   LlmProviderId,
   LlmSamplingPreset,
   LlmThinkingLevel,
-  ModelInfo,
   PublicSettings,
   ReactiveFollowupMode,
 } from '@atelier/shared'
@@ -22,7 +21,20 @@ import {
 } from './EmbeddingSettingsTab.js'
 import type { EmbeddingDraft } from './EmbeddingSettingsTab.js'
 import { LlmSettingsTab } from './LlmSettingsTab.js'
+import type { LlmPresetItem } from './LlmSettingsTab.js'
+import {
+  buildOpenAiProfilesPayload,
+  createBlankOpenAiDraft,
+  createInitialOpenAiDrafts,
+  isLoopbackUrlClient,
+  isOfficialDeepSeekUrlClient,
+  normalizeUrlClient,
+  profileHasUsableCredential,
+  profileNeedsFreshKey,
+} from './openai-profiles-draft.js'
+import type { OpenAiProfileDraft } from './openai-profiles-draft.js'
 import { DEFAULT_UI_PERMISSIONS, PermissionsSettingsTab } from './PermissionsSettingsTab.js'
+import { useModelDiscovery } from './useModelDiscovery.js'
 
 export type SettingsModalTab = 'llm' | 'prompts' | 'modes' | 'embedding' | 'permissions'
 
@@ -35,10 +47,6 @@ interface SettingsModalProps {
   onPromptsMutated?: () => void
   onDefaultModeApplied?: (modeId: string) => void
   onStartModeCreator?: () => void
-}
-
-function normalizedUrl(raw: string): string {
-  return raw.trim().replace(/\/+$/, '')
 }
 
 const TABS: Array<{ id: SettingsModalTab; label: string }> = [
@@ -81,163 +89,111 @@ export function SettingsModal({
   )
   const [permissionsDirty, setPermissionsDirty] = useState(false)
 
-  const [urls, setUrls] = useState<Record<LlmProviderId, string>>({
-    deepseek: settings.providers.deepseek.baseUrl ?? 'https://api.deepseek.com',
-    gemini: settings.providers.gemini.baseUrl ?? 'https://generativelanguage.googleapis.com',
-  })
-  const [keys, setKeys] = useState<Record<LlmProviderId, string>>({
-    deepseek: '',
-    gemini: '',
-  })
+  const [initialProfiles] = useState(() => createInitialOpenAiDrafts(settings))
+  const [openaiDrafts, setOpenaiDrafts] = useState<OpenAiProfileDraft[]>(initialProfiles.drafts)
+  const [activeOpenaiId, setActiveOpenaiId] = useState<string>(initialProfiles.activeId)
+  const [geminiUrl, setGeminiUrl] = useState<string>(
+    settings.providers.gemini.baseUrl ?? 'https://generativelanguage.googleapis.com',
+  )
+  const [geminiKey, setGeminiKey] = useState<string>('')
 
-  const [fetchedModels, setFetchedModels] = useState<ModelInfo[]>([])
-  const [fetching, setFetching] = useState(false)
-  const [fetchHint, setFetchHint] = useState<{ ok: boolean; text: string } | null>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const mountedRef = useRef(true)
-  const discoverSeqRef = useRef(0)
-  const discoverAbortRef = useRef<AbortController | null>(null)
 
   useEffect(() => {
-    if (!samplingDirty) {
-      setSamplingPreset(settings.samplingPreset ?? 'auto')
-    }
-  }, [settings.samplingPreset, samplingDirty])
-
-  useEffect(() => {
-    if (!thinkingDirty) {
-      setDefaultThinkingLevel(settings.defaultThinkingLevel ?? 'auto')
-    }
-  }, [settings.defaultThinkingLevel, thinkingDirty])
-
-  useEffect(() => {
+    if (!samplingDirty) setSamplingPreset(settings.samplingPreset ?? 'auto')
+    if (!thinkingDirty) setDefaultThinkingLevel(settings.defaultThinkingLevel ?? 'auto')
     if (!autoCompactDirty) {
       setAutoCompactMode(settings.autoCompactMode ?? 'suggest')
       setAutoCompactThresholdTokens(settings.autoCompactThresholdTokens ?? 64_000)
     }
-  }, [settings.autoCompactMode, settings.autoCompactThresholdTokens, autoCompactDirty])
-
-  useEffect(() => {
-    if (!approvalDirty) {
-      setApprovalMode(settings.approvalMode ?? 'expensive_only')
-    }
-  }, [settings.approvalMode, approvalDirty])
-
-  useEffect(() => {
-    if (!permissionsDirty) {
-      setPermissionsDraft(settings.permissions ?? DEFAULT_UI_PERMISSIONS)
-    }
-  }, [settings.permissions, permissionsDirty])
+    if (!approvalDirty) setApprovalMode(settings.approvalMode ?? 'expensive_only')
+    if (!permissionsDirty) setPermissionsDraft(settings.permissions ?? DEFAULT_UI_PERMISSIONS)
+  }, [
+    settings.samplingPreset, samplingDirty,
+    settings.defaultThinkingLevel, thinkingDirty,
+    settings.autoCompactMode, settings.autoCompactThresholdTokens, autoCompactDirty,
+    settings.approvalMode, approvalDirty,
+    settings.permissions, permissionsDirty,
+  ])
 
   useEffect(() => {
     mountedRef.current = true
-    return () => {
-      mountedRef.current = false
-      discoverSeqRef.current += 1
-      discoverAbortRef.current?.abort()
-      discoverAbortRef.current = null
-    }
+    return () => { mountedRef.current = false }
   }, [])
 
-  const activeUrl = urls[provider]
-  const activeKeyDraft = keys[provider]
-  const activeStatus = settings.providers[provider]
-  const urlChanged = normalizedUrl(activeUrl) !== normalizedUrl(activeStatus.baseUrl ?? '')
-  const needsFreshKey = activeStatus.hasApiKey && urlChanged && activeKeyDraft.trim() === ''
+  const activeOpenai = openaiDrafts.find(d => d.id === activeOpenaiId) ?? openaiDrafts[0]!
+  const activeUrl = provider === 'gemini' ? geminiUrl : activeOpenai.baseUrl
+  const activeKeyDraft = provider === 'gemini' ? geminiKey : activeOpenai.apiKeyDraft
+  const activeHasSavedKey = provider === 'gemini'
+    ? settings.providers.gemini.hasApiKey
+    : (activeOpenai.hasSavedKey && !activeOpenai.clearApiKey)
+  const activeKeyHint = provider === 'gemini' ? settings.providers.gemini.apiKeyHint : activeOpenai.apiKeyHint
+
+  const geminiUrlChanged = normalizeUrlClient(geminiUrl) !== normalizeUrlClient(settings.providers.gemini.baseUrl ?? '')
+  const geminiNeedsFreshKey = settings.providers.gemini.hasApiKey && geminiUrlChanged && geminiKey.trim() === ''
+  const blockedOpenaiProfile = openaiDrafts.find(profileNeedsFreshKey)
+  const anyOpenaiNeedsFreshKey = Boolean(blockedOpenaiProfile)
+  const needsFreshKey = provider === 'gemini' ? geminiNeedsFreshKey : profileNeedsFreshKey(activeOpenai)
   const needsFreshEmbKey = embeddingDirty && isEmbeddingFreshKeyRequired(embeddingDraft, settings.embedding)
-  const hasUsableKey = activeKeyDraft.trim() !== '' || (activeStatus.hasApiKey && !urlChanged)
-  const llmSaveBlocked = (llmDirty || activeTab === 'llm') && needsFreshKey
+  const hasUsableKey = provider === 'gemini'
+    ? (geminiKey.trim() !== '' || (settings.providers.gemini.hasApiKey && !geminiUrlChanged))
+    : profileHasUsableCredential(activeOpenai)
+  const llmSaveBlocked = (llmDirty || activeTab === 'llm') && (geminiNeedsFreshKey || anyOpenaiNeedsFreshKey)
   const embSaveBlocked = needsFreshEmbKey
+  const hiddenLlmBlockHint = activeTab === 'llm' && llmSaveBlocked && !needsFreshKey
+    ? (geminiNeedsFreshKey
+        ? 'Gemini 接口地址已变更，请切换回 Gemini 补填 API Key 再保存'
+        : `配置「${blockedOpenaiProfile?.name || '未命名配置'}」修改了接口地址，请切换该配置补填 API Key 再保存`)
+    : ''
   const crossTabBlockHint = llmSaveBlocked && activeTab !== 'llm'
     ? '「模型与对话」页修改了接口地址，请先补填 API Key 再保存'
     : embSaveBlocked && activeTab !== 'embedding'
       ? '「Embedding 引擎」页修改了接口地址，请先补填 API Key 再保存'
-      : ''
+      : hiddenLlmBlockHint
 
-  const runDiscover = useCallback(
-    async (targetProvider: LlmProviderId, targetUrl: string, targetKey: string): Promise<void> => {
-      discoverAbortRef.current?.abort()
-      const seq = ++discoverSeqRef.current
-      const savedHasKey = settings.providers[targetProvider].hasApiKey
-      const savedUrl = settings.providers[targetProvider].baseUrl ?? ''
-      const sameAsSavedUrl = normalizedUrl(targetUrl) === normalizedUrl(savedUrl)
-      if (!targetKey.trim() && !(savedHasKey && sameAsSavedUrl)) {
-        discoverAbortRef.current = null
-        setFetching(false)
-        setFetchedModels([])
-        setFetchHint(null)
-        return
-      }
-      const ac = new AbortController()
-      discoverAbortRef.current = ac
-      setFetching(true)
-      setFetchHint(null)
-      try {
-        const res = await api.discoverModels(
-          {
-            provider: targetProvider,
-            baseUrl: targetUrl.trim(),
-            ...(targetKey.trim() ? { apiKey: targetKey.trim() } : {}),
-          },
-          ac.signal,
-        )
-        if (!mountedRef.current || ac.signal.aborted || seq !== discoverSeqRef.current) return
-        if (res.ok && res.models.length > 0) {
-          setFetchedModels(res.models)
-          setFetchHint({ ok: true, text: `已拉取 ${res.models.length} 个模型` })
-          setDefaultModel(prev => (res.models.some(m => m.id === prev) ? prev : res.models[0]!.id))
-        } else {
-          setFetchedModels([])
-          setFetchHint({ ok: false, text: res.error || '未能拉取到模型' })
+  const { fetchedModels, fetching, fetchHint, runDiscover, resetDiscovery } = useModelDiscovery({
+    enabled: activeTab === 'llm',
+    provider,
+    activeUrl,
+    activeKeyDraft,
+    hasUsableKey,
+    activeOpenai,
+    geminiStatus: settings.providers.gemini,
+    onAutoSelectModel: (firstModelId, targetProvider, targetProfileId) => {
+      setDefaultModel(prev => {
+        const nextModel = prev || firstModelId
+        if (targetProvider === 'deepseek' && targetProfileId && !prev) {
+          setOpenaiDrafts(drafts => drafts.map(d => (d.id === targetProfileId ? { ...d, defaultModel: nextModel } : d)))
         }
-      } catch (err) {
-        if (!mountedRef.current || ac.signal.aborted || seq !== discoverSeqRef.current) return
-        setFetchedModels([])
-        setFetchHint({ ok: false, text: err instanceof Error ? err.message : String(err) })
-      } finally {
-        if (mountedRef.current && seq === discoverSeqRef.current) {
-          setFetching(false)
-        }
-      }
+        return nextModel
+      })
     },
-    [settings.providers],
-  )
-
-  useEffect(() => {
-    if (activeTab !== 'llm' || !hasUsableKey || !activeUrl.trim()) {
-      discoverAbortRef.current?.abort()
-      discoverSeqRef.current += 1
-      setFetching(false)
-      return
-    }
-    const timer = setTimeout(() => {
-      void runDiscover(provider, activeUrl, activeKeyDraft)
-    }, 550)
-    return () => {
-      clearTimeout(timer)
-      discoverAbortRef.current?.abort()
-    }
-  }, [activeTab, provider, activeUrl, activeKeyDraft, hasUsableKey, runDiscover])
+  })
 
   const save = async (): Promise<void> => {
     setSaving(true)
     setError('')
     try {
       const includeLlm = llmDirty || activeTab === 'llm'
+      const fallbackModel = provider === 'gemini' || !isOfficialDeepSeekUrlClient(activeOpenai.baseUrl)
+        ? ''
+        : 'deepseek-chat'
+      const openAiModelForPayload = provider === 'deepseek' ? defaultModel : activeOpenai.defaultModel
       const updated = await api.updateSettings({
         ...(includeLlm
           ? {
               defaultProvider: provider,
-              defaultModel: defaultModel.trim() || (provider === 'gemini' ? '' : 'deepseek-chat'),
+              defaultModel: defaultModel.trim() || fallbackModel,
               reactiveFollowup,
               autoCritiqueRetry: reactiveFollowup === 'off' ? false : autoCritiqueRetry,
               samplingPreset,
               defaultThinkingLevel: provider !== 'gemini' && defaultThinkingLevel === 'medium' ? 'high' : defaultThinkingLevel,
-              ...(urls.deepseek.trim() ? { deepseekBaseUrl: urls.deepseek.trim() } : {}),
-              ...(keys.deepseek.trim() ? { deepseekApiKey: keys.deepseek.trim() } : {}),
-              ...(urls.gemini.trim() ? { geminiBaseUrl: urls.gemini.trim() } : {}),
-              ...(keys.gemini.trim() ? { geminiApiKey: keys.gemini.trim() } : {}),
+              openaiProfiles: buildOpenAiProfilesPayload(openaiDrafts, activeOpenai.id, openAiModelForPayload),
+              activeOpenaiProfileId: activeOpenai.id,
+              ...(geminiUrl.trim() ? { geminiBaseUrl: geminiUrl.trim() } : {}),
+              ...(geminiKey.trim() ? { geminiApiKey: geminiKey.trim() } : {}),
             }
           : {}),
         ...(embeddingDirty ? { embedding: buildEmbeddingUpdatePayload(embeddingDraft, settings.embedding) } : {}),
@@ -255,28 +211,94 @@ export function SettingsModal({
     }
   }
 
+  const updateOpenAiDraft = (id: string, patch: Partial<OpenAiProfileDraft>): void => {
+    setOpenaiDrafts(prev => prev.map(d => (d.id === id ? { ...d, ...patch } : d)))
+    setLlmDirty(true)
+  }
+
+  const selectOpenAiProfile = (id: string): void => {
+    if (id === activeOpenai.id) return
+    const next = openaiDrafts.find(d => d.id === id)
+    if (!next) return
+    setOpenaiDrafts(prev => prev.map(d => (d.id === activeOpenai.id ? { ...d, defaultModel } : d)))
+    setActiveOpenaiId(id)
+    setDefaultModel(next.defaultModel || (isOfficialDeepSeekUrlClient(next.baseUrl) ? 'deepseek-chat' : ''))
+    resetDiscovery()
+    setLlmDirty(true)
+  }
+
+  const addOpenAiProfile = (): void => {
+    const fresh = createBlankOpenAiDraft(openaiDrafts.map(d => d.name))
+    setOpenaiDrafts(prev => [
+      ...prev.map(d => (d.id === activeOpenai.id ? { ...d, defaultModel } : d)),
+      fresh,
+    ])
+    setActiveOpenaiId(fresh.id)
+    setDefaultModel('')
+    resetDiscovery()
+    setLlmDirty(true)
+  }
+
+  const deleteOpenAiProfile = (id: string): void => {
+    if (openaiDrafts.length <= 1) return
+    const remaining = openaiDrafts.filter(d => d.id !== id)
+    setOpenaiDrafts(remaining)
+    if (activeOpenai.id === id) {
+      const next = remaining[0]!
+      setActiveOpenaiId(next.id)
+      setDefaultModel(next.defaultModel || (isOfficialDeepSeekUrlClient(next.baseUrl) ? 'deepseek-chat' : ''))
+      resetDiscovery()
+    }
+    setLlmDirty(true)
+  }
+
+  const applyPreset = (preset: LlmPresetItem): void => {
+    selectProvider(preset.provider)
+    if (preset.provider === 'gemini') {
+      setGeminiUrl(preset.baseUrl)
+    } else {
+      const urlDiffers = normalizeUrlClient(preset.baseUrl) !== normalizeUrlClient(activeOpenai.baseUrl)
+      const nextModel = isOfficialDeepSeekUrlClient(preset.baseUrl) ? 'deepseek-chat' : ''
+      updateOpenAiDraft(activeOpenai.id, {
+        baseUrl: preset.baseUrl,
+        allowNoKey: Boolean(preset.allowNoKey),
+        clearApiKey: Boolean(preset.allowNoKey && activeOpenai.hasSavedKey),
+        ...(urlDiffers ? { defaultModel: nextModel } : {}),
+      })
+      if (urlDiffers) {
+        setDefaultModel(nextModel)
+      }
+    }
+    setLlmDirty(true)
+  }
+
   const isGlobalSettingsTab = activeTab === 'llm' || activeTab === 'embedding' || activeTab === 'permissions'
 
   const selectProvider = (next: LlmProviderId): void => {
+    if (next !== provider && provider === 'deepseek') {
+      setOpenaiDrafts(prev => prev.map(d => (d.id === activeOpenai.id ? { ...d, defaultModel } : d)))
+    }
     setProvider(next)
     setLlmDirty(true)
-    setFetchedModels([])
+    resetDiscovery()
     if (next !== provider) {
-      setDefaultModel(next === settings.defaultProvider ? settings.defaultModel : (next === 'gemini' ? '' : 'deepseek-chat'))
+      if (next === 'gemini') {
+        setDefaultModel(settings.defaultProvider === 'gemini' ? settings.defaultModel : '')
+      } else {
+        setDefaultModel(
+          activeOpenai.defaultModel
+          || (isOfficialDeepSeekUrlClient(activeOpenai.baseUrl) ? 'deepseek-chat' : ''),
+        )
+      }
     }
     if (next !== 'gemini' && defaultThinkingLevel === 'medium') {
       setDefaultThinkingLevel('high')
       setThinkingDirty(true)
     }
-    setFetchHint(null)
   }
 
-  const isTabDirty = (id: SettingsModalTab): boolean => {
-    if (id === 'llm') return llmDirty
-    if (id === 'embedding') return embeddingDirty
-    if (id === 'permissions') return approvalDirty || permissionsDirty
-    return false
-  }
+  const isTabDirty = (id: SettingsModalTab): boolean =>
+    id === 'llm' ? llmDirty : id === 'embedding' ? embeddingDirty : id === 'permissions' ? (approvalDirty || permissionsDirty) : false
 
   return (
     <Modal ariaLabel="模型与环境设置" onClose={onClose} size="2xl">
@@ -311,8 +333,12 @@ export function SettingsModal({
           <LlmSettingsTab
             settings={settings}
             provider={provider}
+            openaiDrafts={openaiDrafts}
+            activeOpenaiId={activeOpenai.id}
             activeUrl={activeUrl}
             activeKeyDraft={activeKeyDraft}
+            activeHasSavedKey={activeHasSavedKey}
+            activeKeyHint={activeKeyHint}
             defaultModel={defaultModel}
             reactiveFollowup={reactiveFollowup}
             autoCritiqueRetry={autoCritiqueRetry}
@@ -326,16 +352,31 @@ export function SettingsModal({
             needsFreshKey={needsFreshKey}
             hasUsableKey={hasUsableKey}
             onChangeProvider={selectProvider}
+            onSelectOpenAiProfile={selectOpenAiProfile}
+            onAddOpenAiProfile={addOpenAiProfile}
+            onRenameOpenAiProfile={(id, name) => updateOpenAiDraft(id, { name })}
+            onDeleteOpenAiProfile={deleteOpenAiProfile}
+            onToggleClearOpenAiKey={(id, clearApiKey) => updateOpenAiDraft(id, { clearApiKey })}
             onChangeUrl={(p, val) => {
-              setUrls(prev => ({ ...prev, [p]: val }))
+              if (p === 'gemini') setGeminiUrl(val)
+              else {
+                const loopback = isLoopbackUrlClient(val)
+                updateOpenAiDraft(activeOpenai.id, {
+                  baseUrl: val,
+                  allowNoKey: loopback,
+                  ...(!loopback ? { clearApiKey: false } : {}),
+                })
+              }
               setLlmDirty(true)
             }}
             onChangeKey={(p, val) => {
-              setKeys(prev => ({ ...prev, [p]: val }))
+              if (p === 'gemini') setGeminiKey(val)
+              else updateOpenAiDraft(activeOpenai.id, { apiKeyDraft: val, clearApiKey: false })
               setLlmDirty(true)
             }}
             onChangeModel={val => {
               setDefaultModel(val)
+              if (provider === 'deepseek') updateOpenAiDraft(activeOpenai.id, { defaultModel: val })
               setLlmDirty(true)
             }}
             onChangeReactiveFollowup={val => {
@@ -366,12 +407,8 @@ export function SettingsModal({
               setAutoCompactDirty(true)
               setLlmDirty(true)
             }}
-            onApplyPreset={preset => {
-              selectProvider(preset.provider)
-              setUrls(prev => ({ ...prev, [preset.provider]: preset.baseUrl }))
-              setLlmDirty(true)
-            }}
-            onDiscover={() => void runDiscover(provider, activeUrl, activeKeyDraft)}
+            onApplyPreset={applyPreset}
+            onDiscover={() => void runDiscover(provider, activeUrl, activeKeyDraft, provider === 'deepseek' ? activeOpenai : undefined)}
           />
         )}
 

@@ -1,18 +1,34 @@
 import { Database, Loader2, RefreshCw } from 'lucide-react'
 import type { AutoCompactMode, LlmProviderId, LlmSamplingPreset, LlmThinkingLevel, ModelInfo, PublicSettings, ReactiveFollowupMode } from '@atelier/shared'
+import { isLoopbackUrlClient, isOfficialDeepSeekUrlClient, normalizeUrlClient } from './openai-profiles-draft.js'
+import type { OpenAiProfileDraft } from './openai-profiles-draft.js'
+import { OpenAiProfilesBar } from './OpenAiProfilesBar.js'
 
-const PRESETS: Array<{ label: string; provider: LlmProviderId; baseUrl: string }> = [
+export interface LlmPresetItem {
+  label: string
+  provider: LlmProviderId
+  baseUrl: string
+  allowNoKey?: boolean
+}
+
+const PRESETS: LlmPresetItem[] = [
   { label: 'DeepSeek', provider: 'deepseek', baseUrl: 'https://api.deepseek.com' },
-  { label: 'Gemini', provider: 'gemini', baseUrl: 'https://generativelanguage.googleapis.com' },
+  { label: 'Ollama (本地)', provider: 'deepseek', baseUrl: 'http://127.0.0.1:11434/v1', allowNoKey: true },
+  { label: 'LM Studio', provider: 'deepseek', baseUrl: 'http://127.0.0.1:1234/v1', allowNoKey: true },
   { label: 'OpenRouter', provider: 'deepseek', baseUrl: 'https://openrouter.ai/api/v1' },
   { label: '硅基流动', provider: 'deepseek', baseUrl: 'https://api.siliconflow.cn/v1' },
+  { label: 'Gemini', provider: 'gemini', baseUrl: 'https://generativelanguage.googleapis.com' },
 ]
 
 interface LlmSettingsTabProps {
   settings: PublicSettings
   provider: LlmProviderId
+  openaiDrafts: OpenAiProfileDraft[]
+  activeOpenaiId: string
   activeUrl: string
   activeKeyDraft: string
+  activeHasSavedKey: boolean
+  activeKeyHint: string
   defaultModel: string
   reactiveFollowup: ReactiveFollowupMode
   autoCritiqueRetry: boolean
@@ -26,6 +42,11 @@ interface LlmSettingsTabProps {
   needsFreshKey: boolean
   hasUsableKey: boolean
   onChangeProvider: (p: LlmProviderId) => void
+  onSelectOpenAiProfile: (id: string) => void
+  onAddOpenAiProfile: () => void
+  onRenameOpenAiProfile: (id: string, name: string) => void
+  onDeleteOpenAiProfile: (id: string) => void
+  onToggleClearOpenAiKey: (id: string, clear: boolean) => void
   onChangeUrl: (p: LlmProviderId, url: string) => void
   onChangeKey: (p: LlmProviderId, key: string) => void
   onChangeModel: (model: string) => void
@@ -35,15 +56,19 @@ interface LlmSettingsTabProps {
   onChangeDefaultThinkingLevel: (level: LlmThinkingLevel) => void
   onChangeAutoCompactMode: (mode: AutoCompactMode) => void
   onChangeAutoCompactThreshold: (tokens: number) => void
-  onApplyPreset: (preset: { provider: LlmProviderId; baseUrl: string }) => void
+  onApplyPreset: (preset: LlmPresetItem) => void
   onDiscover: () => void
 }
 
 export function LlmSettingsTab({
   settings,
   provider,
+  openaiDrafts,
+  activeOpenaiId,
   activeUrl,
   activeKeyDraft,
+  activeHasSavedKey,
+  activeKeyHint,
   defaultModel,
   reactiveFollowup,
   autoCritiqueRetry,
@@ -57,6 +82,11 @@ export function LlmSettingsTab({
   needsFreshKey,
   hasUsableKey,
   onChangeProvider,
+  onSelectOpenAiProfile,
+  onAddOpenAiProfile,
+  onRenameOpenAiProfile,
+  onDeleteOpenAiProfile,
+  onToggleClearOpenAiKey,
   onChangeUrl,
   onChangeKey,
   onChangeModel,
@@ -69,7 +99,7 @@ export function LlmSettingsTab({
   onApplyPreset,
   onDiscover,
 }: LlmSettingsTabProps) {
-  const activeStatus = settings.providers[provider]
+  const isLoopback = provider === 'deepseek' && isLoopbackUrlClient(activeUrl)
 
   return (
     <>
@@ -89,11 +119,12 @@ export function LlmSettingsTab({
       <div className="mb-3 flex flex-wrap items-center gap-1.5">
         <span className="mr-1 text-[11px] text-[var(--at-ink-muted)]">快捷填入：</span>
         {PRESETS.map(p => {
-          const active = provider === p.provider && activeUrl.replace(/\/+$/, '') === p.baseUrl
+          const active = provider === p.provider && normalizeUrlClient(activeUrl) === normalizeUrlClient(p.baseUrl)
           return (
             <button
               key={p.label}
               type="button"
+              aria-pressed={active}
               onClick={() => onApplyPreset(p)}
               className={`rounded-md border px-2 py-0.5 text-[11px] transition ${
                 active
@@ -115,10 +146,22 @@ export function LlmSettingsTab({
             onChange={e => onChangeProvider(e.target.value as LlmProviderId)}
             className="at-input py-2"
           >
-            <option value="deepseek">OpenAI 兼容（DeepSeek / 中转）</option>
+            <option value="deepseek">OpenAI 兼容（多配置 / DeepSeek / Ollama / 中转）</option>
             <option value="gemini">Gemini 原生接口</option>
           </select>
         </label>
+
+        {provider === 'deepseek' && (
+          <OpenAiProfilesBar
+            drafts={openaiDrafts}
+            activeId={activeOpenaiId}
+            onSelect={onSelectOpenAiProfile}
+            onAdd={onAddOpenAiProfile}
+            onRename={onRenameOpenAiProfile}
+            onDelete={onDeleteOpenAiProfile}
+            onToggleClearKey={onToggleClearOpenAiKey}
+          />
+        )}
 
         <label className="block space-y-1">
           <span className="text-[var(--at-ink-secondary)]">Base URL</span>
@@ -143,17 +186,19 @@ export function LlmSettingsTab({
             <span>API Key</span>
             <span className="font-mono text-[10px] text-[var(--at-ink-muted)]">
               {needsFreshKey
-                ? '地址已变更 · 需重新填写 Key'
-                : activeStatus.hasApiKey
-                  ? `已保存 (${activeStatus.apiKeyHint}) · 留空保留`
-                  : '未配置'}
+                ? '地址已变更 · 需重新填写 Key（或清空旧 Key）'
+                : activeHasSavedKey
+                  ? `已保存 (${activeKeyHint}) · 留空保留`
+                  : isLoopback
+                    ? '本机回环 · 可留空'
+                    : '未配置'}
             </span>
           </span>
           <input
             type="password"
             value={activeKeyDraft}
             onChange={e => onChangeKey(provider, e.target.value)}
-            placeholder={provider === 'gemini' ? 'AIza...' : 'sk-...'}
+            placeholder={provider === 'gemini' ? 'AIza...' : isLoopback ? '可留空（本机 Ollama / LM Studio）' : 'sk-...'}
             className="at-input py-2 font-mono"
           />
         </label>
@@ -181,6 +226,7 @@ export function LlmSettingsTab({
 
           {fetchedModels.length > 0 ? (
             <select
+              aria-label="默认模型"
               value={defaultModel}
               onChange={e => onChangeModel(e.target.value)}
               className="at-input py-2 font-mono"
@@ -196,9 +242,10 @@ export function LlmSettingsTab({
             </select>
           ) : (
             <input
+              aria-label="默认模型"
               value={defaultModel}
               onChange={e => onChangeModel(e.target.value)}
-              placeholder={provider === 'gemini' ? '填入 API Key 后点击「拉取模型」选择' : 'deepseek-chat'}
+              placeholder={provider === 'gemini' || !isOfficialDeepSeekUrlClient(activeUrl) ? '点击「拉取模型」选择或手动输入模型名' : 'deepseek-chat'}
               className="at-input py-2 font-mono"
             />
           )}

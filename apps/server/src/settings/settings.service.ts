@@ -10,6 +10,7 @@ import type {
   LlmProviderId,
   LlmSamplingPreset,
   LlmThinkingLevel,
+  OpenAiCompatProfileDto,
   ProviderStatus,
   PublicSettings,
   ReactiveFollowupMode,
@@ -18,9 +19,17 @@ import type {
 import { DB_META, DRIZZLE } from '../database/database.module.js'
 import type { AtelierDb, DatabaseMeta } from '../database/database.module.js'
 import { appSettings } from '../database/schema.js'
-import { assertCredentialUrlBinding, normalizeBaseUrl, resolvePairedCredential } from '../llm-target.js'
+import { resolvePairedCredential } from '../llm-target.js'
 import { validateEmbeddingSettingsPatch } from './embedding-settings-validator.js'
 import type { ValidatedEmbeddingPatch } from './embedding-settings-validator.js'
+import {
+  isOfficialDeepSeekUrl,
+  resolveOpenAiProfiles,
+  syncLegacyDeepSeekToProfiles,
+  validateAndMergeOpenAiProfiles,
+  validateLegacyProviderUrls,
+} from './openai-profiles.js'
+import type { ResolvedOpenAiProfilesResult, StoredOpenAiProfile } from './openai-profiles.js'
 import {
   APPROVAL_MODES,
   AUTO_COMPACT_MODES,
@@ -65,6 +74,8 @@ export interface ResolvedRuntimeSettings {
   autoCompactThresholdTokens: number
   deepseekApiKey: string
   deepseekBaseUrl: string
+  openaiProfiles: StoredOpenAiProfile[]
+  activeOpenaiProfileId: string
   geminiApiKey: string
   geminiBaseUrl: string
 }
@@ -94,25 +105,11 @@ export class SettingsService implements OnModuleInit {
     await this.resolve()
   }
 
-  getReactiveFollowupSync(): ReactiveFollowupMode {
-    return this.cachedReactiveFollowup
-  }
-
-  getSamplingPresetSync(): LlmSamplingPreset {
-    return this.cachedSamplingPreset
-  }
-
-  getDefaultThinkingLevelSync(): LlmThinkingLevel {
-    return this.cachedThinkingLevel
-  }
-
-  getApprovalModeSync(): ApprovalMode {
-    return this.cachedApprovalMode
-  }
-
-  getPermissionsSync(): AgentPermissionSettings {
-    return this.cachedPermissions
-  }
+  getReactiveFollowupSync(): ReactiveFollowupMode { return this.cachedReactiveFollowup }
+  getSamplingPresetSync(): LlmSamplingPreset { return this.cachedSamplingPreset }
+  getDefaultThinkingLevelSync(): LlmThinkingLevel { return this.cachedThinkingLevel }
+  getApprovalModeSync(): ApprovalMode { return this.cachedApprovalMode }
+  getPermissionsSync(): AgentPermissionSettings { return this.cachedPermissions }
 
   private async readDbMap(): Promise<Map<string, unknown>> {
     const rows = await this.db.select().from(appSettings)
@@ -129,13 +126,17 @@ export class SettingsService implements OnModuleInit {
       })
   }
 
-  async resolve(): Promise<ResolvedRuntimeSettings> {
-    const dbMap = await this.readDbMap()
-    const str = (key: string): string => {
-      const val = dbMap.get(key)
-      return typeof val === 'string' ? val.trim() : ''
-    }
+  private readDbString(dbMap: Map<string, unknown>, key: string): string {
+    const val = dbMap.get(key)
+    return typeof val === 'string' ? val.trim() : ''
+  }
 
+  private resolveFromDbMap(dbMap: Map<string, unknown>): {
+    runtime: ResolvedRuntimeSettings
+    profileBundle: ResolvedOpenAiProfilesResult
+    geminiSource: 'env' | 'db' | 'none'
+  } {
+    const str = (key: string): string => this.readDbString(dbMap, key)
     const envDsKey = process.env.DEEPSEEK_API_KEY?.trim() ?? ''
     const envGmKey = process.env.GEMINI_API_KEY?.trim() ?? ''
     const dbDsKey = str('deepseekApiKey')
@@ -145,10 +146,17 @@ export class SettingsService implements OnModuleInit {
     const dbDsUrl = str('deepseekBaseUrl') || envDsUrl
     const dbGmUrl = str('geminiBaseUrl') || envGmUrl
 
-    const dsPaired = resolvePairedCredential({ dbKey: dbDsKey, dbUrl: dbDsUrl, envKey: envDsKey, envUrl: envDsUrl })
+    const profileBundle = resolveOpenAiProfiles({
+      dbProfilesRaw: dbMap.get('openaiProfiles'),
+      dbActiveId: str('activeOpenaiProfileId'),
+      dbDsKey,
+      dbDsUrl,
+      envDsKey,
+      envDsUrl,
+    })
     const gmPaired = resolvePairedCredential({ dbKey: dbGmKey, dbUrl: dbGmUrl, envKey: envGmKey, envUrl: envGmUrl })
-    const deepseekApiKey = dsPaired.apiKey
-    const deepseekBaseUrl = dsPaired.baseUrl
+    const deepseekApiKey = profileBundle.activeProfile.apiKey
+    const deepseekBaseUrl = profileBundle.activeProfile.baseUrl
     const geminiApiKey = gmPaired.apiKey
     const geminiBaseUrl = gmPaired.baseUrl
 
@@ -157,12 +165,13 @@ export class SettingsService implements OnModuleInit {
       ? 'gemini'
       : rawProvider === 'deepseek'
         ? 'deepseek'
-        : (dbGmKey || envGmKey) && !(dbDsKey || envDsKey)
+        : (dbGmKey || envGmKey) && !(deepseekApiKey || profileBundle.activeProfile.allowNoKey)
           ? 'gemini'
           : 'deepseek'
 
-    const rawFollowup = str('reactiveFollowup') || process.env.REACTIVE_FOLLOWUP?.trim() || 'done-only'
-    const reactiveFollowup = parseReactiveFollowup(rawFollowup)
+    const reactiveFollowup = parseReactiveFollowup(
+      str('reactiveFollowup') || process.env.REACTIVE_FOLLOWUP?.trim() || 'done-only',
+    )
     this.cachedReactiveFollowup = reactiveFollowup
 
     const dbAutoRetry = dbMap.get('autoCritiqueRetry')
@@ -193,33 +202,41 @@ export class SettingsService implements OnModuleInit {
 
     const defaultModel = str('defaultModel')
       || process.env.DEFAULT_MODEL?.trim()
-      || (defaultProvider === 'gemini' ? '' : 'deepseek-chat')
+      || (defaultProvider === 'gemini'
+        ? ''
+        : profileBundle.activeProfile.defaultModel
+          || (isOfficialDeepSeekUrl(deepseekBaseUrl) ? 'deepseek-chat' : ''))
 
     return {
-      defaultProvider,
-      defaultModel,
-      reactiveFollowup,
-      autoCritiqueRetry,
-      samplingPreset,
-      defaultThinkingLevel,
-      approvalMode,
-      permissions,
-      autoCompactMode,
-      autoCompactThresholdTokens,
-      deepseekApiKey,
-      deepseekBaseUrl,
-      geminiApiKey,
-      geminiBaseUrl,
+      runtime: {
+        defaultProvider,
+        defaultModel,
+        reactiveFollowup,
+        autoCritiqueRetry,
+        samplingPreset,
+        defaultThinkingLevel,
+        approvalMode,
+        permissions,
+        autoCompactMode,
+        autoCompactThresholdTokens,
+        deepseekApiKey,
+        deepseekBaseUrl,
+        openaiProfiles: profileBundle.profiles,
+        activeOpenaiProfileId: profileBundle.activeProfileId,
+        geminiApiKey,
+        geminiBaseUrl,
+      },
+      profileBundle,
+      geminiSource: dbGmKey ? 'db' : envGmKey ? 'env' : 'none',
     }
   }
 
-  async resolveEmbedding(): Promise<ResolvedEmbeddingSettings> {
-    const [dbMap, runtime] = await Promise.all([this.readDbMap(), this.resolve()])
-    const str = (key: string): string => {
-      const val = dbMap.get(key)
-      return typeof val === 'string' ? val.trim() : ''
-    }
+  async resolve(): Promise<ResolvedRuntimeSettings> {
+    return this.resolveFromDbMap(await this.readDbMap()).runtime
+  }
 
+  private resolveEmbeddingFromDbMap(dbMap: Map<string, unknown>, runtime: ResolvedRuntimeSettings): ResolvedEmbeddingSettings {
+    const str = (key: string): string => this.readDbString(dbMap, key)
     const provider = parseEmbeddingProvider(
       str('embedding_provider') || process.env.ATELIER_EMBEDDING_PROVIDER?.trim() || 'local-onnx',
     )
@@ -230,55 +247,50 @@ export class SettingsService implements OnModuleInit {
       str('embedding_dtype') || process.env.ATELIER_EMBEDDING_DTYPE?.trim() || 'q8',
     )
     const hfMirror = str('embedding_hf_mirror') || process.env.HF_ENDPOINT?.trim() || ''
-
-    const envEmbKey = process.env.ATELIER_EMBEDDING_API_KEY?.trim() ?? ''
-    const envEmbUrl = (process.env.ATELIER_EMBEDDING_BASE_URL?.trim() ?? '').replace(/\/+$/, '')
-    const dbEmbKey = str('embedding_api_key')
-    const dbEmbUrl = str('embedding_base_url')
-
-    const embPaired = resolvePairedCredential({ dbKey: dbEmbKey, dbUrl: dbEmbUrl, envKey: envEmbKey, envUrl: envEmbUrl })
-    const apiKey = embPaired.apiKey
-    const baseUrl = embPaired.baseUrl
+    const embPaired = resolvePairedCredential({
+      dbKey: str('embedding_api_key'),
+      dbUrl: str('embedding_base_url'),
+      envKey: process.env.ATELIER_EMBEDDING_API_KEY?.trim() ?? '',
+      envUrl: (process.env.ATELIER_EMBEDDING_BASE_URL?.trim() ?? '').replace(/\/+$/, ''),
+    })
 
     return {
       provider,
       model,
       dtype,
       hfMirror,
-      baseUrl,
-      apiKey,
+      baseUrl: embPaired.baseUrl,
+      apiKey: embPaired.apiKey,
       geminiApiKey: runtime.geminiApiKey,
       geminiBaseUrl: runtime.geminiBaseUrl,
     }
   }
 
+  async resolveEmbedding(): Promise<ResolvedEmbeddingSettings> {
+    const dbMap = await this.readDbMap()
+    return this.resolveEmbeddingFromDbMap(dbMap, this.resolveFromDbMap(dbMap).runtime)
+  }
+
   async getPublic(): Promise<PublicSettings> {
     const dbMap = await this.readDbMap()
-    const str = (key: string): string => {
-      const val = dbMap.get(key)
-      return typeof val === 'string' ? val.trim() : ''
-    }
-    const resolved = await this.resolve()
-    const emb = await this.resolveEmbedding()
-    const envDsKey = process.env.DEEPSEEK_API_KEY?.trim() ?? ''
-    const envGmKey = process.env.GEMINI_API_KEY?.trim() ?? ''
-    const dbDsKey = str('deepseekApiKey')
-    const dbGmKey = str('geminiApiKey')
+    const { runtime: resolved, profileBundle, geminiSource } = this.resolveFromDbMap(dbMap)
+    const emb = this.resolveEmbeddingFromDbMap(dbMap, resolved)
 
     const dsStatus: ProviderStatus = {
       id: 'deepseek',
       hasApiKey: resolved.deepseekApiKey !== '',
       apiKeyHint: maskKey(resolved.deepseekApiKey),
       baseUrl: resolved.deepseekBaseUrl,
-      source: dbDsKey ? 'db' : envDsKey ? 'env' : 'none',
+      source: profileBundle.activeSource,
     }
     const gmStatus: ProviderStatus = {
       id: 'gemini',
       hasApiKey: resolved.geminiApiKey !== '',
       apiKeyHint: maskKey(resolved.geminiApiKey),
       baseUrl: resolved.geminiBaseUrl,
-      source: dbGmKey ? 'db' : envGmKey ? 'env' : 'none',
+      source: geminiSource,
     }
+    const openaiProfiles: OpenAiCompatProfileDto[] = profileBundle.publicProfiles
 
     const embeddingPublic: EmbeddingPublicSettings = {
       provider: emb.provider,
@@ -306,6 +318,8 @@ export class SettingsService implements OnModuleInit {
         deepseek: dsStatus,
         gemini: gmStatus,
       },
+      openaiProfiles,
+      activeOpenaiProfileId: profileBundle.activeProfileId,
       database: {
         driver: this.dbMeta.driver,
         pgvector: this.dbMeta.pgvector,
@@ -319,56 +333,38 @@ export class SettingsService implements OnModuleInit {
     if (!input || typeof input !== 'object' || Array.isArray(input)) {
       throw new BadRequestException('请求体必须是 JSON 对象')
     }
-    const current = await this.resolve()
-    const normalizedUrls: Partial<Record<'deepseekBaseUrl' | 'geminiBaseUrl', string>> = {}
-    const urlChecks = [
-      {
-        label: 'DeepSeek',
-        urlKey: 'deepseekBaseUrl' as const,
-        keyKey: 'deepseekApiKey' as const,
-        currentUrl: current.deepseekBaseUrl,
-        currentKey: current.deepseekApiKey,
-      },
-      {
-        label: 'Gemini',
-        urlKey: 'geminiBaseUrl' as const,
-        keyKey: 'geminiApiKey' as const,
-        currentUrl: current.geminiBaseUrl,
-        currentKey: current.geminiApiKey,
-      },
-    ]
-    for (const check of urlChecks) {
-      const rawUrl = input[check.urlKey]
-      const hasNewKey = typeof input[check.keyKey] === 'string' && input[check.keyKey]!.trim() !== ''
-      if (hasNewKey && (typeof rawUrl !== 'string' || rawUrl.trim() === '')) {
-        throw new BadRequestException(`${check.label} 保存 API Key 时必须同时提交 Base URL`)
-      }
-      if (typeof rawUrl !== 'string' || rawUrl.trim() === '') continue
-      let normalized: string
-      try {
-        normalized = normalizeBaseUrl(rawUrl)
-      } catch (err) {
-        throw new BadRequestException(err instanceof Error ? err.message : String(err))
-      }
-      normalizedUrls[check.urlKey] = normalized
-      let currentNormalized = ''
-      try {
-        currentNormalized = normalizeBaseUrl(check.currentUrl)
-      } catch {
-        currentNormalized = ''
-      }
-      try {
-        assertCredentialUrlBinding({
-          hasSavedKey: check.currentKey !== '',
-          savedUrl: currentNormalized,
-          nextUrl: normalized,
-          providedKey: input[check.keyKey],
-          errorMessage: `${check.label} 更换 Base URL 时必须同时填写新的 API Key`,
+    const dbMap = await this.readDbMap()
+    const { runtime: current, profileBundle } = this.resolveFromDbMap(dbMap)
+    const hasProfilesUpdate = input.openaiProfiles !== undefined
+    const validatedProfiles = hasProfilesUpdate
+      ? validateAndMergeOpenAiProfiles({
+          incoming: input.openaiProfiles!,
+          existing: profileBundle.storedProfiles,
+          activeProfileIdInput: input.activeOpenaiProfileId,
+          currentActiveProfileId: current.activeOpenaiProfileId,
         })
-      } catch (err) {
-        throw new BadRequestException(err instanceof Error ? err.message : String(err))
-      }
+      : null
+    const switchedProfile = !hasProfilesUpdate && typeof input.activeOpenaiProfileId === 'string' && input.activeOpenaiProfileId.trim() !== ''
+      ? current.openaiProfiles.find(p => p.id === input.activeOpenaiProfileId!.trim()) ?? null
+      : null
+    const switchedStoredProfile = switchedProfile
+      ? profileBundle.storedProfiles.find(p => p.id === switchedProfile.id) ?? null
+      : null
+    if (!hasProfilesUpdate && typeof input.activeOpenaiProfileId === 'string' && input.activeOpenaiProfileId.trim() !== '' && !switchedProfile) {
+      throw new BadRequestException(`指定的激活配置不存在：${input.activeOpenaiProfileId}`)
     }
+
+    const normalizedUrls = validateLegacyProviderUrls({
+      includeDeepSeek: !hasProfilesUpdate,
+      deepseekBaseUrl: input.deepseekBaseUrl,
+      deepseekApiKey: input.deepseekApiKey,
+      geminiBaseUrl: input.geminiBaseUrl,
+      geminiApiKey: input.geminiApiKey,
+      currentDeepSeekUrl: switchedProfile?.baseUrl ?? current.deepseekBaseUrl,
+      currentDeepSeekKey: switchedProfile?.apiKey ?? current.deepseekApiKey,
+      currentGeminiUrl: current.geminiBaseUrl,
+      currentGeminiKey: current.geminiApiKey,
+    })
 
     // Validate all enum & embedding patches BEFORE writing any settings to DB so a 400 error never leaves partial state.
     if (input.defaultThinkingLevel !== undefined && !THINKING_LEVELS.has(input.defaultThinkingLevel)) {
@@ -400,12 +396,20 @@ export class SettingsService implements OnModuleInit {
       const trimmedModel = input.defaultModel.trim()
       const effectiveProvider = input.defaultProvider === 'deepseek' || input.defaultProvider === 'gemini'
         ? input.defaultProvider
-        : (await this.resolve()).defaultProvider
+        : current.defaultProvider
+      const effectiveBaseUrl = validatedProfiles?.activeProfile.baseUrl
+        ?? switchedProfile?.baseUrl
+        ?? normalizedUrls.deepseekBaseUrl
+        ?? current.deepseekBaseUrl
       if (trimmedModel !== '') {
         await this.upsert('defaultModel', trimmedModel)
-      } else if (effectiveProvider === 'gemini') {
+      } else if (effectiveProvider === 'gemini' || !isOfficialDeepSeekUrl(effectiveBaseUrl)) {
         await this.upsert('defaultModel', '')
       }
+    } else if (switchedProfile?.defaultModel) {
+      await this.upsert('defaultModel', switchedProfile.defaultModel)
+    } else if (validatedProfiles && validatedProfiles.activeProfileId !== current.activeOpenaiProfileId && validatedProfiles.activeProfile.defaultModel) {
+      await this.upsert('defaultModel', validatedProfiles.activeProfile.defaultModel)
     }
     if (input.reactiveFollowup === 'off' || input.reactiveFollowup === 'done-only' || input.reactiveFollowup === 'all') {
       await this.upsert('reactiveFollowup', input.reactiveFollowup)
@@ -436,12 +440,32 @@ export class SettingsService implements OnModuleInit {
     if (input.autoCompactThresholdTokens !== undefined) {
       await this.upsert('autoCompactThresholdTokens', input.autoCompactThresholdTokens)
     }
-    // 空字符串表示保留旧值，只有显式传入非空字符串才更新密钥
-    if (typeof input.deepseekApiKey === 'string' && input.deepseekApiKey.trim() !== '') {
-      await this.upsert('deepseekApiKey', input.deepseekApiKey.trim())
-    }
-    if (normalizedUrls.deepseekBaseUrl !== undefined) {
-      await this.upsert('deepseekBaseUrl', normalizedUrls.deepseekBaseUrl)
+    if (validatedProfiles) {
+      await this.upsert('openaiProfiles', validatedProfiles.profiles)
+      await this.upsert('activeOpenaiProfileId', validatedProfiles.activeProfileId)
+      await this.upsert('deepseekBaseUrl', validatedProfiles.activeProfile.baseUrl)
+      await this.upsert('deepseekApiKey', validatedProfiles.activeProfile.apiKey)
+    } else {
+      if (switchedProfile) {
+        await this.upsert('activeOpenaiProfileId', switchedProfile.id)
+        await this.upsert('deepseekBaseUrl', switchedProfile.baseUrl)
+        await this.upsert('deepseekApiKey', switchedStoredProfile?.apiKey ?? '')
+      }
+      const nextDsKey = typeof input.deepseekApiKey === 'string' && input.deepseekApiKey.trim() !== ''
+        ? input.deepseekApiKey.trim()
+        : undefined
+      if (nextDsKey !== undefined) await this.upsert('deepseekApiKey', nextDsKey)
+      if (normalizedUrls.deepseekBaseUrl !== undefined) await this.upsert('deepseekBaseUrl', normalizedUrls.deepseekBaseUrl)
+      if ((nextDsKey !== undefined || normalizedUrls.deepseekBaseUrl !== undefined) && profileBundle.hasPersistedProfiles) {
+        const targetId = switchedProfile?.id ?? current.activeOpenaiProfileId
+        const synced = syncLegacyDeepSeekToProfiles(
+          profileBundle.storedProfiles,
+          targetId,
+          normalizedUrls.deepseekBaseUrl,
+          nextDsKey,
+        )
+        await this.upsert('openaiProfiles', synced)
+      }
     }
     if (typeof input.geminiApiKey === 'string' && input.geminiApiKey.trim() !== '') {
       await this.upsert('geminiApiKey', input.geminiApiKey.trim())

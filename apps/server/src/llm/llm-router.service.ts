@@ -3,7 +3,7 @@ import type { DiscoverModelsInput, DiscoverModelsResult, LlmProviderId, ModelInf
 import { SettingsService } from '../settings/settings.service.js'
 import { DeepSeekAdapter } from './deepseek.adapter.js'
 import { GeminiAdapter } from './gemini.adapter.js'
-import { assertCredentialUrlBinding, normalizeBaseUrl } from '../llm-target.js'
+import { assertCredentialUrlBinding, isLoopbackBaseUrl, normalizeBaseUrl } from '../llm-target.js'
 import type { LlmAdapter, LlmStreamChunk, LlmTurnInput } from './llm.types.js'
 
 @Injectable()
@@ -31,31 +31,40 @@ export class LlmRouterService {
     const cfg = await this.settings.resolve()
     const provider: LlmProviderId = input.provider === 'gemini' ? 'gemini' : 'deepseek'
     const adapter = this.adapters[provider]
-    const savedKey = provider === 'gemini' ? cfg.geminiApiKey : cfg.deepseekApiKey
-    const savedUrl = provider === 'gemini' ? cfg.geminiBaseUrl : cfg.deepseekBaseUrl
+    let savedKey = provider === 'gemini' ? cfg.geminiApiKey : cfg.deepseekApiKey
+    let savedUrl = provider === 'gemini' ? cfg.geminiBaseUrl : cfg.deepseekBaseUrl
+    if (provider === 'deepseek' && typeof input.profileId === 'string' && input.profileId.trim() !== '') {
+      const matched = cfg.openaiProfiles.find(p => p.id === input.profileId!.trim())
+      savedKey = matched?.apiKey ?? ''
+      savedUrl = matched?.baseUrl ?? ''
+    }
     let baseUrl: string
-    let canonicalSavedUrl: string
+    let canonicalSavedUrl = ''
     try {
-      canonicalSavedUrl = normalizeBaseUrl(savedUrl)
+      canonicalSavedUrl = savedUrl ? normalizeBaseUrl(savedUrl) : ''
       baseUrl = input.baseUrl?.trim() ? normalizeBaseUrl(input.baseUrl) : canonicalSavedUrl
+      if (!baseUrl) return { ok: false, models: [], error: 'Base URL 不能为空' }
     } catch (err) {
       return { ok: false, models: [], error: err instanceof Error ? err.message : String(err) }
     }
 
     const draftKey = input.apiKey?.trim() ?? ''
+    const allowKeylessLoopback = provider === 'deepseek' && isLoopbackBaseUrl(baseUrl)
     try {
       assertCredentialUrlBinding({
-        hasSavedKey: savedKey !== '' || draftKey === '',
+        hasSavedKey: savedKey !== '',
         savedUrl: canonicalSavedUrl,
         nextUrl: baseUrl,
         providedKey: draftKey,
+        allowEmptyKey: Boolean(input.allowNoKey && allowKeylessLoopback),
         errorMessage: '更换 Base URL 时必须重新输入 API Key。',
       })
     } catch (err) {
       return { ok: false, models: [], error: err instanceof Error ? err.message : String(err) }
     }
-    const apiKey = draftKey || savedKey
-    if (apiKey === '') return { ok: false, models: [], error: '请先填写 API Key' }
+    const canReuseSavedKey = savedKey !== '' && baseUrl === canonicalSavedUrl
+    const apiKey = draftKey || (canReuseSavedKey ? savedKey : '')
+    if (apiKey === '' && !allowKeylessLoopback) return { ok: false, models: [], error: '请先填写 API Key' }
     return adapter.discoverModels(apiKey, baseUrl)
   }
 

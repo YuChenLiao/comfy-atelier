@@ -43,6 +43,27 @@ export interface ProviderStatus {
   source: 'env' | 'db' | 'none'
 }
 
+export interface OpenAiCompatProfileDto {
+  id: string
+  name: string
+  baseUrl: string
+  hasApiKey: boolean
+  apiKeyHint: string
+  defaultModel?: string
+  allowNoKey?: boolean
+  source?: 'env' | 'db' | 'none'
+}
+
+export interface OpenAiCompatProfileInput {
+  id?: string
+  name: string
+  baseUrl: string
+  apiKey?: string
+  clearApiKey?: boolean
+  defaultModel?: string
+  allowNoKey?: boolean
+}
+
 export interface PublicSettings {
   defaultProvider: LlmProviderId
   defaultModel: string
@@ -55,6 +76,8 @@ export interface PublicSettings {
   autoCompactMode?: AutoCompactMode
   autoCompactThresholdTokens?: number
   providers: Record<LlmProviderId, ProviderStatus>
+  openaiProfiles?: OpenAiCompatProfileDto[]
+  activeOpenaiProfileId?: string
   database: {
     driver: 'pglite' | 'postgres'
     pgvector: boolean
@@ -78,6 +101,8 @@ export interface UpdateSettingsInput {
   deepseekBaseUrl?: string
   geminiApiKey?: string
   geminiBaseUrl?: string
+  openaiProfiles?: OpenAiCompatProfileInput[]
+  activeOpenaiProfileId?: string
   embedding?: UpdateEmbeddingSettingsRequest
 }
 
@@ -85,6 +110,8 @@ export interface DiscoverModelsInput {
   provider: LlmProviderId
   baseUrl?: string
   apiKey?: string
+  profileId?: string
+  allowNoKey?: boolean
 }
 
 export interface DiscoverModelsResult {

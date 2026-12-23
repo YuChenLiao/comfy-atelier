@@ -1,7 +1,17 @@
 export const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
 
 export function isLoopbackHostname(hostname: string | undefined): boolean {
-  return typeof hostname === 'string' && LOOPBACK_HOSTS.has(hostname)
+  return typeof hostname === 'string' && LOOPBACK_HOSTS.has(hostname.toLowerCase())
+}
+
+export function isLoopbackBaseUrl(raw: string | undefined): boolean {
+  if (typeof raw !== 'string' || raw.trim() === '') return false
+  try {
+    const normalized = normalizeBaseUrl(raw)
+    return isLoopbackHostname(new URL(normalized).hostname)
+  } catch {
+    return false
+  }
 }
 
 /**
