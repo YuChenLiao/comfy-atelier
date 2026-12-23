@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   AdvancePipelineInput, ApproveMemoryProposalInput, AssetItemDto, ConversationDto, GenerationRunDto,
-  LlmProviderId, LlmThinkingLevel, MemoryProposalDto, MessageDto, ModelInfo, PipelineRunDto,
-  PublicSettings, RegionEditInput, WorkbenchStatusDto, WorkflowListItemDto,
+  LlmProviderId, LlmThinkingLevel, MemoryProposalDto, MessageDto, PipelineRunDto,
+  PublicSettings, RegionEditInput,
 } from '@atelier/shared'
 import { api } from '../../api/client.js'
 import { streamChatTurn } from '../../api/sse.js'
@@ -16,6 +16,7 @@ import type { SessionNotifier, SessionNotifyEvent } from './session-notify.js'
 import { useConversationActions } from './useConversationActions.js'
 import { useConversationEvents } from './useConversationEvents.js'
 import { useConversationStreams } from './useConversationStreams.js'
+import { useWorkbenchMeta } from './useWorkbenchMeta.js'
 
 export function useChatSession(opts?: {
   onSkillsMutated?: () => void
@@ -30,8 +31,6 @@ export function useChatSession(opts?: {
   onNotifyRef.current = opts?.onNotify
   const notifier = useMemo(() => createSessionNotifier(onNotifyRef), [])
   const [settings, setSettings] = useState<PublicSettings | null>(null)
-  const [workbench, setWorkbench] = useState<WorkbenchStatusDto | null>(null)
-  const [models, setModels] = useState<ModelInfo[]>([])
   const [conversations, setConversations] = useState<ConversationDto[]>([])
   const [activeId, setActiveId] = useState<string | null>(null)
   const [messages, setMessages] = useState<MessageDto[]>([])
@@ -39,7 +38,6 @@ export function useChatSession(opts?: {
   const [pipelines, setPipelines] = useState<PipelineRunDto[]>([])
   const [memoryProposals, setMemoryProposals] = useState<MemoryProposalDto[]>([])
   const [jobsVersion, setJobsVersion] = useState(0)
-  const [workflows, setWorkflows] = useState<WorkflowListItemDto[]>([])
   const [latestAsset, setLatestAsset] = useState<AssetItemDto | null>(null)
 
   const [provider, setProvider] = useState<LlmProviderId>('deepseek')
@@ -69,16 +67,11 @@ export function useChatSession(opts?: {
   conversationsRef.current = conversations
   isLoadingRef.current = isLoadingConversation
 
-  const refreshModels = useCallback(async () => {
-    const res = await api.listModels().catch(() => ({ models: [] }))
-    setModels(res.models)
-    if (res.models.length > 0) setModel(prev => prev || res.models.find(m => m.provider === providerRef.current)?.id || '')
-  }, [])
+  const {
+    workbench, setWorkbench, models, workflows, setWorkflows,
+    refreshModels, refreshWorkflows, refreshWorkbench,
+  } = useWorkbenchMeta({ providerRef, setModel })
   const refreshConversations = useCallback(async () => { const convList = await api.listConversations().catch(() => null); if (convList) setConversations(convList.conversations) }, [])
-  const refreshWorkbench = useCallback(() => {
-    void api.getWorkbenchStatus().then(setWorkbench).catch(() => {})
-    void api.listWorkflows().then(r => setWorkflows(r.workflows)).catch(() => {})
-  }, [])
 
   useEffect(() => {
     void (async () => {
@@ -94,14 +87,14 @@ export function useChatSession(opts?: {
         setThinkingLevel(cfg.defaultThinkingLevel ?? 'auto')
         setConversations(convList.conversations)
         setWorkbench(wb)
-        void api.listWorkflows().then(r => setWorkflows(r.workflows)).catch(() => {})
+        refreshWorkflows()
         if (convList.conversations.length > 0) setActiveId(convList.conversations[0]!.id)
         await refreshModels()
       } catch (err) {
         setErrorBanner(`连接后端服务失败：${err instanceof Error ? err.message : String(err)}`)
       }
     })()
-  }, [refreshModels])
+  }, [refreshModels, refreshWorkflows, setWorkbench])
 
   useEffect(() => {
     if (!activeId) {

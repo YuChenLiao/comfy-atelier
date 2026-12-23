@@ -16,6 +16,7 @@ import type {
 } from '@atelier/shared'
 import { api } from '../../api/client.js'
 import { Banner, PanelHeader, useTransientMessage } from '../../components/index.js'
+import { useDomainVersion } from '../../state/query-cache.js'
 import {
   groupsToExpandForAudit,
   groupWorkflows,
@@ -88,6 +89,9 @@ export function WorkflowsPanel({
   const openCardRef = useRef(openCard)
   openCardRef.current = openCard
 
+  const domainVersion = useDomainVersion('workflows')
+  const effectiveRefresh = refreshVersion + domainVersion
+
   useEffect(() => {
     let cancelled = false
     setAudit(null)
@@ -100,7 +104,7 @@ export function WorkflowsPanel({
       }).catch(() => {})
     }
     return () => { cancelled = true }
-  }, [load, refreshVersion, runninghubMode])
+  }, [load, effectiveRefresh, runninghubMode])
 
   useEffect(() => {
     if (items.length === 0) return

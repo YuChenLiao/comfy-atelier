@@ -5,10 +5,9 @@ import { ChunkErrorBoundary } from './components/index.js'
 import { AssetsPanel } from './features/assets/index.js'
 import { KnowledgePanel } from './features/knowledge/index.js'
 import { RightPanelSlot } from './features/layout/index.js'
-import type { RightPanelTab } from './features/layout/index.js'
 import { MaterialsPanel } from './features/materials/index.js'
 import type { MaterialRefSelection } from './features/materials/index.js'
-import type { DirectRunDraft } from './features/runs/index.js'
+import { useWorkbenchUiStore } from './state/workbench-ui-store.js'
 
 const ComputePanel = lazy(() => import('./features/compute/index.js').then(m => ({ default: m.ComputePanel })))
 const WorkflowsPanel = lazy(() => import('./features/workflows/index.js').then(m => ({ default: m.WorkflowsPanel })))
@@ -25,28 +24,14 @@ function PanelLoadingFallback() {
 interface AppRightPanelProps {
   workbench: WorkbenchStatusDto | null
   runsCount: number
-  activeTab: RightPanelTab
-  expanded: boolean
   isBusy: boolean
   latestAsset: AssetItemDto | null
   runninghubMode: boolean
-  materialsRefreshVersion: number
-  workflowsRefreshVersion: number
-  ragRefreshVersion: number
-  computeRefreshVersion: number
-  onTabChange: (tab: RightPanelTab) => void
-  onToggleExpand: () => void
-  onCollapseExpand: () => void
-  onClose: () => void
-  onOpenAssetLightbox: (asset: AssetItemDto) => void
   onRerunAsset: (asset: AssetItemDto) => void
-  onDirectRun: (draft: DirectRunDraft) => void
   onAddAssetToChat: (asset: AssetItemDto) => void
-  onSaveAssetAsMaterial: (asset: AssetItemDto) => void
   onAddMaterialToChat: (sel: MaterialRefSelection) => void
   onUseWorkflowInChat: (workflowId: string) => void
   onRefreshWorkbench: () => void
-  onOpenEmbeddingSettings: () => void
   onOpenAssetById: (assetId: string) => void
   onOpenMaterialByRef: (ref: string, kind: 'entry' | 'collection') => void
   onComputeChanged: () => void
@@ -56,60 +41,56 @@ interface AppRightPanelProps {
 export function AppRightPanel({
   workbench,
   runsCount,
-  activeTab,
-  expanded,
   isBusy,
   latestAsset,
   runninghubMode,
-  materialsRefreshVersion,
-  workflowsRefreshVersion,
-  ragRefreshVersion,
-  computeRefreshVersion,
-  onTabChange,
-  onToggleExpand,
-  onCollapseExpand,
-  onClose,
-  onOpenAssetLightbox,
   onRerunAsset,
-  onDirectRun,
   onAddAssetToChat,
-  onSaveAssetAsMaterial,
   onAddMaterialToChat,
   onUseWorkflowInChat,
   onRefreshWorkbench,
-  onOpenEmbeddingSettings,
   onOpenAssetById,
   onOpenMaterialByRef,
   onComputeChanged,
   onRunConfigSettingsSync,
 }: AppRightPanelProps) {
+  const activeTab = useWorkbenchUiStore(s => s.rightPanelTab)
+  const expanded = useWorkbenchUiStore(s => s.galleryExpanded)
+  const setRightPanelTab = useWorkbenchUiStore(s => s.setRightPanelTab)
+  const toggleGalleryExpanded = useWorkbenchUiStore(s => s.toggleGalleryExpanded)
+  const setGalleryExpanded = useWorkbenchUiStore(s => s.setGalleryExpanded)
+  const setRightPanelOpen = useWorkbenchUiStore(s => s.setRightPanelOpen)
+  const setLightbox = useWorkbenchUiStore(s => s.setLightbox)
+  const setDirectRunDraft = useWorkbenchUiStore(s => s.setDirectRunDraft)
+  const setSaveAssetTarget = useWorkbenchUiStore(s => s.setSaveAssetTarget)
+  const openSettings = useWorkbenchUiStore(s => s.openSettings)
+
   return (
     <RightPanelSlot
       workbench={workbench}
       runsCount={runsCount}
       activeTab={activeTab}
       expanded={expanded}
-      onTabChange={onTabChange}
-      onCollapseExpand={onCollapseExpand}
-      onClose={onClose}
+      onTabChange={setRightPanelTab}
+      onCollapseExpand={() => setGalleryExpanded(false)}
+      onClose={() => setRightPanelOpen(false)}
       gallerySlot={(
         <AssetsPanel
           expanded={expanded}
           disabled={isBusy}
           latestAsset={latestAsset}
-          onToggleExpand={onToggleExpand}
-          onOpenLightbox={onOpenAssetLightbox}
+          onToggleExpand={toggleGalleryExpanded}
+          onOpenLightbox={asset => setLightbox({ kind: 'asset', asset })}
           onRerunAsset={onRerunAsset}
-          onDirectRunAsset={asset => onDirectRun({ workflowId: asset.workflowId, initialVars: asset.vars, sourceAssetId: asset.id })}
+          onDirectRunAsset={asset => setDirectRunDraft({ workflowId: asset.workflowId, initialVars: asset.vars, sourceAssetId: asset.id })}
           onAddToChat={onAddAssetToChat}
-          onSaveAsMaterial={onSaveAssetAsMaterial}
+          onSaveAsMaterial={setSaveAssetTarget}
         />
       )}
       materialsSlot={(
         <MaterialsPanel
           expanded={expanded}
-          refreshVersion={materialsRefreshVersion}
-          onToggleExpand={onToggleExpand}
+          onToggleExpand={toggleGalleryExpanded}
           onAddMaterialToChat={onAddMaterialToChat}
         />
       )}
@@ -118,12 +99,11 @@ export function AppRightPanel({
           <Suspense fallback={<PanelLoadingFallback />}>
             <WorkflowsPanel
               expanded={expanded}
-              refreshVersion={workflowsRefreshVersion}
               workflowBundleCap={workbench?.capabilities.workflowBundle !== false}
               runninghubMode={runninghubMode}
-              onToggleExpand={onToggleExpand}
+              onToggleExpand={toggleGalleryExpanded}
               onUseInChat={onUseWorkflowInChat}
-              onDirectRun={(workflowId, title) => onDirectRun({ workflowId, title })}
+              onDirectRun={(workflowId, title) => setDirectRunDraft({ workflowId, title })}
               onWorkflowsChanged={onRefreshWorkbench}
             />
           </Suspense>
@@ -133,9 +113,8 @@ export function AppRightPanel({
         <KnowledgePanel
           active={activeTab === 'knowledge'}
           expanded={expanded}
-          refreshVersion={ragRefreshVersion}
-          onToggleExpand={onToggleExpand}
-          onOpenEmbeddingSettings={onOpenEmbeddingSettings}
+          onToggleExpand={toggleGalleryExpanded}
+          onOpenEmbeddingSettings={() => openSettings('embedding')}
           onUseWorkflow={onUseWorkflowInChat}
           onOpenAssetById={onOpenAssetById}
           onOpenMaterialByRef={onOpenMaterialByRef}
@@ -146,8 +125,7 @@ export function AppRightPanel({
           <Suspense fallback={<PanelLoadingFallback />}>
             <ComputePanel
               expanded={expanded}
-              refreshVersion={computeRefreshVersion}
-              onToggleExpand={onToggleExpand}
+              onToggleExpand={toggleGalleryExpanded}
               onComputeChanged={onComputeChanged}
               onRunConfigSettingsSync={onRunConfigSettingsSync}
             />

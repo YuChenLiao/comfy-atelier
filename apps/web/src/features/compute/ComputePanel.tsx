@@ -23,6 +23,7 @@ import type {
 } from '@atelier/shared'
 import { api } from '../../api/client.js'
 import { Banner, InlineConfirm, PanelHeader } from '../../components/index.js'
+import { useDomainVersion } from '../../state/query-cache.js'
 import { authSummaryLabel, providerLabel } from './cloud-presets.js'
 import { CloudProfileModal } from './CloudProfileModal.js'
 import { RunConfigSection } from './RunConfigSection.js'
@@ -78,9 +79,12 @@ export function ComputePanel({
     }
   }, [])
 
+  const domainVersion = useDomainVersion('compute')
+  const effectiveRefresh = refreshVersion + domainVersion
+
   useEffect(() => {
     void reload()
-  }, [reload, refreshVersion])
+  }, [reload, effectiveRefresh])
 
   const handleActivate = async (profileId: string | null, label: string): Promise<void> => {
     setBusyKey(profileId ?? '__local__')

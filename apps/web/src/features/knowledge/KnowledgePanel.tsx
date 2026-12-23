@@ -17,6 +17,7 @@ import type {
 } from '@atelier/shared'
 import { api } from '../../api/client.js'
 import { Banner, PanelHeader } from '../../components/index.js'
+import { useDomainVersion } from '../../state/query-cache.js'
 import { KnowledgeIndexCard } from './KnowledgeIndexCard.js'
 import { RAG_MODE_SHORT_LABELS, RagHitCard } from './RagHitCard.js'
 
@@ -96,13 +97,16 @@ export function KnowledgePanel({
     }
   }, [])
 
+  const domainVersion = useDomainVersion('rag')
+  const effectiveRefresh = refreshVersion + domainVersion
+
   useEffect(() => {
     if (!active) {
       abortRef.current?.abort()
       return
     }
     void fetchStatus(false)
-  }, [active, refreshVersion, fetchStatus])
+  }, [active, effectiveRefresh, fetchStatus])
 
   const shouldPoll = active && (
     status?.sync.running === true

@@ -8,6 +8,7 @@ import type {
 } from '@atelier/shared'
 import { api } from '../../api/client.js'
 import { Banner, useTransientMessage } from '../../components/index.js'
+import { useDomainVersion } from '../../state/query-cache.js'
 import { CollectionEditorModal } from './CollectionEditorModal.js'
 import { CollectionGrid } from './CollectionGrid.js'
 import { collectionToRefSelection, entryToRefSelection } from './crop-style.js'
@@ -107,9 +108,12 @@ export function MaterialsPanel({
     }
   }, [activePack, query, showToast])
 
+  const domainVersion = useDomainVersion('materials')
+  const effectiveRefresh = refreshVersion + domainVersion
+
   useEffect(() => {
     void refreshPacks().catch(() => {})
-  }, [refreshPacks, refreshVersion])
+  }, [refreshPacks, effectiveRefresh])
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -117,7 +121,7 @@ export function MaterialsPanel({
       else void fetchEntries(0, false)
     }, 180)
     return () => clearTimeout(timer)
-  }, [viewMode, fetchEntries, fetchCollections, refreshVersion])
+  }, [viewMode, fetchEntries, fetchCollections, effectiveRefresh])
 
   const refreshAll = useCallback(() => {
     void refreshPacks().catch(() => {})

@@ -3,8 +3,6 @@ import type {
   AssetItemDto,
   AssetRefPart,
   GenerationRunDto,
-  MaterialCollectionHitDto,
-  MaterialHitDto,
   MaterialRefPart,
   RunArtifact,
 } from '@atelier/shared'
@@ -12,19 +10,11 @@ import { api } from './api/client.js'
 import type { ComposerHandle } from './features/chat/index.js'
 import type { MaterialRefSelection } from './features/materials/index.js'
 import { resolveRunArtifactsToAssets } from './features/runs/index.js'
-import type { BatchAddToChatOutcome, LightboxState, RegionEditDraft } from './features/runs/index.js'
+import type { BatchAddToChatOutcome, RegionEditDraft } from './features/runs/index.js'
+import { useWorkbenchUiStore } from './state/workbench-ui-store.js'
 
 interface UseAppMediaHandlersArgs {
   activeId: string | null
-  galleryExpanded: boolean
-  lightboxRef: RefObject<LightboxState | null>
-  setGalleryExpanded: Dispatch<SetStateAction<boolean>>
-  setLightbox: Dispatch<SetStateAction<LightboxState | null>>
-  setSaveAssetTarget: Dispatch<SetStateAction<AssetItemDto | null>>
-  setMaterialDetail: Dispatch<SetStateAction<{
-    entry?: MaterialHitDto
-    collection?: MaterialCollectionHitDto
-  } | null>>
   setRunsByPromptId: Dispatch<SetStateAction<Map<string, GenerationRunDto>>>
   setErrorBanner: Dispatch<SetStateAction<string>>
   composerRef: RefObject<ComposerHandle | null>
@@ -32,16 +22,15 @@ interface UseAppMediaHandlersArgs {
 
 export function useAppMediaHandlers({
   activeId,
-  galleryExpanded,
-  lightboxRef,
-  setGalleryExpanded,
-  setLightbox,
-  setSaveAssetTarget,
-  setMaterialDetail,
   setRunsByPromptId,
   setErrorBanner,
   composerRef,
 }: UseAppMediaHandlersArgs) {
+  const collapseIfExpanded = (): void => {
+    const ui = useWorkbenchUiStore.getState()
+    if (ui.galleryExpanded) ui.setGalleryExpanded(false)
+  }
+
   const handleStarToggle = async (promptId: string, starred: boolean): Promise<boolean> => {
     try {
       const updated = await api.toggleStar(promptId, starred)
@@ -55,32 +44,35 @@ export function useAppMediaHandlers({
 
   const handleAssetFavoriteToggle = async (asset: AssetItemDto): Promise<void> => {
     const updated = await api.toggleAssetFavorite(asset.id, !asset.favorite)
-    setLightbox(prev => (prev?.kind === 'asset' && prev.asset.id === updated.id ? { kind: 'asset', asset: updated } : prev))
+    useWorkbenchUiStore.getState().setLightbox(prev =>
+      (prev?.kind === 'asset' && prev.asset.id === updated.id ? { kind: 'asset', asset: updated } : prev),
+    )
   }
 
   const handleAddAssetToChat = (asset: AssetItemDto): void => {
     composerRef.current?.addAssetRef(asset)
-    if (galleryExpanded) setGalleryExpanded(false)
+    collapseIfExpanded()
   }
 
   const handleApplyRegionEdit = (draft: RegionEditDraft, instruction?: string): void => {
     const added = composerRef.current?.addRegionEdit(draft)
     if (added && instruction) composerRef.current?.insertText(instruction)
-    setLightbox(null)
-    if (galleryExpanded) setGalleryExpanded(false)
+    useWorkbenchUiStore.getState().setLightbox(null)
+    collapseIfExpanded()
   }
 
   const handleAddMaterialToChat = (selection: MaterialRefSelection): void => {
     composerRef.current?.addMaterialRef(selection)
-    if (galleryExpanded) setGalleryExpanded(false)
+    collapseIfExpanded()
   }
 
   const handleUseWorkflowInChat = (workflowId: string): void => {
     composerRef.current?.insertText(`请使用工作流 ${workflowId}：`)
-    if (galleryExpanded) setGalleryExpanded(false)
+    collapseIfExpanded()
   }
 
   const handleOpenMaterialByRef = (ref: string, kind: 'entry' | 'collection'): void => {
+    const { setMaterialDetail } = useWorkbenchUiStore.getState()
     if (kind === 'collection') {
       void api.getMaterialCollection(ref).then(res => {
         setMaterialDetail({ collection: res.collection })
@@ -134,13 +126,14 @@ export function useAppMediaHandlers({
       if (!first) {
         return { ok: false, error: '该成图尚未入库或已被移入回收站，暂时无法存为个人素材' }
       }
-      const cur = lightboxRef.current
+      const ui = useWorkbenchUiStore.getState()
+      const cur = ui.lightbox
       const stillViewingSame = cur?.kind === 'run'
         && cur.items[cur.index]?.promptId === promptId
         && cur.items[cur.index]?.artifact.path === artifact.path
       if (!stillViewingSame) return { ok: true }
-      setLightbox(null)
-      setSaveAssetTarget(first)
+      ui.setLightbox(null)
+      ui.setSaveAssetTarget(first)
       return { ok: true }
     } catch (err) {
       return { ok: false, error: `无法打开素材保存弹窗：${err instanceof Error ? err.message : String(err)}` }
@@ -149,7 +142,7 @@ export function useAppMediaHandlers({
 
   const handleOpenAssetById = (assetId: string): void => {
     void api.inspectAsset(assetId).then(inspected => {
-      setLightbox({
+      useWorkbenchUiStore.getState().setLightbox({
         kind: 'asset',
         asset: {
           id: inspected.assetId,

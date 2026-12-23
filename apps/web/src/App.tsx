@@ -1,50 +1,43 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { QueryClientProvider } from '@tanstack/react-query'
 import { Upload } from 'lucide-react'
-import type { AssetItemDto, MaterialCollectionHitDto, MaterialHitDto, MemoryProposalDto } from '@atelier/shared'
+import type { MemoryProposalDto } from '@atelier/shared'
 import { api } from './api/client.js'
 import { ChunkErrorBoundary } from './components/index.js'
 import { buildContextBreakdown, ChatTimeline, Composer, useAutoCompact, useChatSession, useQueuedFollowup } from './features/chat/index.js'
 import type { ComposerHandle } from './features/chat/index.js'
 import { Sidebar, TopStatusBar, useDesktopNotifications } from './features/layout/index.js'
-import type { AtelierTheme, RightPanelTab } from './features/layout/index.js'
 import { usePromptsState } from './features/prompts/index.js'
-import type { DirectRunDraft, LightboxState } from './features/runs/index.js'
-import type { SettingsModalTab } from './features/settings/index.js'
 import { AppModals } from './AppModals.js'
 import { AppRightPanel } from './AppRightPanel.js'
+import { appQueryClient, invalidateDomains } from './state/query-cache.js'
+import { useWorkbenchUiStore } from './state/workbench-ui-store.js'
 import { useAppMediaHandlers } from './useAppMediaHandlers.js'
 
 const CommandPalette = lazy(() => import('./features/commands/index.js').then(m => ({ default: m.CommandPalette })))
 
-function readStorage(key: string): string | null {
-  try { return localStorage.getItem(key) } catch { return null }
-}
-
-export function App() {
+function AppShell() {
   const prompts = usePromptsState()
-  const [settingsOpen, setSettingsOpen] = useState(false)
-  const [settingsTab, setSettingsTab] = useState<SettingsModalTab>('llm')
-  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false)
-  const [usageDashboardOpen, setUsageDashboardOpen] = useState(false)
-  const [lightbox, setLightbox] = useState<LightboxState | null>(null)
-  const [theme, setTheme] = useState<AtelierTheme>(() => (readStorage('atelier-theme') === 'dark' ? 'dark' : 'light'))
-  const [rightPanelOpen, setRightPanelOpen] = useState<boolean>(() => readStorage('atelier-right-panel') !== 'closed')
-  const [rightPanelTab, setRightPanelTab] = useState<RightPanelTab>('gallery')
-  const [galleryExpanded, setGalleryExpanded] = useState(false)
-  const [materialsRefreshVersion, setMaterialsRefreshVersion] = useState(0)
-  const [workflowsRefreshVersion, setWorkflowsRefreshVersion] = useState(0)
-  const [ragRefreshVersion, setRagRefreshVersion] = useState(0)
-  const [computeRefreshVersion, setComputeRefreshVersion] = useState(0)
-  const [saveAssetTarget, setSaveAssetTarget] = useState<AssetItemDto | null>(null)
-  const [directRunDraft, setDirectRunDraft] = useState<DirectRunDraft | null>(null)
-  const [materialDetail, setMaterialDetail] = useState<{ entry?: MaterialHitDto; collection?: MaterialCollectionHitDto } | null>(null)
+  const theme = useWorkbenchUiStore(s => s.theme)
+  const rightPanelOpen = useWorkbenchUiStore(s => s.rightPanelOpen)
+  const commandPaletteOpen = useWorkbenchUiStore(s => s.commandPaletteOpen)
+  const toggleTheme = useWorkbenchUiStore(s => s.toggleTheme)
+  const toggleRightPanel = useWorkbenchUiStore(s => s.toggleRightPanel)
+  const openRightPanelTab = useWorkbenchUiStore(s => s.openRightPanelTab)
+  const openSettings = useWorkbenchUiStore(s => s.openSettings)
+  const setCommandPaletteOpen = useWorkbenchUiStore(s => s.setCommandPaletteOpen)
+  const setUsageDashboardOpen = useWorkbenchUiStore(s => s.setUsageDashboardOpen)
+  const setLightbox = useWorkbenchUiStore(s => s.setLightbox)
+  const setDirectRunDraft = useWorkbenchUiStore(s => s.setDirectRunDraft)
+
   const [isDraggingFiles, setIsDraggingFiles] = useState(false)
-  const openSettings = (tab: SettingsModalTab): void => { setSettingsTab(tab); setSettingsOpen(true) }
+
   const handleMemoryApplied = (proposal: MemoryProposalDto): void => {
-    if (proposal.targetType === 'workflow_skill') { setWorkflowsRefreshVersion(v => v + 1); setRagRefreshVersion(v => v + 1) }
-    else if (proposal.targetType === 'skill_reference') { void prompts.refresh() }
-    else if (proposal.targetType === 'personal_material') { setMaterialsRefreshVersion(v => v + 1); setRagRefreshVersion(v => v + 1) }
+    if (proposal.targetType === 'workflow_skill') invalidateDomains('workflows', 'rag')
+    else if (proposal.targetType === 'skill_reference') void prompts.refresh()
+    else if (proposal.targetType === 'personal_material') invalidateDomains('materials', 'rag')
   }
+
   const desktopNotify = useDesktopNotifications()
   const session = useChatSession({
     onSkillsMutated: () => { void prompts.refresh() },
@@ -54,14 +47,18 @@ export function App() {
       onClick: ev.conversationId ? () => session.selectConversation(ev.conversationId!) : undefined,
     }),
   })
+
   const stopCurrentTurn = (): void => {
     session.streams.abortStream(session.activeId)
     if (session.activeId) void api.abortConversationTurn(session.activeId).catch(() => {})
   }
   const steerAbortTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set())
-  useEffect(() => () => {
-    for (const t of steerAbortTimersRef.current) clearTimeout(t)
-    steerAbortTimersRef.current.clear()
+  useEffect(() => {
+    const timers = steerAbortTimersRef.current
+    return () => {
+      for (const t of timers) clearTimeout(t)
+      timers.clear()
+    }
   }, [])
   const gracefulStopForSteer = (): void => {
     const cid = session.activeId
@@ -73,6 +70,7 @@ export function App() {
     }, 2500)
     steerAbortTimersRef.current.add(timer)
   }
+
   const queued = useQueuedFollowup({
     activeConversationId: session.activeId,
     isStreaming: session.streams.isStreaming,
@@ -82,12 +80,10 @@ export function App() {
       ? session.sendMessage(draft.text, draft.attachments, draft.assetIds, draft.materialPayloads, draft.regionPayloads)
       : false),
   })
-  const closeCommandPalette = useCallback(() => setCommandPaletteOpen(false), [])
+  const closeCommandPalette = useCallback(() => setCommandPaletteOpen(false), [setCommandPaletteOpen])
 
   const composerRef = useRef<ComposerHandle | null>(null)
   const dragDepthRef = useRef(0)
-  const lightboxRef = useRef<LightboxState | null>(null)
-  lightboxRef.current = lightbox
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark')
@@ -100,7 +96,7 @@ export function App() {
 
   useEffect(() => {
     setLightbox(prev => (prev?.kind === 'run' ? null : prev))
-  }, [session.activeId])
+  }, [session.activeId, setLightbox])
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent): void => {
@@ -108,7 +104,6 @@ export function App() {
         e.preventDefault()
         setCommandPaletteOpen(prev => {
           if (prev) return false
-          // Do not stack over an already-open blocking dialog (Settings, Lightbox, DirectRun, etc.)
           if (document.querySelector('[role="dialog"][aria-modal="true"]')) return false
           return true
         })
@@ -116,20 +111,25 @@ export function App() {
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [])
+  }, [setCommandPaletteOpen])
 
   const media = useAppMediaHandlers({
-    activeId: session.activeId, galleryExpanded, lightboxRef, setGalleryExpanded, setLightbox,
-    setSaveAssetTarget, setMaterialDetail, setRunsByPromptId: session.setRunsByPromptId,
-    setErrorBanner: session.setErrorBanner, composerRef,
+    activeId: session.activeId,
+    setRunsByPromptId: session.setRunsByPromptId,
+    setErrorBanner: session.setErrorBanner,
+    composerRef,
   })
 
   const desktopNotifyProp = {
-    enabled: desktopNotify.enabled, supported: desktopNotify.supported, statusNote: desktopNotify.statusNote,
+    enabled: desktopNotify.enabled,
+    supported: desktopNotify.supported,
+    statusNote: desktopNotify.statusNote,
     onToggle: () => { void desktopNotify.toggle() },
   }
-  const handleOpenComputePanel = (): void => { setGalleryExpanded(false); setRightPanelOpen(true); setRightPanelTab('compute') }
-  const handleComputeChanged = (): void => { void session.refreshWorkbench(); setWorkflowsRefreshVersion(v => v + 1); setComputeRefreshVersion(v => v + 1) }
+  const handleComputeChanged = (): void => {
+    void session.refreshWorkbench()
+    invalidateDomains('workflows', 'compute')
+  }
 
   const runninghubMode = session.workbench?.activeCloudProvider === 'runninghub' || session.workbench?.capabilities.objectInfo === false
   const activeConversation = session.conversations.find(c => c.id === session.activeId) ?? null
@@ -177,24 +177,18 @@ export function App() {
         className="relative flex min-w-0 flex-1 flex-col bg-[var(--at-canvas)]"
         onDragEnter={e => {
           if (!e.dataTransfer.types.includes('Files')) return
-          e.preventDefault()
-          dragDepthRef.current += 1
-          setIsDraggingFiles(true)
+          e.preventDefault(); dragDepthRef.current += 1; setIsDraggingFiles(true)
         }}
-        onDragOver={e => {
-          if (e.dataTransfer.types.includes('Files')) e.preventDefault()
-        }}
+        onDragOver={e => { if (e.dataTransfer.types.includes('Files')) e.preventDefault() }}
         onDragLeave={e => {
           if (!e.dataTransfer.types.includes('Files')) return
           dragDepthRef.current = Math.max(0, dragDepthRef.current - 1)
           if (dragDepthRef.current === 0) setIsDraggingFiles(false)
         }}
         onDrop={e => {
-          dragDepthRef.current = 0
-          setIsDraggingFiles(false)
+          dragDepthRef.current = 0; setIsDraggingFiles(false)
           if (e.dataTransfer.files.length > 0) {
-            e.preventDefault()
-            void composerRef.current?.addFiles(e.dataTransfer.files)
+            e.preventDefault(); void composerRef.current?.addFiles(e.dataTransfer.files)
           }
         }}
       >
@@ -212,11 +206,11 @@ export function App() {
           workbench={session.workbench}
           theme={theme}
           rightPanelOpen={rightPanelOpen}
-          onToggleTheme={() => setTheme(prev => (prev === 'dark' ? 'light' : 'dark'))}
-          onToggleRightPanel={() => { setRightPanelOpen(prev => !prev); setGalleryExpanded(false) }}
+          onToggleTheme={toggleTheme}
+          onToggleRightPanel={toggleRightPanel}
           onRefreshWorkbench={session.refreshWorkbench}
-          onWorkflowsBootstrapped={() => setWorkflowsRefreshVersion(v => v + 1)}
-          onOpenComputePanel={handleOpenComputePanel}
+          onWorkflowsBootstrapped={() => invalidateDomains('workflows')}
+          onOpenComputePanel={() => openRightPanelTab('compute')}
           onComputeChanged={handleComputeChanged}
           activeModeBadge={showModeBadge ? { modeId: activeModeId, modeName: activeConversation?.modeName || activeModeMeta?.name || activeModeId, description: activeModeMeta?.description } : null}
           onExitModeCreator={() => void session.createConversation(false)}
@@ -240,20 +234,11 @@ export function App() {
             <span className="min-w-0 flex-1">{session.errorBanner}</span>
             <div className="flex shrink-0 items-center gap-1.5">
               {!session.isBusy && session.messages.some(m => m.role === 'user' && m.parts.some(p => p.type !== 'notice')) && (
-                <button
-                  type="button"
-                  onClick={() => void session.regenerateTurn()}
-                  className="rounded-md border border-rose-500/35 bg-rose-500/15 px-2 py-0.5 text-[11px] font-medium hover:bg-rose-500/25"
-                >
+                <button type="button" onClick={() => void session.regenerateTurn()} className="rounded-md border border-rose-500/35 bg-rose-500/15 px-2 py-0.5 text-[11px] font-medium hover:bg-rose-500/25">
                   重试本轮
                 </button>
               )}
-              <button
-                type="button"
-                aria-label="关闭提示"
-                onClick={() => session.setErrorBanner('')}
-                className="rounded-md px-1.5 py-0.5 text-[11px] opacity-75 hover:bg-rose-500/20 hover:opacity-100"
-              >
+              <button type="button" aria-label="关闭提示" onClick={() => session.setErrorBanner('')} className="rounded-md px-1.5 py-0.5 text-[11px] opacity-75 hover:bg-rose-500/20 hover:opacity-100">
                 ×
               </button>
             </div>
@@ -366,28 +351,14 @@ export function App() {
         <AppRightPanel
           workbench={session.workbench}
           runsCount={session.runsByPromptId.size}
-          activeTab={rightPanelTab}
-          expanded={galleryExpanded}
           isBusy={session.isBusy}
           latestAsset={session.latestAsset}
           runninghubMode={runninghubMode}
-          materialsRefreshVersion={materialsRefreshVersion}
-          workflowsRefreshVersion={workflowsRefreshVersion}
-          ragRefreshVersion={ragRefreshVersion}
-          computeRefreshVersion={computeRefreshVersion}
-          onTabChange={setRightPanelTab}
-          onToggleExpand={() => setGalleryExpanded(v => !v)}
-          onCollapseExpand={() => setGalleryExpanded(false)}
-          onClose={() => { setGalleryExpanded(false); setRightPanelOpen(false) }}
-          onOpenAssetLightbox={asset => setLightbox({ kind: 'asset', asset })}
           onRerunAsset={session.rerunAsset}
-          onDirectRun={setDirectRunDraft}
           onAddAssetToChat={media.handleAddAssetToChat}
-          onSaveAssetAsMaterial={asset => setSaveAssetTarget(asset)}
           onAddMaterialToChat={media.handleAddMaterialToChat}
           onUseWorkflowInChat={media.handleUseWorkflowInChat}
           onRefreshWorkbench={session.refreshWorkbench}
-          onOpenEmbeddingSettings={() => openSettings('embedding')}
           onOpenAssetById={media.handleOpenAssetById}
           onOpenMaterialByRef={media.handleOpenMaterialByRef}
           onComputeChanged={handleComputeChanged}
@@ -398,18 +369,9 @@ export function App() {
       <AppModals
         activeConversationId={session.activeId}
         isBusy={session.isBusy}
-        lightbox={lightbox}
         runsByPromptId={session.runsByPromptId}
         liveStatusByPromptId={session.liveStatusByPromptId}
-        directRunDraft={directRunDraft}
-        saveAssetTarget={saveAssetTarget}
-        materialDetail={materialDetail}
-        usageDashboardOpen={usageDashboardOpen}
-        onCloseUsageDashboard={() => setUsageDashboardOpen(false)}
-        settingsOpen={settingsOpen}
         settings={session.settings}
-        settingsTab={settingsTab}
-        onCloseSettings={() => setSettingsOpen(false)}
         onSavedSettings={next => {
           const prevThinking = session.settings?.defaultThinkingLevel ?? 'auto'
           const nextThinking = next.defaultThinkingLevel ?? 'auto'
@@ -421,31 +383,21 @@ export function App() {
             if (session.activeId) void session.updateConversationThinkingLevel(session.activeId, 'high')
             else session.setThinkingLevel('high')
           }
-          setRagRefreshVersion(v => v + 1); setComputeRefreshVersion(v => v + 1); void session.refreshModels()
+          invalidateDomains('rag', 'compute'); void session.refreshModels()
         }}
         onPromptsMutated={() => void prompts.refresh()}
         onDefaultModeApplied={handleDefaultModeApplied}
         onStartModeCreator={() => void session.createConversation(false, { modeId: 'mode-creator' })}
-        onCloseLightbox={() => setLightbox(null)}
-        onNavigateRun={nextIndex => setLightbox(prev => (prev?.kind === 'run' ? { ...prev, index: nextIndex } : prev))}
         onStarToggle={media.handleStarToggle}
         onRerunRun={session.rerunRun}
-        onDirectRun={setDirectRunDraft}
         onAddRunArtifactToChat={media.handleAddRunArtifactToChat}
         onAssetFavoriteToggle={media.handleAssetFavoriteToggle}
         onAssetRerun={session.rerunAsset}
         onAddAssetToChat={media.handleAddAssetToChat}
         onApplyRegionEdit={media.handleApplyRegionEdit}
-        onSaveAssetAsMaterial={asset => { setLightbox(null); setSaveAssetTarget(asset) }}
         onSaveRunArtifactAsMaterial={media.handleSaveRunArtifactAsMaterial}
         onSelectLineageAsset={media.handleOpenAssetById}
-        onCloseDirectRun={() => setDirectRunDraft(null)}
-        onDirectRunSubmitted={res => { setGalleryExpanded(false); session.handleDirectRunSubmitted(res) }}
-        onCloseSaveAsset={() => setSaveAssetTarget(null)}
-        onSavedPersonalMaterial={() => {
-          setSaveAssetTarget(null); setMaterialsRefreshVersion(v => v + 1); setRightPanelOpen(true); setRightPanelTab('materials')
-        }}
-        onCloseMaterialDetail={() => setMaterialDetail(null)}
+        onDirectRunSubmitted={session.handleDirectRunSubmitted}
         onAddMaterialToChat={media.handleAddMaterialToChat}
       />
 
@@ -468,9 +420,9 @@ export function App() {
               onCreateConversation={() => void session.createConversation(false)}
               onStartConversationWithMode={modeId => void session.createConversation(false, { modeId })}
               onSelectConversation={session.selectConversation}
-              onToggleTheme={() => setTheme(t => (t === 'dark' ? 'light' : 'dark'))}
-              onToggleRightPanel={() => { setRightPanelOpen(v => !v); setGalleryExpanded(false) }}
-              onOpenRightPanelTab={tab => { setGalleryExpanded(false); setRightPanelOpen(true); setRightPanelTab(tab) }}
+              onToggleTheme={toggleTheme}
+              onToggleRightPanel={toggleRightPanel}
+              onOpenRightPanelTab={openRightPanelTab}
               onOpenSettings={openSettings}
               onOpenUsageDashboard={() => setUsageDashboardOpen(true)}
               desktopNotifyEnabled={desktopNotify.enabled}
@@ -486,5 +438,13 @@ export function App() {
         </ChunkErrorBoundary>
       )}
     </div>
+  )
+}
+
+export function App() {
+  return (
+    <QueryClientProvider client={appQueryClient}>
+      <AppShell />
+    </QueryClientProvider>
   )
 }

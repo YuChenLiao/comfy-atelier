@@ -5,6 +5,8 @@ import type { AtelierSseEvent, ConversationDto, MessageDto, PublicSettings } fro
 import { App } from './App.js'
 import { api } from './api/client.js'
 import * as sseModule from './api/sse.js'
+import { resetDomainVersions } from './state/query-cache.js'
+import { resetWorkbenchUiState } from './state/workbench-ui-store.js'
 
 const SETTINGS: PublicSettings = {
   defaultProvider: 'deepseek',
@@ -77,6 +79,9 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  localStorage.clear()
+  resetWorkbenchUiState()
+  resetDomainVersions()
   vi.restoreAllMocks()
 })
 

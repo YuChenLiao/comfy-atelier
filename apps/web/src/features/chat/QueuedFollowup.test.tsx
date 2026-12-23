@@ -18,9 +18,10 @@ function draft(text: string): QueuedDraftInput {
 describe('useQueuedFollowup', () => {
   it('enqueues up to MAX_QUEUED_FOLLOWUPS while streaming and auto-dispatches head when idle', async () => {
     const dispatched: QueuedMessageDraft[] = []
-    const onDispatch = vi.fn(async (item: QueuedMessageDraft) => {
+    let resolveFirst!: (ok: boolean) => void
+    const onDispatch = vi.fn((item: QueuedMessageDraft) => {
       dispatched.push(item)
-      return true
+      return new Promise<boolean>(r => { resolveFirst = r })
     })
 
     const { result, rerender } = renderHook(
@@ -56,6 +57,7 @@ describe('useQueuedFollowup', () => {
     })
     expect(dispatched[0]?.text).toBe('msg-1')
     expect(result.current.queuedItems).toHaveLength(MAX_QUEUED_FOLLOWUPS - 1)
+    act(() => { resolveFirst(true) })
   })
 
   it('pauses auto-dispatch after markManualStop and allows explicit sendNow', async () => {
