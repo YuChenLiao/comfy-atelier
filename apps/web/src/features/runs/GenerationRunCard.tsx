@@ -53,21 +53,25 @@ export function GenerationRunCard({
     setStatus(prev => mergeStatusMonotonic(prev, liveStatus, initialRun?.starred ?? prev.starred))
   }, [liveStatus, initialRun?.starred])
 
+  const initialRunRef = useRef(initialRun)
+  initialRunRef.current = initialRun
+
   useEffect(() => {
     if (sseConnected) {
       stopPollingRef.current?.()
       return
     }
-    if (pollEpoch === 0 && !shouldAutoPollInitial(initialRun)) {
-      if (initialRun) {
+    const snap = initialRunRef.current
+    if (pollEpoch === 0 && !shouldAutoPollInitial(snap)) {
+      if (snap) {
         setStatus(prev => ({
           ...prev,
-          state: initialRun.state,
-          artifacts: initialRun.artifacts,
-          error: initialRun.error ?? undefined,
-          starred: initialRun.starred,
-          workflowId: initialRun.workflowId,
-          vars: initialRun.vars,
+          state: snap.state,
+          artifacts: snap.artifacts,
+          error: snap.error ?? undefined,
+          starred: snap.starred,
+          workflowId: snap.workflowId,
+          vars: snap.vars,
         }))
       }
       return
@@ -85,7 +89,7 @@ export function GenerationRunCard({
         consecutiveErrors = 0
         setPollError(null)
         setIsNotFound(false)
-        setStatus(prev => mergeStatusMonotonic(prev, next, initialRun?.starred ?? prev.starred))
+        setStatus(prev => mergeStatusMonotonic(prev, next, initialRunRef.current?.starred ?? prev.starred))
         if (!RUN_POLL_STOP_STATES.has(next.state)) {
           const delay = nextPollDelayMs(0)
           if (delay !== null) timer = setTimeout(() => void poll(), delay)

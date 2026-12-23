@@ -60,6 +60,8 @@ export function useChatSession(opts?: {
   const appliedProposalIdsRef = useRef<Set<string>>(new Set())
 
   const streams = useConversationStreams(activeId)
+  const streamsRef = useRef(streams)
+  streamsRef.current = streams
   const isBusy = streams.isStreaming || isLoadingConversation
 
   activeIdRef.current = activeId
@@ -126,14 +128,14 @@ export function useChatSession(opts?: {
         appliedProposalIdsRef.current = new Set(loadedProposals.filter(p => p.status === 'applied').map(p => p.id))
         setMemoryProposals(loadedProposals)
         if (detail.activeTurn && !ownTurnIdsRef.current.has(detail.activeTurn.turnId)) {
-          streams.beginRemoteStream(activeId)
+          streamsRef.current.beginRemoteStream(activeId)
         } else if (!detail.activeTurn) {
-          streams.clearRemoteStream(activeId)
+          streamsRef.current.clearRemoteStream(activeId)
         }
         const settledTags = detail.runs.filter(r => r.state === 'done' || r.state === 'failed').map(r => `run:${r.promptId}:${r.state}`)
         if (detail.pendingInteraction) settledTags.push(`interaction:${detail.pendingInteraction.id}`)
         notifier.seedSeen(settledTags)
-        streams.syncRemotePendingInteraction(activeId, detail.pendingInteraction ?? null)
+        streamsRef.current.syncRemotePendingInteraction(activeId, detail.pendingInteraction ?? null)
       } catch (err) {
         if (ac.signal.aborted || seq !== loadSeqRef.current) return
         setErrorBanner(`加载会话失败：${err instanceof Error ? err.message : String(err)}`)
@@ -142,7 +144,7 @@ export function useChatSession(opts?: {
       }
     })()
     return () => { ac.abort() }
-  }, [activeId])
+  }, [activeId, notifier])
 
   const reloadConversationSnapshot = useCallback((conversationId: string) => {
     void api.getConversation(conversationId).then(detail => {

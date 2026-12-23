@@ -23,11 +23,11 @@ export function MaterialDetailModal({
   onCollectEntry,
   onCloneCollection,
 }: MaterialDetailModalProps) {
-  const [activeSlot, setActiveSlot] = useState(entry?.media[0]?.slot ?? '')
+  const [activeSlot, setActiveSlot] = useState('')
   const [showFullSheet, setShowFullSheet] = useState(false)
 
   useEffect(() => {
-    setActiveSlot(entry?.media[0]?.slot ?? '')
+    setActiveSlot('')
     setShowFullSheet(false)
   }, [entry?.ref])
 

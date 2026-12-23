@@ -1,4 +1,3 @@
-import fs from 'node:fs'
 import { GoogleGenAI } from '@google/genai'
 import { BadRequestException, ForbiddenException, Inject, Injectable, Logger, Optional } from '@nestjs/common'
 import type {
@@ -8,7 +7,6 @@ import type {
 } from '@atelier/shared'
 import { AssetsService } from '../assets/assets.service.js'
 import { SettingsService } from '../settings/settings.service.js'
-import { detectImageType } from '../workbench/image-upload.js'
 import { WorkbenchService } from '../workbench/workbench.service.js'
 import { prepareVisionImageFromFile } from './image-preprocessor.js'
 import type { PreparedVisionImage } from './image-preprocessor.js'

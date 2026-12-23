@@ -10,7 +10,6 @@ import type {
   MaterialEntry,
   MaterialImageResult,
   MaterialMedia,
-  MaterialRole,
   MaterialSearchOptions,
 } from 'agent-comfyui-workbench-core/materials'
 import type {

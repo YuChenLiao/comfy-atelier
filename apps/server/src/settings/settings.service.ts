@@ -13,7 +13,6 @@ import type {
   ProviderStatus,
   PublicSettings,
   ReactiveFollowupMode,
-  UpdateEmbeddingSettingsRequest,
   UpdateSettingsInput,
 } from '@atelier/shared'
 import { DB_META, DRIZZLE } from '../database/database.module.js'

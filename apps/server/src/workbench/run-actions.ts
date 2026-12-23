@@ -1,4 +1,5 @@
-import { BadRequestException, Logger } from '@nestjs/common'
+import { BadRequestException } from '@nestjs/common'
+import type { Logger } from '@nestjs/common'
 import { eq, inArray } from 'drizzle-orm'
 import { markInterrupted, stopWatcher } from 'agent-comfyui-workbench-core'
 import type { GenerationRunDto, RunState, RunStatusDto } from '@atelier/shared'

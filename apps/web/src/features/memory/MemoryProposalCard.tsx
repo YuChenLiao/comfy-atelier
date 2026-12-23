@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   AlertTriangle,
   BookMarked,
@@ -57,8 +57,11 @@ export function MemoryProposalCard({
   const [conflict, setConflict] = useState<HashConflictState | null>(null)
   const [showExisting, setShowExisting] = useState(false)
 
+  const payloadRef = useRef(proposal.payload)
+  payloadRef.current = proposal.payload
+
   useEffect(() => {
-    setDraft(createDraftFromPayload(proposal.payload))
+    setDraft(createDraftFromPayload(payloadRef.current))
     setHasEdited(false)
     if (proposal.status !== 'pending') {
       setEditing(false)

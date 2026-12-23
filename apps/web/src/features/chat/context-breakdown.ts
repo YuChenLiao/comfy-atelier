@@ -32,7 +32,7 @@ export function buildContextBreakdown(opts: {
 
   // Baseline system prompt + tool schema estimate
   let systemRaw = 1800
-  let summaryRaw = compactSummary?.summary ? estimateTextTokens(compactSummary.summary) : 0
+  const summaryRaw = compactSummary?.summary ? estimateTextTokens(compactSummary.summary) : 0
   let historyRaw = 0
   let toolsRaw = 0
   let mediaRaw = 0

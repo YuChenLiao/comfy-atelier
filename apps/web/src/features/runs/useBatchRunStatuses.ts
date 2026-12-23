@@ -100,7 +100,14 @@ export function useBatchRunStatuses({
   const [pollStalled, setPollStalled] = useState(false)
   const [pollEpoch, setPollEpoch] = useState(0)
 
-  const promptKey = promptIds.join(',')
+  const stablePromptIdsRef = useRef<readonly string[]>(promptIds)
+  if (
+    stablePromptIdsRef.current.length !== promptIds.length
+    || stablePromptIdsRef.current.some((id, i) => id !== promptIds[i])
+  ) {
+    stablePromptIdsRef.current = [...promptIds]
+  }
+  const stablePromptIds = stablePromptIdsRef.current
 
   // Clear stale fallback poll snapshots when SSE connects/reconnects
   useEffect(() => {
@@ -127,7 +134,7 @@ export function useBatchRunStatuses({
 
   const statusByPromptId = useMemo(() => {
     const out = new Map<string, RunStatusDto>()
-    for (const pid of promptIds) {
+    for (const pid of stablePromptIds) {
       const dbRun = runsByPromptId.get(pid)
       const live = liveStatusByPromptId?.get(pid)
       const polled = polledByPromptId.get(pid)
@@ -163,7 +170,7 @@ export function useBatchRunStatuses({
       out.set(pid, merged)
     }
     return out
-  }, [promptKey, sseConnected, runsByPromptId, liveStatusByPromptId, polledByPromptId, optimisticStars])
+  }, [stablePromptIds, sseConnected, runsByPromptId, liveStatusByPromptId, polledByPromptId, optimisticStars])
 
   const statusRef = useRef(statusByPromptId)
   statusRef.current = statusByPromptId
@@ -172,7 +179,7 @@ export function useBatchRunStatuses({
 
   // Coordinated fallback polling when SSE is disconnected
   useEffect(() => {
-    if (sseConnected || promptIds.length === 0) return
+    if (sseConnected || stablePromptIds.length === 0) return
 
     let disposed = false
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -181,7 +188,7 @@ export function useBatchRunStatuses({
 
     const pollTick = async (): Promise<void> => {
       if (disposed || ac.signal.aborted) return
-      const activeIds = promptIds.filter(pid => {
+      const activeIds = stablePromptIds.filter(pid => {
         if (notFoundRef.current.has(pid)) return false
         const st = statusRef.current.get(pid)?.state ?? 'queued'
         return !RUN_POLL_STOP_STATES.has(st)
@@ -228,7 +235,7 @@ export function useBatchRunStatuses({
       if (anySuccess) consecutiveNetErrors = 0
       else if (hadNetworkError) consecutiveNetErrors += 1
 
-      const stillActive = promptIds.some(pid => {
+      const stillActive = stablePromptIds.some(pid => {
         if (notFoundRef.current.has(pid)) return false
         const st = statusRef.current.get(pid)?.state ?? 'queued'
         return !RUN_POLL_STOP_STATES.has(st)
@@ -250,7 +257,7 @@ export function useBatchRunStatuses({
       ac.abort()
       if (timer) clearTimeout(timer)
     }
-  }, [promptKey, sseConnected, pollEpoch])
+  }, [stablePromptIds, sseConnected, pollEpoch])
 
   const cancelRun = useCallback(async (promptId: string): Promise<void> => {
     setCancellingIds(prev => new Set(prev).add(promptId))
@@ -278,7 +285,7 @@ export function useBatchRunStatuses({
   const cancelAllActive = useCallback(async (): Promise<void> => {
     const queued: string[] = []
     const running: string[] = []
-    for (const pid of promptIds) {
+    for (const pid of stablePromptIds) {
       if (notFoundRef.current.has(pid)) continue
       const st = statusRef.current.get(pid)?.state
       if (st === 'queued') queued.push(pid)
@@ -298,7 +305,7 @@ export function useBatchRunStatuses({
     } finally {
       setIsCancellingAll(false)
     }
-  }, [promptKey, cancelRun])
+  }, [stablePromptIds, cancelRun])
 
   const recheckRun = useCallback(async (promptId: string): Promise<void> => {
     setRecheckingIds(prev => new Set(prev).add(promptId))
