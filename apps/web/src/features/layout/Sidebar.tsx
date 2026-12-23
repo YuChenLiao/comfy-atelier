@@ -163,6 +163,7 @@ export function Sidebar({
       <li key={conv.id} className="group relative">
         <button
           type="button"
+          aria-current={active ? 'page' : undefined}
           disabled={disabled}
           onClick={() => onSelect(conv.id)}
           onDoubleClick={e => {
@@ -170,7 +171,7 @@ export function Sidebar({
             e.preventDefault()
             startRename(conv)
           }}
-          className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2 pr-20 text-left text-xs transition disabled:cursor-not-allowed disabled:opacity-60 ${
+          className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2 pr-20 text-left text-xs transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--at-accent)]/40 disabled:cursor-not-allowed disabled:opacity-60 ${
             active
               ? 'bg-[var(--at-active)] font-medium text-[var(--at-ink)]'
               : 'text-[var(--at-ink-secondary)] hover:bg-[var(--at-hover)] hover:text-[var(--at-ink)]'
@@ -190,7 +191,9 @@ export function Sidebar({
             <span
               title="正在回复中"
               className="ml-auto h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-[var(--at-accent)]"
-            />
+            >
+              <span className="sr-only">正在回复中</span>
+            </span>
           )}
         </button>
 
@@ -252,22 +255,22 @@ export function Sidebar({
       style={{ width }}
       className="relative flex h-full shrink-0 flex-col border-r border-[var(--at-border)] bg-[var(--at-sidebar)]"
     >
-      <div className="flex items-center gap-2.5 px-4 py-4">
-        <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--at-accent)] text-[var(--at-accent-fg)] shadow-xs">
-          <Sparkles className="h-4 w-4" />
+      <div className="flex items-center gap-2.5 px-4 py-3">
+        <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--at-accent)] text-[var(--at-accent-fg)] shadow-xs">
+          <Sparkles className="h-3.5 w-3.5" />
         </div>
         <div className="min-w-0">
           <div className="truncate text-sm font-semibold tracking-tight text-[var(--at-ink)]">Comfy Atelier</div>
-          <div className="truncate text-[11px] text-[var(--at-ink-muted)]">对话式创作画室</div>
+          <div className="truncate text-[10px] text-[var(--at-ink-muted)]">对话式创作画室</div>
         </div>
       </div>
 
-      <div className="space-y-2 px-3 pb-3">
+      <div className="space-y-1.5 px-3 pb-2.5">
         <button
           type="button"
           disabled={disabled}
           onClick={onCreate}
-          className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--at-border-strong)] bg-[var(--at-surface)] px-3 py-2 text-xs font-medium text-[var(--at-ink)] shadow-2xs transition hover:border-[var(--at-accent-border)] hover:bg-[var(--at-accent-soft)] hover:text-[var(--at-accent)] disabled:cursor-not-allowed disabled:opacity-45"
+          className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--at-border-strong)] bg-[var(--at-surface)] px-3 py-1.5 text-xs font-medium text-[var(--at-ink)] shadow-2xs transition hover:border-[var(--at-accent-border)] hover:bg-[var(--at-accent-soft)] hover:text-[var(--at-accent)] disabled:cursor-not-allowed disabled:opacity-45"
         >
           <Plus className="h-3.5 w-3.5" />
           新建画室对话
@@ -281,7 +284,7 @@ export function Sidebar({
               value={searchQuery}
               onChange={e => setSearchQuery(e.target.value)}
               placeholder="搜索会话标题…"
-              className="w-full rounded-lg border border-[var(--at-border)] bg-[var(--at-surface)] py-1.5 pl-7 pr-7 text-xs text-[var(--at-ink)] outline-none placeholder:text-[var(--at-ink-muted)] focus:border-[var(--at-accent)]"
+              className="w-full rounded-lg border border-[var(--at-border)]/80 bg-[var(--at-surface)]/80 py-1.5 pl-7 pr-7 text-xs text-[var(--at-ink)] outline-none transition placeholder:text-[var(--at-ink-muted)] focus:border-[var(--at-accent)] focus:bg-[var(--at-surface)]"
             />
             {searchQuery && (
               <button

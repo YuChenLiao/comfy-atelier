@@ -65,10 +65,15 @@ export function TopStatusBar({
   const [jobCounts, setJobCounts] = useState<BackgroundJobsCountsDto | null>(null)
   const [doctor, setDoctor] = useState<DoctorModalState | null>(null)
   const pillRef = useRef<HTMLDivElement>(null)
+  const pillBtnRef = useRef<HTMLButtonElement>(null)
   const overviewRef = useRef<HTMLDivElement>(null)
   const overviewBtnRef = useRef<HTMLButtonElement>(null)
 
-  const closePopover = useCallback(() => setPopoverOpen(false), [])
+  const closePopover = useCallback(() => {
+    const hadFocusInside = Boolean(pillRef.current?.contains(document.activeElement))
+    setPopoverOpen(false)
+    if (hadFocusInside) pillBtnRef.current?.focus()
+  }, [])
   const closeOverview = useCallback(() => {
     const hadFocusInside = Boolean(overviewRef.current?.contains(document.activeElement))
     setOverviewOpen(false)
@@ -143,30 +148,36 @@ export function TopStatusBar({
 
   return (
     <>
-      <header className="relative z-30 flex h-13 shrink-0 items-center justify-between border-b border-[var(--at-border)] bg-[var(--at-canvas)]/95 px-4 backdrop-blur">
-        <div ref={pillRef} className="relative flex items-center gap-2 text-xs">
+      <header className="relative z-30 flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--at-border)] bg-[var(--at-canvas)]/95 px-3.5 backdrop-blur">
+        <div ref={pillRef} className="relative flex min-w-0 items-center gap-2 text-xs">
           <button
+            ref={pillBtnRef}
             type="button"
+            aria-haspopup="dialog"
             aria-expanded={popoverOpen}
             onClick={() => {
               setOverviewOpen(false)
               setPopoverOpen(v => !v)
             }}
-            className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 transition hover:brightness-95 ${
+            className={`flex min-w-0 items-center gap-1.5 rounded-full border px-2.5 py-1 transition hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--at-accent)]/40 ${
               ready
                 ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
                 : 'border-[var(--at-border)] bg-[var(--at-elevated)] text-[var(--at-ink-secondary)]'
             }`}
           >
-            {isCloud ? <Cloud className="h-3.5 w-3.5" /> : <Cpu className="h-3.5 w-3.5" />}
-            <span className="font-medium">{pillLabel}</span>
+            {isCloud ? <Cloud className="h-3.5 w-3.5 shrink-0" /> : <Cpu className="h-3.5 w-3.5 shrink-0" />}
+            <span className="max-w-[160px] truncate font-medium">{pillLabel}</span>
             {workbench && (
-              <span className="text-[11px] opacity-80">
+              <span className="hidden shrink-0 text-[11px] opacity-80 md:inline">
                 · {workbench.enabledWorkflowCount} 模板
-                {workbench.activeRuns > 0 ? ` · ${workbench.activeRuns} 运行中` : ''}
               </span>
             )}
-            <ChevronDown className={`h-3 w-3 opacity-70 transition-transform ${popoverOpen ? 'rotate-180' : ''}`} />
+            {workbench && workbench.activeRuns > 0 && (
+              <span className="shrink-0 text-[11px] opacity-80">
+                · {workbench.activeRuns} 运行中
+              </span>
+            )}
+            <ChevronDown className={`h-3 w-3 shrink-0 opacity-70 transition-transform ${popoverOpen ? 'rotate-180' : ''}`} />
           </button>
 
           {popoverOpen && (
@@ -193,18 +204,18 @@ export function TopStatusBar({
           )}
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1">
           {onOpenCommandPalette && (
             <button
               type="button"
               onClick={onOpenCommandPalette}
               aria-label="打开命令面板"
               title="打开全局命令面板 (Ctrl+K)"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--at-border)] bg-[var(--at-elevated)] px-2.5 py-1.5 text-xs text-[var(--at-ink-secondary)] transition hover:border-[var(--at-accent-border)] hover:text-[var(--at-accent)]"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-transparent px-2 text-xs text-[var(--at-ink-secondary)] transition hover:bg-[var(--at-elevated)] hover:text-[var(--at-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--at-accent)]/40"
             >
               <Search className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">命令</span>
-              <kbd className="rounded border border-[var(--at-border-strong)] bg-[var(--at-surface)] px-1 py-0.5 font-mono text-[10px] leading-none text-[var(--at-ink-muted)]">
+              <kbd className="hidden rounded border border-[var(--at-border)] bg-[var(--at-surface)] px-1 py-0.5 font-mono text-[10px] leading-none text-[var(--at-ink-secondary)] sm:inline">
                 Ctrl+K
               </kbd>
             </button>
@@ -228,10 +239,10 @@ export function TopStatusBar({
                       setOverviewOpen(v => !v)
                     }}
                     title="查看当前会话与后台任务概览"
-                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs transition ${
+                    className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2 text-xs transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--at-accent)]/40 ${
                       overviewOpen
                         ? 'border-[var(--at-accent-border)] bg-[var(--at-accent-soft)] text-[var(--at-accent)]'
-                        : 'border-[var(--at-border)] bg-[var(--at-elevated)] text-[var(--at-ink-secondary)] hover:border-[var(--at-accent-border)] hover:text-[var(--at-accent)]'
+                        : 'border-transparent bg-transparent text-[var(--at-ink-secondary)] hover:bg-[var(--at-elevated)] hover:text-[var(--at-ink)]'
                     }`}
                   >
                     <Activity className="h-3.5 w-3.5" />
@@ -239,6 +250,7 @@ export function TopStatusBar({
                     {activeCount > 0 && (
                       <span className="rounded-full bg-[var(--at-accent)] px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none text-[var(--at-accent-fg)]">
                         {activeCount}
+                        <span className="sr-only"> 项进行中</span>
                       </span>
                     )}
                     {failedJobs > 0 && (
@@ -278,21 +290,22 @@ export function TopStatusBar({
           <button
             type="button"
             onClick={onToggleTheme}
+            aria-label={theme === 'dark' ? '切换到日间模式' : '切换到黑夜模式'}
             title={theme === 'dark' ? '切换到日间模式' : '切换到黑夜模式'}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--at-border)] bg-[var(--at-elevated)] px-2.5 py-1.5 text-xs text-[var(--at-ink-secondary)] transition hover:border-[var(--at-accent-border)] hover:text-[var(--at-accent)]"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-transparent text-[var(--at-ink-secondary)] transition hover:bg-[var(--at-elevated)] hover:text-[var(--at-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--at-accent)]/40"
           >
             {theme === 'dark' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-            <span>{theme === 'dark' ? '日间' : '黑夜'}</span>
           </button>
 
           <button
             type="button"
+            aria-expanded={rightPanelOpen}
             onClick={onToggleRightPanel}
             title={rightPanelOpen ? '收起右侧工作台' : '展开右侧工作台'}
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs transition ${
+            className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2 text-xs transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--at-accent)]/40 ${
               rightPanelOpen
                 ? 'border-[var(--at-accent-border)] bg-[var(--at-accent-soft)] text-[var(--at-accent)]'
-                : 'border-[var(--at-border)] bg-[var(--at-elevated)] text-[var(--at-ink-secondary)] hover:border-[var(--at-accent-border)] hover:text-[var(--at-accent)]'
+                : 'border-transparent bg-transparent text-[var(--at-ink-secondary)] hover:bg-[var(--at-elevated)] hover:text-[var(--at-ink)]'
             }`}
           >
             {rightPanelOpen ? <PanelRightClose className="h-3.5 w-3.5" /> : <PanelRightOpen className="h-3.5 w-3.5" />}

@@ -107,11 +107,12 @@ export function ComposerToolbar({
         />
         <button
           type="button"
-          aria-label="添加附件"
+          aria-label={uploading ? '正在上传附件' : '添加附件'}
+          aria-busy={uploading || undefined}
           onClick={() => fileRef.current?.click()}
           disabled={uploading}
           title="添加附件（支持图片、视频、音频，也可直接拖入对话框）"
-          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--at-border)] bg-[var(--at-elevated)] text-[var(--at-ink-secondary)] transition hover:border-[var(--at-accent-border)] hover:text-[var(--at-accent)] disabled:opacity-45"
+          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-transparent text-[var(--at-ink-secondary)] transition hover:bg-[var(--at-elevated)] hover:text-[var(--at-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--at-accent)]/40 disabled:opacity-45"
         >
           <Paperclip className={`h-4 w-4 ${uploading ? 'animate-pulse' : ''}`} />
         </button>
@@ -152,7 +153,7 @@ export function ComposerToolbar({
             disabled={disabled}
             onChange={e => onThinkingLevelChange!(e.target.value as LlmThinkingLevel)}
             title={isGeminiProvider ? 'Gemini 4 思考深度（thinkingLevel）' : 'DeepSeek 4 思考模式与深度（thinking / reasoning_effort）'}
-            className="rounded-lg border border-[var(--at-border)] bg-[var(--at-elevated)] px-2 py-1.5 text-xs text-[var(--at-ink)] outline-none focus:border-[var(--at-accent)] disabled:cursor-not-allowed disabled:opacity-50"
+            className="rounded-lg border border-transparent bg-[var(--at-surface)] px-2 py-1.5 text-xs text-[var(--at-ink-secondary)] outline-none transition hover:bg-[var(--at-elevated)] hover:text-[var(--at-ink)] focus:border-[var(--at-accent)] focus:bg-[var(--at-elevated)] focus-visible:ring-2 focus-visible:ring-[var(--at-accent)]/40 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <option value="auto">思考：默认</option>
             <option value="off">思考：关闭</option>
@@ -164,14 +165,15 @@ export function ComposerToolbar({
         )}
 
         {approvalMode && onApprovalModeChange && (
-          <div className="inline-flex items-center gap-1 rounded-lg border border-[var(--at-border)] bg-[var(--at-elevated)] px-2 py-1 text-xs text-[var(--at-ink)] focus-within:border-[var(--at-accent)]">
+          <div className="group inline-flex items-center gap-1 rounded-lg border border-transparent bg-[var(--at-surface)] px-2 py-1 text-xs text-[var(--at-ink-secondary)] transition hover:bg-[var(--at-elevated)] hover:text-[var(--at-ink)] focus-within:border-[var(--at-accent)] focus-within:bg-[var(--at-elevated)] focus-within:ring-2 focus-within:ring-[var(--at-accent)]/40">
             <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[var(--at-ink-muted)]" />
             <select
               aria-label="审批模式"
               value={approvalMode}
+              disabled={disabled}
               onChange={e => onApprovalModeChange(e.target.value as ApprovalMode)}
               title="控制批量生图、云端算力或写操作是否需要人工审批确认"
-              className="bg-[var(--at-elevated)] text-xs text-[var(--at-ink)] outline-none"
+              className="bg-[var(--at-surface)] text-xs text-inherit outline-none transition group-hover:bg-[var(--at-elevated)] focus:bg-[var(--at-elevated)] disabled:cursor-not-allowed disabled:opacity-50"
             >
               <option value="expensive_only">审批：高开销</option>
               <option value="auto">审批：全自动</option>
@@ -181,16 +183,17 @@ export function ComposerToolbar({
         )}
 
         {showContextPill && contextInfo && (
-          <div ref={breakdownRef} className="relative inline-flex items-center gap-1 rounded-lg border border-[var(--at-border)] bg-[var(--at-elevated)] px-2 py-1 text-[11px] text-[var(--at-ink-muted)]">
+          <div ref={breakdownRef} className="relative inline-flex items-center gap-1 rounded-lg px-1.5 py-1 text-[11px] text-[var(--at-ink-muted)] transition hover:bg-[var(--at-elevated)]">
             {contextBreakdown ? (
               <button
                 ref={breakdownBtnRef}
                 type="button"
+                aria-haspopup="dialog"
                 aria-expanded={breakdownOpen}
                 aria-label="查看上下文构成透视"
                 onClick={() => setBreakdownOpen(v => !v)}
                 title={`点击查看上下文构成 · 最近输入 ${contextInfo.latestPromptTokens} tok · 累计 ${contextInfo.totalTokens} tok`}
-                className="font-mono transition hover:text-[var(--at-accent)]"
+                className="font-mono transition hover:text-[var(--at-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--at-accent)]/40"
               >
                 {tokenLabel ?? `${contextInfo.messageCount} 条`}
                 {contextInfo.compactedCount > 0 ? ` · 压缩 ${contextInfo.compactedCount}` : ''}
@@ -218,18 +221,18 @@ export function ComposerToolbar({
                   : undefined}
               />
             )}
-            {onCompactContext && (
+            {onCompactContext && (contextInfo.canCompact || compacting) && (
               <button
                 type="button"
                 aria-label={compacting ? '正在压缩上下文' : '压缩上下文'}
                 aria-busy={compacting || undefined}
                 disabled={disabled || compacting || !contextInfo.canCompact}
-                title={contextInfo.canCompact ? '调用模型将早期对话生成结构化总结，释放上下文窗口' : '至少需要 2 轮对话才可压缩'}
+                title="调用模型将早期对话生成结构化总结，释放上下文窗口"
                 onClick={onCompactContext}
-                className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[10px] font-medium text-[var(--at-ink-secondary)] transition hover:bg-[var(--at-hover)] hover:text-[var(--at-accent)] disabled:cursor-not-allowed disabled:opacity-40"
+                className="inline-flex items-center gap-0.5 rounded px-1.5 py-1 text-[10px] font-medium text-[var(--at-ink-secondary)] transition hover:bg-[var(--at-hover)] hover:text-[var(--at-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--at-accent)]/40 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 {compacting ? <Loader2 className="h-3 w-3 animate-spin" /> : <Minimize2 className="h-3 w-3" />}
-                <span>{compacting ? '压缩中' : '压缩'}</span>
+                <span className="hidden sm:inline">{compacting ? '压缩中' : '压缩'}</span>
               </button>
             )}
           </div>
@@ -275,7 +278,7 @@ export function ComposerToolbar({
           aria-label="发送"
           onClick={onSubmit}
           disabled={disabled || !hasAnyContent}
-          className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--at-accent)] text-[var(--at-accent-fg)] shadow-xs transition hover:bg-[var(--at-accent-hover)] disabled:cursor-not-allowed disabled:opacity-35"
+          className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--at-accent)] text-[var(--at-accent-fg)] shadow-xs transition hover:bg-[var(--at-accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--at-accent)]/50 disabled:cursor-not-allowed disabled:opacity-35"
         >
           <ArrowUp className="h-4 w-4" />
         </button>
