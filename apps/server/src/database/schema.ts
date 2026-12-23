@@ -1,12 +1,15 @@
+import { sql } from 'drizzle-orm'
 import {
   bigint,
   bigserial,
   boolean,
+  index,
   integer,
   jsonb,
   pgTable,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core'
 import type {
@@ -77,7 +80,10 @@ export const messages = pgTable('messages', {
     model?: string
   } | null>(),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
-})
+}, t => [
+  index('idx_messages_conversation_created').on(t.conversationId, t.createdAt),
+  index('idx_messages_conversation_seq').on(t.conversationId, t.seq),
+])
 
 export const generationRuns = pgTable('generation_runs', {
   promptId: text('prompt_id').primaryKey(),
@@ -97,7 +103,11 @@ export const generationRuns = pgTable('generation_runs', {
   parentAssetId: uuid('parent_asset_id'),
   submittedAt: timestamp('submitted_at', { withTimezone: true }).defaultNow().notNull(),
   finishedAt: timestamp('finished_at', { withTimezone: true }),
-})
+}, t => [
+  index('idx_runs_conversation_submitted').on(t.conversationId, t.submittedAt.desc()),
+  index('idx_runs_parent_prompt').on(t.parentPromptId).where(sql`${t.parentPromptId} IS NOT NULL`),
+  index('idx_runs_parent_asset').on(t.parentAssetId).where(sql`${t.parentAssetId} IS NOT NULL`),
+])
 
 export const appSettings = pgTable('app_settings', {
   key: text('key').primaryKey(),
@@ -127,7 +137,14 @@ export const assets = pgTable('assets', {
   parentPromptId: text('parent_prompt_id'),
   parentAssetId: uuid('parent_asset_id'),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
-})
+}, t => [
+  index('idx_assets_active_created').on(t.trashedAt, t.createdAt.desc()),
+  index('idx_assets_favorite').on(t.favorite, t.createdAt.desc()).where(sql`${t.trashedAt} IS NULL`),
+  index('idx_assets_workflow').on(t.workflowId).where(sql`${t.trashedAt} IS NULL`),
+  index('idx_assets_prompt_id').on(t.promptId),
+  index('idx_assets_parent_prompt').on(t.parentPromptId).where(sql`${t.parentPromptId} IS NOT NULL`),
+  index('idx_assets_parent_asset').on(t.parentAssetId).where(sql`${t.parentAssetId} IS NOT NULL`),
+])
 
 export const materialEntries = pgTable('material_entries', {
   id: text('id').primaryKey(),
@@ -145,7 +162,9 @@ export const materialEntries = pgTable('material_entries', {
   extra: jsonb('extra').$type<Record<string, unknown>>().notNull().default({}),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
-})
+}, t => [
+  index('idx_material_entries_role_created').on(t.role, t.createdAt.desc()),
+])
 
 export const materialCollections = pgTable('material_collections', {
   id: text('id').primaryKey(),
@@ -156,7 +175,9 @@ export const materialCollections = pgTable('material_collections', {
   prompt: text('prompt'),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
-})
+}, t => [
+  index('idx_material_collections_created').on(t.createdAt.desc()),
+])
 
 /**
  * 注意：embedding vector(768) 列刻意不声明在此 Drizzle 表定义中。
@@ -175,7 +196,11 @@ export const ragChunks = pgTable('rag_chunks', {
   contentHash: text('content_hash').notNull(),
   embeddingModel: text('embedding_model'),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
-})
+}, t => [
+  uniqueIndex('idx_rag_chunks_source_uniq').on(t.sourceType, t.sourceId),
+  index('idx_rag_chunks_source_type').on(t.sourceType),
+  index('idx_rag_chunks_pack').on(t.pack),
+])
 
 export const promptSkills = pgTable('prompt_skills', {
   id: text('id').primaryKey(),
@@ -187,7 +212,9 @@ export const promptSkills = pgTable('prompt_skills', {
   references: jsonb('ref_docs').$type<SkillReferenceDto[]>().notNull().default([]),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
-})
+}, t => [
+  index('idx_prompt_skills_kind_created').on(t.kind, t.createdAt.desc()),
+])
 
 export const pipelineRuns = pgTable('pipeline_runs', {
   id: uuid('id').defaultRandom().primaryKey(),
@@ -206,14 +233,16 @@ export const pipelineRuns = pgTable('pipeline_runs', {
   pickedArtifactIndex: integer('picked_artifact_index'),
   pickedAssetId: uuid('picked_asset_id'),
   pickedPath: text('picked_path'),
-  refineConfig: jsonb('refine_config').$type<PipelineRefineConfigDto>().notNull(),
+  refineConfig: jsonb('refine_config').$type<PipelineRefineConfigDto>().notNull().default({ mode: 'deterministic' }),
   refinePromptId: text('refine_prompt_id'),
   refineArtifacts: jsonb('refine_artifacts').$type<RunArtifact[]>().notNull().default([]),
   error: text('error'),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   finishedAt: timestamp('finished_at', { withTimezone: true }),
-})
+}, t => [
+  index('idx_pipeline_runs_conversation_created').on(t.conversationId, t.createdAt.desc()),
+])
 
 export const memoryProposals = pgTable('memory_proposals', {
   id: uuid('id').defaultRandom().primaryKey(),
@@ -230,7 +259,9 @@ export const memoryProposals = pgTable('memory_proposals', {
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   resolvedAt: timestamp('resolved_at', { withTimezone: true }),
-})
+}, t => [
+  index('idx_memory_proposals_conversation_created').on(t.conversationId, t.createdAt.desc()),
+])
 
 export const backgroundJobs = pgTable('background_jobs', {
   id: uuid('id').defaultRandom().primaryKey(),
@@ -250,4 +281,14 @@ export const backgroundJobs = pgTable('background_jobs', {
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   finishedAt: timestamp('finished_at', { withTimezone: true }),
-})
+}, t => [
+  uniqueIndex('idx_bg_jobs_queued_dedupe')
+    .on(t.dedupeKey)
+    .where(sql`${t.dedupeKey} IS NOT NULL AND ${t.status} = 'queued'`),
+  index('idx_bg_jobs_claim_queued')
+    .on(t.priority.desc(), t.createdAt, t.runAfter)
+    .where(sql`${t.status} = 'queued'`),
+  index('idx_bg_jobs_lease')
+    .on(t.status, t.leaseExpiresAt)
+    .where(sql`${t.status} = 'running'`),
+])

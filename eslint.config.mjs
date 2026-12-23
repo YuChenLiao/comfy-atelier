@@ -168,6 +168,7 @@ export default [
       '**/node_modules/**',
       'data/**',
       'doc/**',
+      'apps/server/drizzle/**',
       'playwright-report/**',
       'test-results/**',
     ],

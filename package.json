@@ -28,7 +28,9 @@
     "check": "pnpm build:shared && pnpm lint && pnpm dag && pnpm -r typecheck && pnpm -r test && pnpm build",
     "hooks:install": "node scripts/setup-git-hooks.mjs",
     "db:up": "docker compose up -d postgres",
-    "db:down": "docker compose down"
+    "db:down": "docker compose down",
+    "db:generate": "pnpm --filter @atelier/server db:generate",
+    "db:check": "pnpm --filter @atelier/server db:check"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.1",

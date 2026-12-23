@@ -9,6 +9,8 @@
     "start": "node dist/main.js",
     "test": "tsc -p tsconfig.test.json && node --test .test-dist/test/*.test.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "db:generate": "drizzle-kit generate",
+    "db:check": "drizzle-kit check",
     "eval:rag": "tsx scripts/eval-rag.ts"
   },
   "dependencies": {
